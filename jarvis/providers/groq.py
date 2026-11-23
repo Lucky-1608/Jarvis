@@ -11,10 +11,7 @@ import json
 from collections.abc import AsyncIterator
 from typing import Any
 
-try:
-    import httpx
-except ImportError:
-    httpx = None
+import httpx
 import structlog
 
 from jarvis.config.settings import get_settings
@@ -82,7 +79,12 @@ class GroqProvider(AIProvider):
             payload["response_format"] = response_format
 
         last_error: Exception | None = None
-        for attempt in range(1, self._max_retries + 1):
+        total_attempts = (
+            max(self._max_retries, self._key_rotator.key_count)
+            if self._key_rotator.has_multiple_keys
+            else self._max_retries
+        )
+        for attempt in range(1, total_attempts + 1):
             try:
                 async with httpx.AsyncClient(timeout=self._timeout) as client:
                     resp = await client.post(
@@ -93,24 +95,31 @@ class GroqProvider(AIProvider):
                     resp.raise_for_status()
                     data = resp.json()
 
-                choice = data["choices"][0]
+                choices = data.get("choices") or []
+                if not choices:
+                    error_detail = data.get("error", data)
+                    raise ValueError(f"Groq returned no choices: {error_detail}")
+
+                choice = choices[0]
+                message = choice.get("message", {})
+                content = message.get("content") or message.get("reasoning") or message.get("reasoning_content") or ""
                 elapsed = self._timer() - start
 
                 return ChatResponse(
-                    content=choice["message"].get("content") or "",
+                    content=content,
                     model=data.get("model", model),
                     provider=self.name,
                     usage=data.get("usage", {}),
                     finish_reason=choice.get("finish_reason", "stop"),
                     latency_ms=elapsed,
-                    tool_calls=choice["message"].get("tool_calls"),
+                    tool_calls=message.get("tool_calls"),
                     raw=data,
                 )
 
             except (httpx.HTTPStatusError, httpx.ConnectError, httpx.TimeoutException) as exc:
                 last_error = exc
-                is_429 = isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429
-                if is_429:
+                status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                if status == 429:
                     cooldown = self.handle_rate_limit(exc.response, key_rotator=self._key_rotator)
                     logger.warning(
                         "groq.chat.rate_limited",
@@ -120,18 +129,41 @@ class GroqProvider(AIProvider):
                     )
                     if not self._key_rotator.has_multiple_keys:
                         break
+                elif status in (401, 402):
+                    if self._key_rotator.has_multiple_keys:
+                        logger.warning(
+                            "groq.chat.key_error_rotating",
+                            status=status,
+                            attempt=attempt,
+                            keys_available=self._key_rotator.key_count,
+                        )
+                        self._key_rotator.rotate()
+                    else:
+                        logger.warning(
+                            "groq.chat.unauthorized_or_payment_required",
+                            status=status,
+                            error=str(exc),
+                        )
+                        break
+                elif status in (400, 403, 404, 413, 422):
+                    logger.warning(
+                        "groq.chat.client_error",
+                        status=status,
+                        error=str(exc),
+                    )
+                    break
                 else:
                     logger.warning(
                         "groq.chat.retry",
                         attempt=attempt,
-                        max_retries=self._max_retries,
+                        max_retries=total_attempts,
                         error=str(exc),
                     )
-                if attempt == self._max_retries:
+                if attempt == total_attempts:
                     break
 
         raise ConnectionError(
-            f"Groq chat failed after {self._max_retries} attempts: {last_error}"
+            f"Groq chat failed after {attempt} attempts: {last_error}"
         )
 
     # -- Chat (streaming) ---------------------------------------------------
@@ -181,8 +213,8 @@ class GroqProvider(AIProvider):
                         except json.JSONDecodeError:
                             continue
 
-                        delta = data.get("choices", [{}])[0].get("delta", {})
-                        content = delta.get("content", "")
+                        delta = (data.get("choices") or [{}])[0].get("delta", {})
+                        content = delta.get("content") or delta.get("reasoning") or delta.get("reasoning_content") or ""
                         if content:
                             yield StreamChunk(
                                 content=content,
@@ -192,6 +224,8 @@ class GroqProvider(AIProvider):
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 429:
                 self.handle_rate_limit(exc.response, key_rotator=self._key_rotator)
+            elif exc.response.status_code in (401, 402) and self._key_rotator.has_multiple_keys:
+                self._key_rotator.rotate()
             raise
 
     # -- Health check -------------------------------------------------------

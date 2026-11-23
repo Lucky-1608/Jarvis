@@ -140,11 +140,14 @@ class APIKeyRotator:
     def __init__(self, api_keys_str: str | list[str], api_key: str = ""):
         self.keys: list[str] = []
         if isinstance(api_keys_str, list):
-            self.keys = [k.strip() for k in api_keys_str if k.strip()]
+            self.keys = [k.strip().strip("\"'") for k in api_keys_str if k.strip().strip("\"'")]
         elif api_keys_str:
-            self.keys = [k.strip() for k in api_keys_str.split(",") if k.strip()]
+            clean_str = api_keys_str.strip().strip("\"'")
+            self.keys = [k.strip().strip("\"'") for k in clean_str.split(",") if k.strip().strip("\"'")]
         if not self.keys and api_key:
-            self.keys = [api_key.strip()]
+            clean_single = api_key.strip().strip("\"'")
+            if clean_single:
+                self.keys = [clean_single]
         self._index = 0
 
     @property
@@ -228,7 +231,7 @@ class AIProvider(ABC):
         ...
 
     @abstractmethod
-    async def chat_stream(
+    def chat_stream(
         self,
         messages: list[Message],
         *,

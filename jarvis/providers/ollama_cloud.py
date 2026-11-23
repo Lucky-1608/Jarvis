@@ -9,10 +9,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import Any
 
-try:
-    import httpx
-except ImportError:
-    httpx = None
+import httpx
 import structlog
 
 from jarvis.config.settings import get_settings
@@ -119,7 +116,12 @@ class OllamaCloudProvider(AIProvider):
             payload["format"] = "json"
 
         last_error: Exception | None = None
-        for attempt in range(1, self._max_retries + 1):
+        total_attempts = (
+            max(self._max_retries, self._key_rotator.key_count)
+            if self._key_rotator.has_multiple_keys
+            else self._max_retries
+        )
+        for attempt in range(1, total_attempts + 1):
             try:
                 async with httpx.AsyncClient(
                     timeout=self._timeout, headers=self._get_headers()
@@ -150,8 +152,8 @@ class OllamaCloudProvider(AIProvider):
 
             except (httpx.HTTPStatusError, httpx.ConnectError, httpx.TimeoutException) as exc:
                 last_error = exc
-                is_429 = isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429
-                if is_429:
+                status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                if status == 429:
                     cooldown = self.handle_rate_limit(exc.response, key_rotator=self._key_rotator)
                     logger.warning(
                         "ollama_cloud.chat.rate_limited",
@@ -161,18 +163,41 @@ class OllamaCloudProvider(AIProvider):
                     )
                     if not self._key_rotator.has_multiple_keys:
                         break
+                elif status in (401, 402):
+                    if self._key_rotator.has_multiple_keys:
+                        logger.warning(
+                            "ollama_cloud.chat.key_error_rotating",
+                            status=status,
+                            attempt=attempt,
+                            keys_available=self._key_rotator.key_count,
+                        )
+                        self._key_rotator.rotate()
+                    else:
+                        logger.warning(
+                            "ollama_cloud.chat.unauthorized_or_payment_required",
+                            status=status,
+                            error=str(exc),
+                        )
+                        break
+                elif status in (400, 403, 404, 413, 422):
+                    logger.warning(
+                        "ollama_cloud.chat.client_error",
+                        status=status,
+                        error=str(exc),
+                    )
+                    break
                 else:
                     logger.warning(
                         "ollama_cloud.chat.retry",
                         attempt=attempt,
-                        max_retries=self._max_retries,
+                        max_retries=total_attempts,
                         error=str(exc),
                     )
-                if attempt == self._max_retries:
+                if attempt == total_attempts:
                     break
 
         raise ConnectionError(
-            f"Ollama Cloud chat failed after {self._max_retries} attempts: {last_error}"
+            f"Ollama Cloud chat failed after {attempt} attempts: {last_error}"
         )
 
     # -- Chat (streaming) ---------------------------------------------------
@@ -239,6 +264,8 @@ class OllamaCloudProvider(AIProvider):
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 429:
                 self.handle_rate_limit(exc.response, key_rotator=self._key_rotator)
+            elif exc.response.status_code in (401, 402) and self._key_rotator.has_multiple_keys:
+                self._key_rotator.rotate()
             raise
 
     # -- Health check -------------------------------------------------------
