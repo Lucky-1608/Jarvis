@@ -65,6 +65,36 @@ class ToolRegistry:
         """Return just the tool names."""
         return list(self._tools.keys())
 
+    def get_compact_catalog(self) -> str:
+        """Return a compact catalog string with category grouping and truncated descriptions.
+
+        Example output::
+
+            ## SYSTEM
+            - check_system_health: Check the health of Jarvis subsystems.
+            - system_info: Get current system information.
+
+            ## WEB
+            - web_search: Search the web for current information.
+        """
+        groups: dict[str, list[str]] = {}
+        for tool in self._tools.values():
+            cat = tool.metadata.category.value.upper()
+            desc = tool.metadata.description
+            # Truncate to first sentence or 100 chars
+            if ". " in desc:
+                desc = desc[:desc.index(". ") + 1]
+            if len(desc) > 100:
+                desc = desc[:97] + "..."
+            groups.setdefault(cat, []).append(f"- {tool.metadata.name}: {desc}")
+
+        parts: list[str] = []
+        for cat in sorted(groups):
+            parts.append(f"## {cat}")
+            parts.extend(groups[cat])
+            parts.append("")
+        return "\n".join(parts)
+
     # -- OpenAI schema export -----------------------------------------------
 
     def to_openai_tools(self, category: ToolCategory | None = None) -> list[dict[str, Any]]:

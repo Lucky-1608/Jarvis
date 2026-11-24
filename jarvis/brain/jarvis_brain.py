@@ -388,11 +388,18 @@ class JarvisBrain:
                     # Keep only tools that exist in the registry
                     selected_tools = [self._tools.get(name) for name in selected_names if self._tools.get(name)]
     
-                    # If for some reason the selector failed to pick any tools, fallback to all tools
                     if selected_tools:
                         openai_tools = [t.metadata.to_openai_schema() for t in selected_tools]
+                        logger.info(
+                            "brain.tools_selected",
+                            count=len(selected_tools),
+                            total=self._tools.count,
+                            names=[t.metadata.name for t in selected_tools],
+                        )
                     else:
+                        # Heuristic already ran inside selector; if still empty, use all tools
                         openai_tools = self._tools.to_openai_tools()
+                        logger.warning("brain.tool_selector_empty_fallback", total=self._tools.count)
                 else:
                     openai_tools = self._tools.to_openai_tools()
     

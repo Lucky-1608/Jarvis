@@ -5,41 +5,106 @@ and reduce LLM hallucinations.
 """
 from __future__ import annotations
 
+import asyncio
 import json
+from typing import TYPE_CHECKING
 
 import structlog
 
+from jarvis.config.settings import get_settings
 from jarvis.providers.base import Message
-from jarvis.router.ai_router import AIRouter
+from jarvis.tools.base import ToolCategory
 from jarvis.tools.registry import ToolRegistry
 
+if TYPE_CHECKING:
+    from jarvis.router.ai_router import AIRouter
+
 logger = structlog.get_logger(__name__)
+
+# Tools that should ALWAYS be included regardless of classification
+ALWAYS_INCLUDE = frozenset({
+    "search_web",
+    "open_app",
+})
+
+# Quick keyword -> category heuristic for timeout/error fallback
+KEYWORD_CATEGORIES: dict[str, set[ToolCategory]] = {
+    "email": {ToolCategory.COMMUNICATION},
+    "gmail": {ToolCategory.COMMUNICATION},
+    "send": {ToolCategory.COMMUNICATION},
+    "calendar": {ToolCategory.COMMUNICATION, ToolCategory.CUSTOM},
+    "search": {ToolCategory.WEB, ToolCategory.RESEARCH},
+    "browse": {ToolCategory.BROWSER, ToolCategory.WEB},
+    "open": {ToolCategory.SYSTEM, ToolCategory.BROWSER},
+    "file": {ToolCategory.FILE, ToolCategory.SYSTEM},
+    "code": {ToolCategory.CODE, ToolCategory.DEVOPS},
+    "github": {ToolCategory.CODE, ToolCategory.DEVOPS},
+    "docker": {ToolCategory.DEVOPS},
+    "screenshot": {ToolCategory.DESKTOP},
+    "screen": {ToolCategory.DESKTOP},
+    "click": {ToolCategory.DESKTOP},
+    "keyboard": {ToolCategory.DESKTOP},
+    "image": {ToolCategory.CUSTOM},
+    "memory": {ToolCategory.MEMORY},
+    "remember": {ToolCategory.MEMORY},
+    "scan": {ToolCategory.DEVOPS, ToolCategory.SYSTEM},
+    "database": {ToolCategory.DEVOPS},
+    "sql": {ToolCategory.DEVOPS},
+}
+
 
 class ToolSelector:
     def __init__(self, router: AIRouter, registry: ToolRegistry) -> None:
         self._router = router
         self._registry = registry
+        settings = get_settings()
+        self._selector_provider = settings.ai_tool_selector_provider
+        self._selector_model = settings.ai_tool_selector_model or None
+        self._timeout = settings.ai_tool_selector_timeout
+        self._max_tools = settings.ai_tool_selector_max_tools
 
     async def select_tools(self, user_input: str) -> list[str]:
         """
         Use a lightweight LLM request to classify which tools are needed.
-        Returns a list of tool names.
+        Falls back to keyword heuristic on timeout or error.
         """
-        # Build tool catalog text
-        tools = self._registry.list_all()
-        catalog_lines = []
-        for t in tools:
-            catalog_lines.append(f"- {t.name}: {t.description}")
-        catalog = "\n".join(catalog_lines)
+        try:
+            selected = await asyncio.wait_for(
+                self._llm_select(user_input),
+                timeout=self._timeout,
+            )
+            if len(selected) > self._max_tools:
+                selected = selected[:self._max_tools]
+            # Always include core tools
+            for name in ALWAYS_INCLUDE:
+                if name not in selected and self._registry.get(name):
+                    selected.append(name)
+            logger.info(
+                "tool_selector.success",
+                input_preview=user_input[:30],
+                selected_count=len(selected),
+                method="llm",
+            )
+            return selected
+        except asyncio.TimeoutError:
+            logger.warning("tool_selector.timeout", timeout=self._timeout)
+            return self._heuristic_select(user_input)
+        except Exception as e:
+            logger.warning("tool_selector.failed", error=str(e))
+            return self._heuristic_select(user_input)
+
+    async def _llm_select(self, user_input: str) -> list[str]:
+        """LLM-based tool selection using a dedicated fast provider."""
+        catalog = self._registry.get_compact_catalog()
 
         system_prompt = (
-            "You are an expert intent analyzer for an autonomous AI assistant.\n"
-            "Your job is to read the user's prompt and output a JSON array of tool names "
-            "that might be required to fulfill the user's request. Be generous but filter out obviously unrelated tools.\n"
-            "Only output valid JSON in this format: {\"tools\": [\"tool_name1\", \"tool_name2\"]}\n\n"
-            "AVAILABLE TOOLS:\n"
-            f"{catalog}\n\n"
-            "Always include 'search_web' or general OS tools if the request implies generic reasoning or lookup."
+            "You are a tool classifier. Given a user request and a tool catalog, "
+            "output ONLY a JSON object listing the tool names needed.\n"
+            'Format: {"tools": ["tool_name1", "tool_name2"]}\n'
+            "Rules:\n"
+            "- Select 3-15 tools max. Be precise, not generous.\n"
+            "- Only select tools that are directly relevant.\n\n"
+            f"TOOL CATALOG:\n{catalog}"
         )
 
         messages = [
@@ -47,30 +112,56 @@ class ToolSelector:
             Message(role="user", content=user_input),
         ]
 
-        try:
-            # We want a fast, cheap model if possible, but we'll use the primary router for now
-            # since it already handles fallback and latency.
-            # We enforce JSON output format if supported.
-            response = await self._router.chat(
-                messages,
-                response_format={"type": "json_object"},
-                temperature=0.0,
-            )
+        response = await self._router.chat(
+            messages,
+            provider=self._selector_provider,
+            model=self._selector_model,
+            response_format={"type": "json_object"},
+            temperature=0.0,
+            max_tokens=256,
+        )
 
-            content = response.content or ""
-            # Some providers might wrap json in markdown block
-            content = content.replace("```json", "").replace("```", "").strip()
+        content = response.content or ""
+        content = content.replace("```json", "").replace("```", "").strip()
+        data = json.loads(content)
+        selected_tools = data.get("tools", [])
 
-            data = json.loads(content)
-            selected_tools = data.get("tools", [])
+        if not isinstance(selected_tools, list):
+            selected_tools = []
 
-            if not isinstance(selected_tools, list):
-                selected_tools = []
+        # Validate tool names actually exist in registry
+        return [str(t) for t in selected_tools if self._registry.get(str(t))]
 
-            logger.info("tool_selector.success", input_preview=user_input[:30], selected_count=len(selected_tools))
-            return [str(t) for t in selected_tools]
+    def _heuristic_select(self, user_input: str) -> list[str]:
+        """Fast keyword-based fallback when LLM fails or times out."""
+        input_lower = user_input.lower()
+        matched_categories: set[ToolCategory] = set()
 
-        except Exception as e:
-            logger.warning("tool_selector.failed", error=str(e))
-            # Fallback to returning ALL tools so the pipeline doesn't break
-            return self._registry.list_names()
+        for keyword, categories in KEYWORD_CATEGORIES.items():
+            if keyword in input_lower:
+                matched_categories.update(categories)
+
+        # Sensible defaults if no keywords match
+        if not matched_categories:
+            matched_categories = {ToolCategory.SYSTEM, ToolCategory.WEB}
+
+        selected = []
+        for tool in self._registry.list_all():
+            if tool.category in matched_categories:
+                selected.append(tool.name)
+
+        for name in ALWAYS_INCLUDE:
+            if name not in selected and self._registry.get(name):
+                selected.append(name)
+
+        if len(selected) > self._max_tools:
+            selected = selected[:self._max_tools]
+
+        logger.info(
+            "tool_selector.success",
+            input_preview=user_input[:30],
+            selected_count=len(selected),
+            method="heuristic",
+            categories=[c.value for c in matched_categories],
+        )
+        return selected

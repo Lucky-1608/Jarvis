@@ -186,6 +186,10 @@ class JarvisSettings(BaseSettings):
     ai_primary_provider: str = "ollama_cloud"
     ai_fallback_providers: str = "opencode,nvidia,groq,gemini"
     ai_tool_selector_enabled: bool = False
+    ai_tool_selector_provider: str = "groq"
+    ai_tool_selector_model: str = ""
+    ai_tool_selector_timeout: int = 10
+    ai_tool_selector_max_tools: int = 20
 
     # --- Vision routing -----------------------------------------------------
     vision_provider: str = "ollama_cloud"
