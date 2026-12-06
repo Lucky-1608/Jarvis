@@ -15,8 +15,8 @@ class CompanionManager:
         self.active_connections: dict[str, WebSocket] = {}
         # Maps connection_id to device type ("pc", "mobile", "web")
         self.device_types: dict[str, str] = {}
-        # Maps task_id to asyncio.Future waiting for a response
-        self.pending_tasks: dict[str, asyncio.Future] = {}
+        # Maps task IDs to the intended connection and pending response.
+        self.pending_tasks: dict[str, tuple[str, asyncio.Future]] = {}
 
     async def connect(self, websocket: WebSocket) -> str:
         await websocket.accept()
@@ -77,97 +77,49 @@ class CompanionManager:
         timeout: int = 15,
         target_device: str = "pc",
     ) -> dict[str, Any]:
-        """
-        Sends a command to the specified companion (or first available) and waits for the response.
-        Prioritizes the most recently connected companion and automatically prunes broken sockets.
-        Raises TimeoutError if it takes too long.
-        Raises ConnectionError if no companions are connected.
-        """
-        if not self.has_companions():
-            raise ConnectionError("No local companions are currently connected.")
-
-        # Find all connections matching the target device, newest first
-        matching_cids = [
-            cid for cid in self.active_connections.keys()
+        """Send to the newest connection of the intended device type and wait for its reply."""
+        matching = [
+            cid for cid in self.active_connections
             if self.device_types.get(cid) == target_device
         ]
-        matching_cids.reverse()
+        if not matching:
+            raise ConnectionError(f"No {target_device} companion is currently connected.")
 
-        # Fallback to any active connection if specific target isn't found
-        if not matching_cids:
-            matching_cids = list(self.active_connections.keys())
-            matching_cids.reverse()
-
+        connection_id = matching[-1]
+        websocket = self.active_connections[connection_id]
         task_id = str(uuid.uuid4())
-        future = asyncio.Future()
-        self.pending_tasks[task_id] = future
-
-        payload = {
-            "action": action,
-            "task_id": task_id,
-            "params": params
-        }
-
-        sent = False
-        last_error = None
-
-        for cid in matching_cids:
-            websocket = self.active_connections.get(cid)
-            if not websocket:
-                continue
-            try:
-                await websocket.send_json(payload)
-                logger.debug(
-                    "companion.command_sent",
-                    action=action,
-                    task_id=task_id,
-                    connection_id=cid,
-                )
-                sent = True
-                break
-            except Exception as e:
-                logger.warning(
-                    "companion.send_failed_pruning",
-                    action=action,
-                    connection_id=cid,
-                    error=str(e),
-                )
-                self.disconnect(cid)
-                last_error = e
-
-        if not sent:
-            if task_id in self.pending_tasks:
-                del self.pending_tasks[task_id]
-            err_msg = f"Failed to deliver command to {target_device} companion: {str(last_error)}"
-            raise ConnectionError(err_msg)
-
-
+        future = asyncio.get_running_loop().create_future()
+        self.pending_tasks[task_id] = (connection_id, future)
         try:
-            # Wait for the companion to reply
-            response = await asyncio.wait_for(future, timeout=timeout)
-            return response
+            try:
+                await websocket.send_json({"action": action, "task_id": task_id, "params": params})
+            except Exception:
+                self.disconnect(connection_id)
+                raise ConnectionError("Companion command delivery is uncertain.") from None
+            logger.debug(
+                "companion.command_sent", action=action, task_id=task_id,
+                connection_id=connection_id,
+            )
+            return await asyncio.wait_for(future, timeout=timeout)
         except TimeoutError:
             logger.warning("companion.command_timeout", action=action, task_id=task_id)
-            if task_id in self.pending_tasks:
-                del self.pending_tasks[task_id]
             raise
-        except Exception as e:
-            logger.error("companion.command_error", error=str(e), action=action, task_id=task_id)
-            if task_id in self.pending_tasks:
-                del self.pending_tasks[task_id]
-            raise
+        finally:
+            self.pending_tasks.pop(task_id, None)
+            future.cancel()
 
-
-    async def handle_response(self, task_id: str, payload: dict[str, Any]):
-        """Called when the WebSocket receives a response from the companion."""
-        if task_id in self.pending_tasks:
-            future = self.pending_tasks[task_id]
-            if not future.done():
-                future.set_result(payload)
-            del self.pending_tasks[task_id]
+    async def handle_response(
+        self, connection_id: str, task_id: str, payload: dict[str, Any]
+    ) -> None:
+        pending = self.pending_tasks.get(task_id)
+        if pending is None or pending[0] != connection_id:
+            logger.warning("companion.unmatched_response", connection_id=connection_id)
+            return
+        _, future = pending
+        if not future.done():
+            future.set_result(payload)
             logger.debug("companion.response_received", task_id=task_id)
-        else:
-            logger.warning("companion.unknown_task", task_id=task_id)
+
 
 # Global singleton
 companion_manager = CompanionManager()

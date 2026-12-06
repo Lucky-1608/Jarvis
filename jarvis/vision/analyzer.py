@@ -74,6 +74,8 @@ class VisionResult:
     recommended_actions: list[str] = field(default_factory=list)
     confidence: float = 0.0
     raw_response: str = ""
+    provider: str = ""
+    model: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -103,8 +105,16 @@ class VisionAnalyzer:
         self._router = router
         self._bus = get_event_bus()
         settings = get_settings()
-        self._model = model or getattr(settings, "vision_model", "gemma4:cloud")
-        self._provider = provider or getattr(settings, "vision_provider", "ollama_cloud")
+        self._explicit_provider = provider is not None or settings.vision_provider_explicit
+        self._provider = provider or settings.effective_vision_provider
+        self._model = model or settings.effective_vision_model
+        raw_vision_provider = getattr(settings, "vision_provider", "ollama_cloud").strip()
+        self._fallback_provider = (
+            "ollama_cloud"
+            if raw_vision_provider.lower() in ("", "auto", "ollama_gateway")
+            else raw_vision_provider
+        )
+        self._fallback_model = getattr(settings, "vision_model", "gemma4:cloud").strip() or "gemma4:cloud"
 
     def _ensure_router(self) -> AIRouter:
         if self._router is None:
@@ -154,17 +164,42 @@ class VisionAnalyzer:
         ]
 
         try:
-            response = await router.chat(
-                messages,
-                temperature=0.2,
-                max_tokens=2048,
-                provider=self._provider,
-                model=self._model,
-                response_format={"type": "json_object"},
-            )
+            try:
+                response = await router.chat(
+                    messages,
+                    temperature=0.2,
+                    max_tokens=2048,
+                    provider=self._provider,
+                    model=self._model,
+                    response_format={"type": "json_object"},
+                )
+            except Exception as primary_exc:
+                if (
+                    not self._explicit_provider
+                    and self._provider == "ollama_gateway"
+                    and self._fallback_provider
+                    and self._fallback_provider != "ollama_gateway"
+                ):
+                    logger.warning(
+                        "vision.gateway_fallback",
+                        fallback_provider=self._fallback_provider,
+                        error=str(primary_exc),
+                    )
+                    response = await router.chat(
+                        messages,
+                        temperature=0.2,
+                        max_tokens=2048,
+                        provider=self._fallback_provider,
+                        model=self._fallback_model,
+                        response_format={"type": "json_object"},
+                    )
+                else:
+                    raise
 
             result = self._parse_vision_response(response.content)
             result.raw_response = response.content
+            result.provider = response.provider
+            result.model = response.model
 
         except Exception as exc:
             logger.error("vision.analysis_failed", error=str(exc))

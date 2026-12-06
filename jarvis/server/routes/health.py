@@ -1,7 +1,7 @@
 """
 Jarvis OS — Health API Routes.
 
-GET /api/health — Full system health check
+GET /api/health returns readiness. GET /api/health/details probes the subsystems.
 """
 
 from __future__ import annotations
@@ -14,6 +14,12 @@ router = APIRouter()
 
 
 @router.get("/health")
+async def readiness():
+    """Public readiness without subsystem details or outbound probes."""
+    return {"status": "ready"}
+
+
+@router.get("/health/details")
 async def health_check():
     """
     Check the health of all Jarvis subsystems.
@@ -21,7 +27,7 @@ async def health_check():
     Returns status for:
     - Brain (core orchestrator)
     - AI providers (OpenCode)
-    - Memory system (ChromaDB)
+    - Memory system
     - Tool registry
     """
     brain = get_brain()

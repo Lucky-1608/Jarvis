@@ -24,9 +24,11 @@ jobs:
           
       - name: Run linting
         run: |
-          # Basic linting (we will use ruff if available)
-          pip install ruff
+          ruff check jarvis/automation/reminders.py jarvis/server/auth.py jarvis/server/companion_manager.py jarvis/server/routes/reminders.py tests/
           ruff check jarvis/ || true
+
+      - name: Run backend tests
+        run: python -m pytest
           
       - name: Verify Backend Builds
         run: |
@@ -45,5 +47,5 @@ jobs:
       - name: Install and Build Frontend
         working-directory: ./jarvis/frontend
         run: |
-          npm install --legacy-peer-deps
+          npm ci --legacy-peer-deps
           npm run build

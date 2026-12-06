@@ -71,6 +71,6 @@ if [ "$BIND_HOST" != "127.0.0.1" ] && [ "$BIND_HOST" != "localhost" ] && [ "$BIN
     export JARVIS_REQUIRE_AUTH=true
 fi
 export JARVIS_BIND_HOST="$BIND_HOST"
-python -m uvicorn jarvis.server.app:app --host "$BIND_HOST" --port "$PORT" --proxy-headers --forwarded-allow-ips="*"
+python -m uvicorn jarvis.server.app:app --host "$BIND_HOST" --port "$PORT" --no-proxy-headers
 
 

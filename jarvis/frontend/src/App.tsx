@@ -107,7 +107,7 @@ function App() {
       getBaseUrl().then(async (baseUrl) => {
         if (!isMounted) return;
         const targetUrl = baseUrl || window.location.origin;
-        const ticket = await getWebSocketTicket();
+        const ticket = await getWebSocketTicket('/api/ws/companion');
         companion = new CompanionService(targetUrl, ticket);
         companion.connect();
 

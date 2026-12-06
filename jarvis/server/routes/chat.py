@@ -10,11 +10,12 @@ from __future__ import annotations
 import asyncio
 import json
 
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
 from jarvis.server.auth import authenticate_websocket
 from jarvis.server.dependencies import get_brain
+from jarvis.server.routes.reminders import reminder_chat_reply
 
 router = APIRouter()
 
@@ -40,8 +41,11 @@ class ChatResponse(BaseModel):
 # REST endpoint
 # ---------------------------------------------------------------------------
 @router.post("/chat", response_model=ChatResponse)
-async def chat(request: ChatRequest):
+async def chat(request: ChatRequest, connection: Request):
     """Send a message to Jarvis and receive a response."""
+    reply = await reminder_chat_reply(connection, request.message)
+    if reply is not None:
+        return ChatResponse(content=reply, provider="deterministic")
     brain = get_brain()
     try:
         result = await brain.process(request.message)
@@ -110,7 +114,6 @@ async def chat_stream(ws: WebSocket):
     if not await authenticate_websocket(ws):
         return
     await ws.accept()
-    brain = get_brain()
 
     try:
         while True:
@@ -118,11 +121,16 @@ async def chat_stream(ws: WebSocket):
             payload = json.loads(data)
             message = payload.get("message", "")
 
-            if not message:
+            if not isinstance(message, str) or not message:
                 await ws.send_json({"error": "No message provided"})
                 continue
 
-            async for chunk in brain.process_stream(message):
+            reply = await reminder_chat_reply(ws, message)
+            if reply is not None:
+                await ws.send_json({"chunk": reply, "done": True, "provider": "deterministic"})
+                continue
+
+            async for chunk in get_brain().process_stream(message):
                 await ws.send_json({
                     "chunk": chunk.content,
                     "done": chunk.done,

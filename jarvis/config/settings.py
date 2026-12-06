@@ -49,6 +49,41 @@ class OllamaCloudSettings(BaseSettings):
     timeout: int = 300
     max_retries: int = 3
 
+
+class OllamaGatewaySettings(BaseSettings):
+    """Oracle-hosted OpenAI-compatible Ollama gateway configuration."""
+
+    model_config = SettingsConfigDict(env_prefix="OLLAMA_", env_file=".env", extra="ignore")
+
+    base_url: str = ""
+    model: str = ""
+    api_key: str = ""
+    timeout: int = 120
+    max_retries: int = 2
+    max_tokens: int = 1024
+    max_context_tokens: int = 4096
+
+    @property
+    def clean_api_key(self) -> str:
+        return self.api_key.strip().strip("\"'")
+
+    @property
+    def clean_model(self) -> str:
+        return self.model.strip().strip("\"'")
+
+    @property
+    def normalized_base_url(self) -> str:
+        raw = self.base_url.strip().strip("\"'").rstrip("/")
+        if not raw:
+            return ""
+        if raw.endswith("/v1"):
+            return raw
+        return f"{raw}/v1"
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.normalized_base_url and self.clean_model and self.clean_api_key)
+
 class NvidiaNimSettings(BaseSettings):
     """Nvidia NIM provider configuration (high-performance fallback)."""
 
@@ -206,6 +241,7 @@ class JarvisSettings(BaseSettings):
     # --- Sub-settings (composed manually) -----------------------------------
     opencode: OpenCodeSettings = Field(default_factory=OpenCodeSettings)
     ollama_cloud: OllamaCloudSettings = Field(default_factory=OllamaCloudSettings)
+    ollama_gateway: OllamaGatewaySettings = Field(default_factory=OllamaGatewaySettings)
     nvidia: NvidiaNimSettings = Field(default_factory=NvidiaNimSettings)
     groq: GroqSettings = Field(default_factory=GroqSettings)
     gemini: GeminiSettings = Field(default_factory=GeminiSettings)
@@ -214,6 +250,82 @@ class JarvisSettings(BaseSettings):
     obsidian: ObsidianSettings = Field(default_factory=ObsidianSettings)
     memory: MemorySettings = Field(default_factory=MemorySettings)
     server: ServerSettings = Field(default_factory=ServerSettings)
+
+    @property
+    def ai_primary_provider_explicit(self) -> bool:
+        """Return True if AI_PRIMARY_PROVIDER was explicitly overridden."""
+        value = self.ai_primary_provider.strip()
+        return (
+            "ai_primary_provider" in self.model_fields_set
+            and bool(value)
+            and value.lower() != "auto"
+        )
+
+    @property
+    def effective_ai_primary_provider(self) -> str:
+        """Resolve the active primary provider, preferring ollama_gateway when configured."""
+        if self.ai_primary_provider_explicit:
+            explicit = self.ai_primary_provider.strip()
+            if explicit == "ollama_gateway" and not self.ollama_gateway.is_configured:
+                return "ollama_cloud"
+            return explicit
+        if self.ollama_gateway.is_configured:
+            return "ollama_gateway"
+        return self.ai_primary_provider.strip() or "ollama_cloud"
+
+    @property
+    def effective_ai_fallback_providers(self) -> list[str]:
+        """Resolve fallback providers, keeping the existing default as first fallback."""
+        configured_fallbacks = [
+            n.strip() for n in self.ai_fallback_providers.split(",") if n.strip()
+        ]
+        primary = self.effective_ai_primary_provider
+        fallbacks: list[str] = []
+        if (
+            not self.ai_primary_provider_explicit
+            and primary == "ollama_gateway"
+            and self.ai_primary_provider
+            and self.ai_primary_provider.strip().lower() not in ("ollama_gateway", "auto")
+        ):
+            fallbacks.append(self.ai_primary_provider.strip())
+        for name in configured_fallbacks:
+            if name == primary or name in fallbacks:
+                continue
+            if name == "ollama_gateway" and not self.ollama_gateway.is_configured:
+                continue
+            fallbacks.append(name)
+        return fallbacks
+
+    @property
+    def vision_provider_explicit(self) -> bool:
+        """Return True if VISION_PROVIDER was explicitly overridden."""
+        value = self.vision_provider.strip()
+        return (
+            "vision_provider" in self.model_fields_set
+            and bool(value)
+            and value.lower() != "auto"
+        )
+
+    @property
+    def effective_vision_provider(self) -> str:
+        """Resolve the active vision provider, preferring ollama_gateway when configured."""
+        if self.vision_provider_explicit:
+            explicit = self.vision_provider.strip()
+            if explicit == "ollama_gateway" and not self.ollama_gateway.is_configured:
+                return "ollama_cloud"
+            return explicit
+        if self.ollama_gateway.is_configured:
+            return "ollama_gateway"
+        return self.vision_provider.strip() or "ollama_cloud"
+
+    @property
+    def effective_vision_model(self) -> str | None:
+        """Resolve the active vision model."""
+        if "vision_model" in self.model_fields_set and self.vision_model.strip():
+            return self.vision_model.strip()
+        if self.effective_vision_provider == "ollama_gateway":
+            return self.ollama_gateway.clean_model or None
+        return self.vision_model.strip() or None
 
     # --- Derived paths ------------------------------------------------------
     @property

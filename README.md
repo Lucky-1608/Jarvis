@@ -2,22 +2,16 @@
 
 # 🌊 Jarvis OS
 
-**A self-hosted autonomous AI assistant that runs 24/7 — and proves what it did.**
+**A self-hosted digital secretary for chat, reminders, and device workflows.**
 
 [![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-WebSocket-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![Kotlin](https://img.shields.io/badge/Android-Kotlin-3DDC84?style=flat-square&logo=android&logoColor=white)](https://kotlinlang.org)
 [![Postgres](https://img.shields.io/badge/Database-PostgreSQL-336791?style=flat-square&logo=postgresql&logoColor=white)](https://postgresql.org)
 [![pgvector](https://img.shields.io/badge/Vector_DB-pgvector-FF6F00?style=flat-square)](https://github.com/pgvector/pgvector)
-[![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](pyproject.toml)
 
-<samp>
-
-**$0 inference spend** · **~2s typical reply** · **5-provider failover** · **solo build**
-
-</samp>
-
-*Most AI assistants just talk; Jarvis acts and proves it. It operates not as a simple chatbot, but as a persistent, self-hosted digital secretary running continuously in the background. Driven by a resilient 5-provider LLM cascade, it manages your communications, routes critical alerts to your phone via native WhatsApp and Telegram bridges, and proactively filters out scams. Crucially, Jarvis features true autonomy—scheduling its own tasks and generating cryptographic Truth Seals to mathematically verify every real-world action it executes on your behalf.*
+Jarvis brings a React dashboard, voice, messaging bridges, and companion devices to a self-hosted backend. The verified local milestone is a private Telegram reminder that survives restart and reports a durable delivery outcome.
 
 </div>
 
@@ -26,110 +20,67 @@
 ## 📖 Table of Contents
 1. [Why this exists](#-why-this-exists)
 2. [Core Architecture](#-core-architecture)
-3. [Deep Dive: Capabilities & Features](#-deep-dive-capabilities--features)
-   - [AI Router & Multi-Provider Cascade](#ai-router--multi-provider-cascade)
-   - [Semantic Memory & Vector DB](#semantic-memory--vector-db)
-   - [Verified Missions & Truth Seals](#verified-missions--truth-seals)
-   - [Messaging & Voice Integrations](#messaging--voice-integrations)
-4. [Prerequisites](#-prerequisites)
-5. [Installation & Setup (Local)](#-installation--setup-local)
-6. [Installation & Setup (Docker)](#-installation--setup-docker)
-7. [Environment Configuration (`.env`)](#-environment-configuration-env)
+3. [Telegram reminder milestone](#telegram-reminder-milestone)
+4. [Capabilities](#-capabilities)
+5. [Prerequisites](#-prerequisites)
+6. [Installation & Setup (Local)](#-installation--setup-local)
+7. [Environment Configuration](#-environment-configuration)
 8. [CLI Reference](#-cli-reference)
 9. [Project Structure](#-project-structure)
-10. [Development & AI Workflows](#-development--ai-workflows)
+10. [Development](#-development)
 11. [License](#-license)
 
 ---
 
 ## ❓ Why this exists
 
-Every AI assistant you can rent is **request–response**: it helps for three minutes when prompted,
-then stops existing. Its memory of you belongs to the vendor. It has no hands. And you cannot audit
-whether it actually did what it said.
-
-Jarvis OS is the opposite of all four. It owns its data, runs on hardware you control, holds intentions
-across days, acts through real devices — and every consequential action leaves a ground-truth record
-that can be diffed against what it claimed.
-
-Language models lie about their own actions — not maliciously, but because pattern-matching a plausible confirmation is easier than doing the work. Mine once reported *"Task scheduled successfully"* with no row in the database. Everything below is downstream of taking that seriously.
+An assistant I used once reported *"Task scheduled successfully"* with no row in the database. That experience shaped Jarvis’s goal of recording what it did and showing the evidence behind its response.
 
 ---
 
 ## 🏗️ Core Architecture
 
-```
-                            ┌──────────────────────────────────┐
-                            │           CLOUD BRAIN            │
-                            │    FastAPI · WebSocket :8000     │
-                            │                                  │
-   WhatsApp  ◄──Baileys───► │  router ───► 5-provider cascade  │ ◄──WS──► React UI /
-   (loop-proof              │      │         opencode →        │          Dashboard
-    secretary)              │      │         gemini →          │        
-                            │      │         ollama →          │
-   Telegram  ◄──Bot API───► │      │         groq → nvidia     │
-                            │      │                           │ ◄──WS──► Device nodes
-   Gmail  ◄────poll───────► │      │                           │      laptop ✓  phone ✓
-   (+ Guardian scan)        │      │                           │      (AccessibilityService)
-                            │  memory tree      scheduler      │
-   Calendar ◄──OAuth──────► │  (episodic →                     │
-                            │   summary)                       │
-                            │                                  │
-                            │  pgvector      [TOOL RESULTS]    │
-                            │  semantic       truth seals      │
-                            │  recall         (the lie detector│
-                            └──────────────────────────────────┘
+```text
+Dashboard and bridge chat  ->  FastAPI  ->  Jarvis brain and tool registry
+Voice and companion apps   ->  REST and dedicated WebSocket routes
+Private Telegram /remind   ->  Reminder API  ->  SQLite  ->  Worker  ->  Telegram bridge
+REST or streaming chat     ->  /reminder <id>  ->  Stored receipt
 ```
 
-**One brain, multiple entry points**. A single `/ws` WebSocket carries chat, status, streamed UI state, and device-node registration.
+Chat uses `/api/chat` and `/api/chat/stream`. Dashboard events use `/api/hud/ws`, and companion devices use `/api/ws/companion`. The [audit and runbook](docs/secretary-milestone.md) trace the complete paths and document the remaining policy gaps.
 
 ---
+
+## Telegram reminder milestone
+
+The owner sends `/remind 2030-01-01T09:00:00+05:30 Read the fixture receipt` in their private Telegram chat. Jarvis checks the bridge credential and chat identity, saves the schedule, and reads it back before acknowledging it. This command uses no model. The worker claims the due reminder from SQLite, and a repeated Telegram message ID returns the existing schedule. Use `/reminder <id>` in chat or `GET /api/reminders/{id}` for the persisted outcome.
+
+Run the local fixture with a fake Telegram identity and fake bridge. It verifies the saved schedule, restarts the worker, and checks that competing workers and a repeated run produce one send and a durable receipt.
+
+```bash
+python -m pytest -p no:cacheprovider -q -s tests/test_reminders.py::test_demo_telegram_reminder_survives_restart
+```
+
+A rejected send is `failed`. A lost reply or missing independent evidence is `unknown`, and the worker leaves that attempt for review. The live adapter can record Telegram’s acknowledgement as provider acceptance. Live delivery remains unverified. See the [demo and recovery runbook](docs/secretary-milestone.md#fake-telegram-demo).
 
 ## ✨ Capabilities
 
 | Capability | How it works |
 |---|---|
-| **Messaging secretary** | Native WhatsApp (Baileys) and Telegram Bot. Implements rate limiting, 5s debounce. Echo-loop-proof by design. |
-| **Verified missions** | A goal is decomposed into steps, each with an *objectively checkable* verification. It's done because evidence proved it. |
-| **Automated Briefings** | Scheduled daemon performs periodic email analysis and pushes intelligent summaries directly to WhatsApp and Telegram via local bridge endpoints. |
-| **Device hands** | Lightweight agents connect *outbound* from laptop and phone and register capabilities. The Android client drives arbitrary apps via a native Kotlin `AccessibilityService`. |
-| **Guardian fraud shield** | Rule-first scam detection on inbound mail and messages. Warn-only — never auto-deletes, auto-replies, or clicks. |
-| **Truth seals** | Every side-effecting tool call generates a cryptographic `seal_id` (currently stored in-memory). Claims are auditable against seals; when words and seals disagree, **seals win**. |
-| **Multimodal Intel** | Instantly parses images, PDFs, Word docs, Excel, PowerPoint, and text files attached via bridges or UI. Extracts text via local `markitdown` and uses native vision routing, while keeping memory DBs clean. |
-| **Vector memory** | Deep semantic recall on every message via `pgvector` or ChromaDB, allowing meaning-based retrieval across thousands of past interactions. |
-| **GraphRAG** | Uses Graphify to understand codebase architecture and concept relationships contextually, not just textually. |
-
----
-
-## 🔍 Deep Dive: Advanced Features
-
-### AI Router & Multi-Provider Cascade
-Jarvis never goes offline due to a single API failure. It uses a **5-tier provider failover cascade**:
-1. **OpenCode** (Primary focus)
-2. **Ollama Cloud** (Remote Llama/Minimax)
-3. **Nvidia NIM** (High-performance fallback for heavy lifting)
-4. **Groq** (Cloud fallback)
-5. **Google Gemini** (Cloud fallback)
-6. **Local Ollama** (Offline capability for absolute privacy)
-
-### Semantic Memory & Vector DB
-Jarvis remembers you across sessions using an advanced two-tier memory system:
-- **Episodic Memory:** Short-term conversational context.
-- **Semantic Vector Recall:** Powered by `pgvector` (PostgreSQL) or ChromaDB, utilizing local embeddings (`BAAI/bge-small-en-v1.5`) or Jina API to retrieve context from thousands of past interactions.
-
-### Voice & Multimodal Integrations
-- **Multimodal Intelligence:** Seamlessly handles images, PDFs, DOCX, XLSX, and plain text files uploaded via the Companion App, WhatsApp, or Telegram. Images are intelligently routed to vision models (OpenCode, Gemini, etc.), while rich documents are parsed entirely locally via Microsoft's `markitdown` library and injected into the prompt, without bloating the semantic vector store with base64 data.
-- **Voice Capabilities:** Supports Wake-word, Push-to-Talk, and Continuous listening modes using Azure Cognitive Services (STT) and ElevenLabs (TTS).
+| **Messaging and briefings** | Telegram Bot API and WhatsApp Baileys bridges are present. The reminder flow has a verified fixture. Live messaging and briefings were outside that verification. |
+| **Workflows and evidence** | Legacy tools and workflows use in-memory Truth Seals. Durable evidence is currently implemented for Telegram reminders. |
+| **Companions** | Desktop and Android companions connect via WebSocket. Replies are bound to the selected connection and task. Device pairing and on-hardware verification remain open. |
+| **Reasoning** | The router registers OpenAI-compatible Oracle Ollama Gateway (`ollama_gateway`), Ollama Cloud (`ollama_cloud`), OpenCode, NVIDIA NIM, Groq, and Gemini. When `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, and `OLLAMA_API_KEY` are all set (and `AI_PRIMARY_PROVIDER` is not explicitly overridden), `ollama_gateway` becomes the default primary for chat, reasoning, coding, vision, and tool calls with automatic fallback to existing providers. |
+| **Memory** | Memory uses SQL with PostgreSQL/pgvector or the local SQLite path. Embeddings can use a local model or configured Jina API. Scoped, cited retrieval remains open. |
+| **Voice and vision** | Cloud speech adapters and vision tools are present. A strict offline speech profile and execution-time capture and upload permission remain open. Tracking and compare are demos. |
 
 ---
 
 ## 🛠️ Prerequisites
 
-Before you start, ensure you have the following installed on your machine:
-- **Python:** version 3.11 or higher
-- **Node.js:** version 18+ (for frontend and n8n)
-- **Database:** PostgreSQL with the `pgvector` extension (or use Docker)
-- **Package Manager:** `pip` and `npm`
+- Python 3.11+ and `pip`.
+- Node.js 22 and `npm` for the frontend and bridges, matching CI.
+- PostgreSQL with `pgvector` if using PostgreSQL-backed memory. The local setup can use SQLite.
 
 ---
 
@@ -137,56 +88,56 @@ Before you start, ensure you have the following installed on your machine:
 
 **1. Clone the repository**
 ```bash
-git clone https://github.com/your-username/Jarvis.git
+git clone https://github.com/Lucky-1608/Jarvis.git
 cd Jarvis
 ```
 
-**2. Setup Backend Environment**
-Install dependencies and activate the virtual environment:
+**2. Set up the backend**
+
+Create and activate a virtual environment, then install the backend and test dependencies.
+
 ```bash
 python -m venv .venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-pip install -e ".[all]"
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
 ```
-*(Optional: Omit `[all]` and use `[dev]`, `[voice]`, `[vision]`, or `[automation]` depending on required modules).*
 
-**3. Initialize Database**
-Make sure PostgreSQL is running, then run migrations (or initialization scripts):
+On Windows PowerShell, activate the environment with `.\.venv\Scripts\Activate.ps1`. Copy `.env.example` to `.env` and replace the example values for the integrations you use. For SQLite, set `JARVIS_DATABASE_URL=sqlite+aiosqlite:///jarvis.db` or remove the example PostgreSQL value. For PostgreSQL, provision the `vector` extension before startup.
+
+**3. Start the backend**
+
+If using Telegram or WhatsApp, install the dependencies in the respective `jarvis/telegram-bridge` or `jarvis/whatsapp-bridge` directory with `npm install`. The API server starts the bridges as child processes.
+
 ```bash
-python create_db.py
+jarvis serve --host 127.0.0.1
 ```
 
-**4. Start the Backend Server and Bridges**
-You can use the provided startup script which installs Node.js dependencies and starts the FastAPI backend:
-```bash
-bash startup.sh
-```
-Alternatively, you can manually start the backend using `jarvis serve --reload` and start the WhatsApp/Telegram bridges using `node index.js` inside `jarvis/whatsapp-bridge` and `jarvis/telegram-bridge`.
+**4. Start the frontend**
 
-**5. Start the Frontend**
-Open a new terminal window:
+In a second terminal, from the repository root, run the frontend dev server.
+
 ```bash
 cd jarvis/frontend
-npm install
+npm ci --legacy-peer-deps
 npm run dev
 ```
-The React frontend will be accessible via `http://localhost:5173`.
+
+The dashboard opens at `http://localhost:3000` and the API listens at `http://127.0.0.1:8000` by default. The dashboard’s current sign-in screen uses the configured `JARVIS_SECRET_KEY` and stores it in the browser. The [deployment matrix](docs/secretary-milestone.md#configuration-migration-and-rollback) documents the setup behind a gateway and remaining hosted security work.
 
 ---
 
+## ⚙️ Environment Configuration
 
+| Area | Configuration |
+| --- | --- |
+| Owner access | Use a loopback bind for local mode. Behind a remote gateway, set `JARVIS_REQUIRE_AUTH=true` and a deployment-managed `JARVIS_SECRET_KEY`. Set `JARVIS_BROWSER_ORIGINS` to the exact origins for a separately hosted dashboard. |
+| Telegram reminders | Opt in with `JARVIS_TELEGRAM_REMINDERS=true`, set `TELEGRAM_BOT_TOKEN` and the numeric `TELEGRAM_OWNER_ID`, and supply a separate random `TELEGRAM_REMINDER_BRIDGE_TOKEN` of at least 32 characters. Keep the bridge on `127.0.0.1`. |
+| Reminder storage | Startup creates the reminder schema in `JARVIS_REMINDER_DB`, which defaults to `data/reminders.sqlite3`. Keep this file on a persistent local disk and restrict access to the service account. |
+| Reasoning | Set `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, and `OLLAMA_API_KEY` to make `ollama_gateway` the default primary provider (with `OLLAMA_MAX_TOKENS=1024` and `OLLAMA_MAX_CONTEXT_TOKENS=4096` kept modest for a CPU VM). Leave `AI_PRIMARY_PROVIDER` unset (or `auto`) to enable auto-primary, or set an explicit provider (e.g. `AI_PRIMARY_PROVIDER=groq` or `ollama_cloud`) to override. Configure fallback providers in `AI_FALLBACK_PROVIDERS`. |
+| Azure Ollama Gateway | In Azure App Service (`jarvisOs` -> Configuration -> Application settings), set `OLLAMA_BASE_URL=https://jarvis-ollama-in.duckdns.org/v1`, `OLLAMA_MODEL=qwen3.6:35b`, and `OLLAMA_API_KEY=<secret>` (never commit the key). Leave `AI_PRIMARY_PROVIDER` and `VISION_PROVIDER` unset (or `auto`) so `ollama_gateway` becomes primary while existing providers remain fallbacks. **To revert without a code rollback:** either set `AI_PRIMARY_PROVIDER=ollama_cloud` (or `groq`/`nvidia`) and `VISION_PROVIDER=ollama_cloud` in Azure App Settings and restart, or remove `OLLAMA_API_KEY` and restart. |
+| Other integrations | See [`.env.example`](.env.example) for WhatsApp, OAuth, and cloud speech settings. Keep real credentials and bridge sessions out of Git. |
 
-## ⚙️ Environment Configuration (`.env`)
-
-Copy `.env.example` to `.env` and fill out your keys. Key sections include:
-
-- **LLM Configuration:** `AI_PRIMARY_PROVIDER` and `AI_FALLBACK_PROVIDERS` control the cascade. You must supply API keys for your chosen providers (e.g., `OPENCODE_API_KEY`, `NVIDIA_API_KEY`).
-- **Database:** `JARVIS_DATABASE_URL` for PostgreSQL (`postgresql+asyncpg://user:pass@host:5432/db`).
-- **Integrations:** 
-  - `WHATSAPP_OWNER_NUMBER` to link your personal number.
-  - `TELEGRAM_BOT_TOKEN` & `TELEGRAM_OWNER_ID` to restrict the bot to you.
-  - `GOOGLE_CLIENT_ID`, `NOTION_CLIENT_ID`, `GITHUB_CLIENT_ID` for OAuth integrations.
-- **Voice:** `AZURE_SPEECH_KEY` for STT and `ELEVENLABS_API_KEY` for high-quality TTS.
+Public readiness is `GET /api/health`. Use authenticated `GET /api/health/details` for subsystem details. Browser session migration, OAuth owner binding, and generalized action approvals remain open. To roll back reminders, disable `JARVIS_TELEGRAM_REMINDERS`, restart, and retain the SQLite file. See the [backup and rollback steps](docs/secretary-milestone.md#configuration-migration-and-rollback).
 
 ---
 
@@ -223,8 +174,9 @@ Jarvis/
 │   ├── voice/                  # Voice assistance components (TTS, STT, Wake-word)
 │   ├── whatsapp-bridge/        # WhatsApp Baileys integration
 │   └── telegram-bridge/        # Telegram Bot integration
-├── data/                       # Local data storage (ChromaDB, local files)
+├── data/                       # Optional local reminder database and runtime files
 ├── docs/                       # Additional documentation
+├── tests/                      # Fake reminder, auth, and companion regression tests
 ├── Dockerfile.backend          # Backend container specification
 ├── pyproject.toml              # Python project metadata and dependencies
 └── README.md                   # This file
@@ -232,16 +184,12 @@ Jarvis/
 
 ---
 
-## 🤖 Development & AI Workflows
+## 🤖 Development
 
-This project utilizes advanced AI swarm workflows (`claude-flow`) and code comprehension (`graphify`).
-
-- **GraphRAG (`graphify-out/`)**: This repository contains a generated knowledge graph. Use `graphify query "..."` to quickly explore cross-file relationships or architecture details instead of using standard text searches.
-- **Swarm Operations**: Use `ruflo` / `claude-flow` via the `.claude/` definitions for orchestrated multi-agent development tasks. See `CLAUDE.md` for our internal AI collaboration rules.
-- **Adding Tools:** To add a new capability to Jarvis, create a new module in `jarvis/tools/` and register it using the internal decorator system. The AI will automatically discover and utilize it when appropriate.
+Run backend tests from the repository root with `python -m pytest`. The reminder and companion fixtures use fake credentials and transports. From `jarvis/frontend`, run `npm run build` for TypeScript checking and a production bundle. CI runs both and enforces Ruff on the milestone paths. The [audit](docs/secretary-milestone.md#next-pr) lists the remaining hardening and channel-parity work.
 
 ---
 
 ## 📜 License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+The project metadata specifies MIT. See [`pyproject.toml`](pyproject.toml).

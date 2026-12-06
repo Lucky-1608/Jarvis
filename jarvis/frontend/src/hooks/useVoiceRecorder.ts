@@ -517,7 +517,7 @@ export function useVoiceRecorder(
         const base = await getBaseUrl();
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const host = base ? base.replace(/^http/, 'ws') : `${protocol}//${window.location.host}`;
-        const ticket = await getWebSocketTicket();
+        const ticket = await getWebSocketTicket('/api/voice/stream');
         const wsUrl = new URL(`${host}/api/voice/stream`);
         if (ticket) wsUrl.searchParams.set('ticket', ticket);
         const socket = new WebSocket(wsUrl.toString());

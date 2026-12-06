@@ -53,7 +53,7 @@ export class CompanionService {
     this.initialTicket = null; // Consume initial ticket once, then fetch fresh ones
     if (!ticket) {
       try {
-        ticket = await getWebSocketTicket();
+        ticket = await getWebSocketTicket('/api/ws/companion');
       } catch (err) {
         console.warn('[Companion] Failed to fetch WS ticket:', err);
       }

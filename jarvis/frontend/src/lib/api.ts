@@ -34,9 +34,10 @@ export function getApiKey(): string {
   return '';
 }
 
-export async function getWebSocketTicket(): Promise<string | null> {
+export async function getWebSocketTicket(audience: string): Promise<string | null> {
   const result = await apiFetch<{ ticket: string }>('/api/auth/ws-ticket', {
     method: 'POST',
+    body: JSON.stringify({ audience }),
   });
   return result.ok ? result.data.ticket : null;
 }

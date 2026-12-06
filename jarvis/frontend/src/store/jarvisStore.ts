@@ -198,7 +198,7 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
     const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const host = base ? base.replace(/^http/, 'ws') : `${wsProtocol}//${window.location.host}`;
     
-    const ticket = await getWebSocketTicket();
+    const ticket = await getWebSocketTicket('/api/hud/ws');
     const wsUrl = new URL(`${host}/api/hud/ws`);
     if (ticket) wsUrl.searchParams.set('ticket', ticket);
     wsInstance = new WebSocket(wsUrl.toString());

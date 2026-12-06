@@ -183,7 +183,7 @@ class JarvisBrain:
         logger.info(
             "brain.ready",
             tools=self._tools.count,
-            primary_provider=self._settings.ai_primary_provider,
+            primary_provider=self._router._primary_name,
             boot_ms=round(elapsed, 1),
         )
 
@@ -407,6 +407,7 @@ class JarvisBrain:
             tool_results: list[dict[str, Any]] = []
             plan_dict = None
             approval_message = None
+            started_tool_actions: set[tuple[str, str]] = set()
     
     
             for step_idx in range(MAX_STEPS):
@@ -446,6 +447,27 @@ class JarvisBrain:
                     except (json.JSONDecodeError, TypeError):
                         params = {}
     
+                    action_key = (
+                        str(tool_name),
+                        json.dumps(params, sort_keys=True, default=str),
+                    )
+                    if action_key in started_tool_actions:
+                        logger.warning(
+                            "brain.tool_replay_prevented",
+                            tool=tool_name,
+                            step_idx=step_idx,
+                        )
+                        messages.append(Message(
+                            role="tool",
+                            content=(
+                                f"Tool '{tool_name}' with these arguments has already been started "
+                                "and was not replayed. Use the earlier result."
+                            ),
+                            name=tool_name,
+                            tool_call_id=tc.get("id"),
+                        ))
+                        continue
+    
                     steps.append(PlanStep(
                         id=i,
                         description=f"Run {tool_name}",
@@ -454,6 +476,9 @@ class JarvisBrain:
                         tool_call_id=tc.get("id"),
                         depends_on=[],
                     ))
+    
+                if not steps:
+                    continue
     
                 plan = ExecutionPlan(
                     goal=user_input,
@@ -490,6 +515,12 @@ class JarvisBrain:
                         "before execution."
                     )
                     break
+    
+                for step in plan.steps:
+                    started_tool_actions.add((
+                        str(step.tool_name),
+                        json.dumps(step.tool_params, sort_keys=True, default=str),
+                    ))
     
                 executed_plan = await self._executor.execute_plan(plan)
                 for step in executed_plan.steps:

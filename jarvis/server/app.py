@@ -19,15 +19,21 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import structlog
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
+from pydantic import BaseModel
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from jarvis.automation.reminders import run_worker
 from jarvis.brain.jarvis_brain import JarvisBrain
 from jarvis.server.auth import (
+    WS_AUDIENCES,
     authentication_required,
+    browser_origins,
     issue_websocket_ticket,
+    origin_allowed,
+    owner_authenticated,
     secret_is_configured,
 )
 from jarvis.server.dependencies import set_brain
@@ -38,6 +44,7 @@ from jarvis.server.routes import (
     hud,
     memory,
     oauth,
+    reminders,
     settings,
     telegram,
     tools,
@@ -60,6 +67,20 @@ FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup / shutdown lifecycle for the FastAPI server."""
+    from jarvis.config.settings import get_settings
+
+    if authentication_required() and not secret_is_configured(get_settings().server.secret_key):
+        raise RuntimeError("Configure JARVIS_SECRET_KEY before starting authenticated Jarvis")
+    async with (
+        reminders.reminder_lifespan(app) as worker,
+        runtime_lifespan(),
+        run_worker(worker),
+    ):
+        yield
+
+
+@asynccontextmanager
+async def runtime_lifespan():
     logger.info("server.starting")
 
     from jarvis.database.core import Base, engine
@@ -121,27 +142,22 @@ async def lifespan(app: FastAPI):
             logger.warning("server.wake_word_startup_failed", error=str(e))
 
     logger.info("server.ready", docs="/docs")
-    yield
-
-    # Shutdown
-    if wake_word_detector:
-        wake_word_detector.stop()
-    if wake_word_task:
-        wake_word_task.cancel()
-
-    if system_monitor:
+    try:
+        yield
+    finally:
+        if wake_word_detector:
+            wake_word_detector.stop()
+        if wake_word_task:
+            wake_word_task.cancel()
         await system_monitor.stop()
-
-    if whatsapp_proc:
-        logger.info("Stopping WhatsApp bridge...")
-        whatsapp_proc.terminate()
-    if telegram_proc:
-        logger.info("Stopping Telegram bridge...")
-        telegram_proc.terminate()
-
-    if brain:
+        if whatsapp_proc:
+            logger.info("Stopping WhatsApp bridge...")
+            whatsapp_proc.terminate()
+        if telegram_proc:
+            logger.info("Stopping Telegram bridge...")
+            telegram_proc.terminate()
         await brain.shutdown()
-    logger.info("server.stopped")
+        logger.info("server.stopped")
 
 
 # ---------------------------------------------------------------------------
@@ -153,6 +169,10 @@ SESSION_SECRET = os.getenv("JARVIS_SECRET_KEY") or secrets.token_urlsafe(32)
 _EXPENSIVE_REQUESTS: dict[tuple[str, str], list[float]] = {}
 _EXPENSIVE_REQUEST_LIMIT = 30
 _EXPENSIVE_REQUEST_WINDOW = 60.0
+
+
+class WebSocketTicketRequest(BaseModel):
+    audience: str
 
 
 def create_app() -> FastAPI:
@@ -167,7 +187,7 @@ def create_app() -> FastAPI:
     # CORS — allow the frontend (and any local dev tools)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],  # tighten in production
+        allow_origins=browser_origins(),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -181,6 +201,9 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def api_key_auth(request: Request, call_next):
         path = request.url.path
+
+        if path.startswith("/api/") and not origin_allowed(request):
+            return JSONResponse(status_code=403, content={"detail": "Browser origin not allowed"})
 
         if request.method == "POST" and (
             path.startswith("/api/voice/") or path.startswith("/api/vision/")
@@ -222,15 +245,17 @@ def create_app() -> FastAPI:
         if not path.startswith("/api/"):
             return await call_next(request)
 
-        # Health and system metrics are intentionally public for readiness
-        # checks. OAuth login/callback routes must remain public so the
-        # provider can redirect back, but account management must authenticate.
+        # This ingress authenticates its own narrowly scoped bridge credential.
+        if path == reminders.INGRESS_PATH and request.method == "POST":
+            return await call_next(request)
+
+        # Legacy OAuth redirects and native update discovery remain public.
         public_oauth_route = (
             path.startswith("/api/oauth/login/")
             or path.startswith("/api/oauth/auth/")
         )
         public_update_route = path.startswith("/api/updates")
-        if path in ("/api/health", "/api/system/stats") or public_oauth_route or public_update_route:
+        if path == "/api/health" or public_oauth_route or public_update_route:
             return await call_next(request)
 
         if "token" in request.query_params:
@@ -238,40 +263,18 @@ def create_app() -> FastAPI:
                 status_code=400,
                 content={"detail": "API keys must be sent in the X-API-Key header"},
             )
-        client_key = request.headers.get("X-API-Key")
-
-        from jarvis.config.settings import get_settings
-        settings = get_settings()
-
         client_host = request.client.host if request.client else None
-        is_local = client_host in ("127.0.0.1", "localhost", "::1")
-
-        # Actively enforce authentication if enabled
-        if authentication_required():
-            # If the request is from local PC and require_auth is False, allow it
-            if is_local and not settings.server.require_auth:
-                return await call_next(request)
-
-            if not secret_is_configured(settings.server.secret_key):
-                return JSONResponse(
-                    status_code=503,
-                    content={"detail": "Authentication is enabled but JARVIS_SECRET_KEY is not configured"},
-                )
-            if not client_key or (
-                client_key != settings.server.secret_key
-                and not (is_local and client_key == "JARVIS_DEV_KEY")
-            ):
-                return JSONResponse(
-                    status_code=403,
-                    content={"detail": "Forbidden: Invalid or missing API Key"},
-                )
+        if not owner_authenticated(client_host, request.headers.get("X-API-Key", "")):
+            return JSONResponse(status_code=403, content={"detail": "Invalid owner credential"})
 
         return await call_next(request)
 
     @app.post("/api/auth/ws-ticket")
-    async def websocket_ticket():
+    async def websocket_ticket(request: WebSocketTicketRequest):
         """Create a one-use ticket for a browser WebSocket handshake."""
-        return issue_websocket_ticket()
+        if request.audience not in WS_AUDIENCES:
+            raise HTTPException(400, "Unknown WebSocket audience")
+        return issue_websocket_ticket(request.audience)
 
     # Mount route modules
     app.include_router(chat.router, prefix="/api", tags=["Chat"])
@@ -285,6 +288,7 @@ def create_app() -> FastAPI:
     app.include_router(workflows.router, prefix="/api", tags=["Workflows"])
     app.include_router(whatsapp.router, prefix="/api", tags=["WhatsApp"])
     app.include_router(telegram.router, prefix="/api", tags=["Telegram"])
+    app.include_router(reminders.router, prefix="/api", tags=["Reminders"])
     app.include_router(companion.router, prefix="/api", tags=["Companion"])
     app.include_router(oauth.router, prefix="/api/oauth", tags=["OAuth"])
     app.include_router(settings.router, prefix="/api/settings", tags=["Settings"])

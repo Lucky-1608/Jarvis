@@ -262,6 +262,7 @@ def serve(host: str, port: int, reload: bool, wake_word: bool):
         "port": port,
         "reload": reload,
         "log_level": "info",
+        "proxy_headers": False,
     }
     if reload:
         import jarvis

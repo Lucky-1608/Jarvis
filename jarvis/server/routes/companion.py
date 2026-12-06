@@ -54,8 +54,8 @@ async def companion_websocket(websocket: WebSocket):
 
             # Response payload: {"task_id": "...", "status": "success/error", "output": "..."}
             task_id = data.get("task_id")
-            if task_id:
-                await companion_manager.handle_response(task_id, data)
+            if isinstance(task_id, str) and task_id:
+                await companion_manager.handle_response(connection_id, task_id, data)
             else:
                 logger.debug(
                     "companion.received_unsolicited",

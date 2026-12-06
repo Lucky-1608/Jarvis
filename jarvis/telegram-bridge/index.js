@@ -4,10 +4,13 @@ require('dotenv').config({ path: '../../.env' });
 const TelegramBot = require('node-telegram-bot-api');
 const axios = require('axios');
 const http = require('http');
+const { timingSafeEqual } = require('crypto');
 
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const OWNER_ID = process.env.TELEGRAM_OWNER_ID;
 const BRIDGE_TOKEN = process.env.JARVIS_SECRET_KEY || '';
+const REMINDER_TOKEN = process.env.TELEGRAM_REMINDER_BRIDGE_TOKEN || '';
+const REMINDERS_ENABLED = process.env.JARVIS_TELEGRAM_REMINDERS?.toLowerCase() === 'true';
 
 if (!BOT_TOKEN || BOT_TOKEN === 'YOUR_BOT_TOKEN_HERE') {
     console.error("ERROR: TELEGRAM_BOT_TOKEN is not set correctly in the .env file.");
@@ -26,6 +29,87 @@ const JARVIS_BACKEND_URL = (process.env.JARVIS_BACKEND_URL || `http://127.0.0.1:
 const JARVIS_EVENT_URL = `${JARVIS_BACKEND_URL}/api/telegram/event`;
 
 let globalBot = null;
+
+async function scheduleReminder(bot, msg, text) {
+    if (msg.chat.type !== 'private' || String(msg.chat.id) !== OWNER_ID) return;
+    let reply;
+    try {
+        const { data } = await axios.post(`${JARVIS_BACKEND_URL}/api/telegram/reminders`, {
+            sender_id: String(msg.from.id),
+            chat_id: String(msg.chat.id),
+            message_id: String(msg.message_id),
+            chat_type: msg.chat.type,
+            text,
+        }, {
+            headers: { 'X-Telegram-Reminder-Token': REMINDER_TOKEN },
+            timeout: 10000,
+            maxRedirects: 0,
+        });
+        if (typeof data?.saved_verified_at !== 'number' || typeof data.id !== 'string' ||
+            typeof data.offset_time !== 'string') {
+            throw new Error('Reminder response lacked save evidence');
+        }
+        reply = `Schedule saved and verified for ${data.offset_time}. Reminder ID: ${data.id}`;
+    } catch (error) {
+        const detail = error.response?.data?.detail;
+        reply = error.response?.status === 400 && typeof detail === 'string'
+            ? detail
+            : 'Jarvis could not confirm the reminder schedule.';
+    }
+    try {
+        await bot.sendMessage(msg.chat.id, reply);
+    } catch {
+        console.warn('[Bridge] Could not send reminder acknowledgement.');
+    }
+}
+
+function jsonResponse(res, code, payload) {
+    res.writeHead(code, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(payload));
+}
+
+async function deliverReminder(req, res) {
+    const supplied = Buffer.from(req.headers['x-telegram-reminder-token'] || '');
+    const expected = Buffer.from(REMINDER_TOKEN);
+    if (!REMINDERS_ENABLED || expected.length < 32 || REMINDER_TOKEN === BRIDGE_TOKEN ||
+        supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+        jsonResponse(res, 401, { status: 'unauthorized' });
+        return;
+    }
+
+    let body = '';
+    let size = 0;
+    for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 8192) {
+            jsonResponse(res, 422, { status: 'rejected' });
+            return;
+        }
+        body += chunk.toString();
+    }
+    let data;
+    try {
+        data = JSON.parse(body);
+    } catch {
+        jsonResponse(res, 422, { status: 'rejected' });
+        return;
+    }
+    if (!data || data.to !== OWNER_ID || typeof data.message !== 'string' ||
+        !data.message.trim() || data.message.length > 2000 || !globalBot) {
+        jsonResponse(res, 422, { status: 'rejected' });
+        return;
+    }
+
+    try {
+        const result = await globalBot.sendMessage(OWNER_ID, data.message);
+        jsonResponse(res, 200, {
+            recipient: String(result.chat.id),
+            message_id: String(result.message_id),
+        });
+    } catch {
+        jsonResponse(res, 502, { status: 'unknown' });
+    }
+}
 
 async function sendStatus(status, data = null, retries = 15) {
     for (let i = 0; i < retries; i++) {
@@ -318,7 +402,10 @@ async function connectToTelegram() {
             return;
         }
 
-        console.log(`\n[Owner] ${text}`);
+        if (text.trim().split(/\s/u, 1)[0] === '/remind') {
+            await scheduleReminder(bot, msg, text);
+            return;
+        }
 
         // Send typing indicator
         await bot.sendChatAction(chatId, 'typing');
@@ -478,6 +565,12 @@ async function connectToTelegram() {
 const server = http.createServer((req, res) => {
     const url = req.url || '';
     const requestPath = url.split('?')[0];
+    if (req.method === 'POST' && requestPath === '/reminders/deliver') {
+        deliverReminder(req, res).catch(() => {
+            if (!res.headersSent) jsonResponse(res, 502, { status: 'unknown' });
+        });
+        return;
+    }
     if (req.method === 'GET' && (url === '/' || url === '/health' || url.startsWith('/health'))) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({

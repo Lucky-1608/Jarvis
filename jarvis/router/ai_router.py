@@ -30,6 +30,7 @@ from jarvis.providers.gemini import GeminiProvider
 from jarvis.providers.groq import GroqProvider
 from jarvis.providers.nvidia import NvidiaNimProvider
 from jarvis.providers.ollama_cloud import OllamaCloudProvider
+from jarvis.providers.ollama_gateway import OllamaGatewayProvider
 from jarvis.providers.opencode import OpenCodeProvider
 
 logger = structlog.get_logger(__name__)
@@ -38,6 +39,7 @@ logger = structlog.get_logger(__name__)
 PROVIDER_REGISTRY: dict[str, type[AIProvider]] = {
     "opencode": OpenCodeProvider,
     "ollama_cloud": OllamaCloudProvider,
+    "ollama_gateway": OllamaGatewayProvider,
     "nvidia": NvidiaNimProvider,
     "groq": GroqProvider,
     "gemini": GeminiProvider,
@@ -57,11 +59,8 @@ class AIRouter:
 
     def __init__(self) -> None:
         settings = get_settings()
-        self._primary_name = settings.ai_primary_provider
-
-        # Handle multiple fallback providers separated by comma
-        fallback_str = getattr(settings, 'ai_fallback_providers', getattr(settings, 'ai_fallback_provider', ''))
-        self._fallback_names = [n.strip() for n in fallback_str.split(',') if n.strip()]
+        self._primary_name = settings.effective_ai_primary_provider
+        self._fallback_names = settings.effective_ai_fallback_providers
 
         self._providers: dict[str, AIProvider] = {}
         self._metrics: dict[str, list[float]] = {}  # provider → latency samples
@@ -220,6 +219,7 @@ class AIRouter:
                     remaining_seconds=prov.remaining_cooldown(),
                 )
                 continue
+            yielded_any = False
             try:
                 await self._bus.publish(Event(
                     type=EventTypes.PROVIDER_SELECTED,
@@ -233,6 +233,7 @@ class AIRouter:
                     temperature=temperature,
                     max_tokens=max_tokens,
                 ):
+                    yielded_any = True
                     yield chunk
                 return  # Success — exit the fallback loop
 
@@ -243,6 +244,8 @@ class AIRouter:
                     provider=prov.name,
                     error=str(exc),
                 )
+                if yielded_any:
+                    raise
 
         raise ConnectionError(
             f"All AI providers failed for streaming. Last error: {last_error}"
