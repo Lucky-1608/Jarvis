@@ -547,7 +547,11 @@ async def test_brain_does_not_replay_started_tool_action(isolated_env, monkeypat
     brain._executor = Executor(registry, brain._verifier)
     monkeypatch.setattr(brain, "_memory", DummyMemory())
     monkeypatch.setattr(brain, "_context", DummyContext())
-    monkeypatch.setattr(brain, "_preprocess_multimodal_input", lambda user_input: (user_input, user_input))
+    monkeypatch.setattr(
+        brain,
+        "_preprocess_multimodal_input",
+        lambda user_input: (user_input, user_input),
+    )
 
     result = await brain.process("check clock")
     assert call_count == 1

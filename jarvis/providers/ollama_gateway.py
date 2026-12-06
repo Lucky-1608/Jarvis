@@ -73,7 +73,8 @@ class OllamaGatewayProvider(AIProvider):
     def _validate_ready(self) -> None:
         if not self.is_configured:
             raise ConnectionError(
-                "Ollama Gateway is not configured: set OLLAMA_BASE_URL, OLLAMA_MODEL, and OLLAMA_API_KEY."
+                "Ollama Gateway is not configured: set OLLAMA_BASE_URL, "
+                "OLLAMA_MODEL, and OLLAMA_API_KEY."
             )
         if not self._base_url.lower().startswith("https://"):
             raise ConnectionError(
@@ -117,7 +118,9 @@ class OllamaGatewayProvider(AIProvider):
             total += len(json.dumps(msg["tool_calls"], default=str))
         return total
 
-    def _trim_messages_for_context(self, raw_messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _trim_messages_for_context(
+        self, raw_messages: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
         """Keep prompt context modest for the CPU VM while preserving system + latest turns."""
         char_budget = self._max_context_tokens * 4
         if not raw_messages:
@@ -133,8 +136,9 @@ class OllamaGatewayProvider(AIProvider):
             if idx == 0 and msg.get("role") == "system":
                 sys_copy = dict(msg)
                 max_sys_chars = int(char_budget * 0.6)
-                if isinstance(sys_copy.get("content"), str) and len(sys_copy["content"]) > max_sys_chars:
-                    sys_copy["content"] = sys_copy["content"][:max_sys_chars]
+                sys_content = sys_copy.get("content")
+                if isinstance(sys_content, str) and len(sys_content) > max_sys_chars:
+                    sys_copy["content"] = sys_content[:max_sys_chars]
                 system_msgs.append(sys_copy)
             else:
                 other_msgs.append(msg)
