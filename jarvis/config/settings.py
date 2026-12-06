@@ -271,7 +271,8 @@ class JarvisSettings(BaseSettings):
             return explicit
         if self.ollama_gateway.is_configured:
             return "ollama_gateway"
-        return self.ai_primary_provider.strip() or "ollama_cloud"
+        raw = self.ai_primary_provider.strip()
+        return "ollama_cloud" if not raw or raw.lower() == "auto" else raw
 
     @property
     def effective_ai_fallback_providers(self) -> list[str]:
@@ -316,7 +317,8 @@ class JarvisSettings(BaseSettings):
             return explicit
         if self.ollama_gateway.is_configured:
             return "ollama_gateway"
-        return self.vision_provider.strip() or "ollama_cloud"
+        raw = self.vision_provider.strip()
+        return "ollama_cloud" if not raw or raw.lower() == "auto" else raw
 
     @property
     def effective_vision_model(self) -> str | None:

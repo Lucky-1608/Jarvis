@@ -137,6 +137,15 @@ def test_missing_config_keeps_existing_default(isolated_env, monkeypatch, missin
     assert settings.effective_ai_primary_provider == "ollama_cloud"
     assert settings.effective_vision_provider == "ollama_cloud"
 
+    # Even if AI_PRIMARY_PROVIDER=auto / VISION_PROVIDER=auto without gateway config,
+    # never resolve to literal "auto"
+    monkeypatch.setenv("AI_PRIMARY_PROVIDER", "auto")
+    monkeypatch.setenv("VISION_PROVIDER", "auto")
+    get_settings.cache_clear()
+    settings = get_settings()
+    assert settings.effective_ai_primary_provider == "ollama_cloud"
+    assert settings.effective_vision_provider == "ollama_cloud"
+
 
 @pytest.mark.asyncio
 async def test_explicit_provider_overrides_preserved(isolated_env, monkeypatch):
@@ -217,17 +226,16 @@ async def test_url_normalization_and_bearer_header(isolated_env, monkeypatch, ra
 @pytest.mark.asyncio
 async def test_non_https_gateway_url_rejected_without_sending_key(isolated_env, monkeypatch):
     _configure_gateway(monkeypatch, base_url="http://jarvis-ollama-in.duckdns.org/v1")
-    called = False
+    requests_sent: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal called
-        called = True
+        requests_sent.append(request)
         return httpx.Response(200, json={})
 
     provider = OllamaGatewayProvider(transport=httpx.MockTransport(handler))
     with pytest.raises(ConnectionError, match="HTTPS"):
         await provider.chat([Message(role="user", content="hi")])
-    assert called is False
+    assert not requests_sent
 
 
 @pytest.mark.asyncio
@@ -533,13 +541,13 @@ async def test_brain_does_not_replay_started_tool_action(isolated_env, monkeypat
 
     brain = JarvisBrain()
     brain._initialized = True
-    brain._router = RepeatToolRouter()
+    monkeypatch.setattr(brain, "_router", RepeatToolRouter())
     brain._tools = registry
     brain._verifier = Verifier()
     brain._executor = Executor(registry, brain._verifier)
-    brain._memory = DummyMemory()
-    brain._context = DummyContext()
-    brain._preprocess_multimodal_input = lambda text: (text, text)
+    monkeypatch.setattr(brain, "_memory", DummyMemory())
+    monkeypatch.setattr(brain, "_context", DummyContext())
+    monkeypatch.setattr(brain, "_preprocess_multimodal_input", lambda user_input: (user_input, user_input))
 
     result = await brain.process("check clock")
     assert call_count == 1
