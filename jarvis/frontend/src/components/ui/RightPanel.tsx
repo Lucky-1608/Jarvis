@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { useJarvisStore } from '../../store/jarvisStore';
 import { api } from '../../lib/api';
-import { Cpu, Database, Network, Server, CheckCircle2, CircleDashed, Clock, ChevronRight, Search, FileText, Code2, Smartphone, WifiOff, Wifi, Send, RefreshCw, KeyRound } from 'lucide-react';
+import { CheckCircle2, CircleDashed, Clock, ChevronRight, Search, FileText, Code2, Smartphone, WifiOff, Wifi, Send, RefreshCw, KeyRound } from 'lucide-react';
 
 const ToolIcon = ({ name }: { name: string }) => {
   if (name.includes('Search')) return <Search size={14} className="text-blue-400" />;
@@ -12,7 +12,7 @@ const ToolIcon = ({ name }: { name: string }) => {
 };
 
 export function RightPanelContent({ className = '' }: { className?: string }) {
-  const { currentTask, systemStats, whatsappStatus, whatsappQr, whatsappPairingCode, telegramStatus, backendConnected } = useJarvisStore();
+  const { currentTask, whatsappStatus, whatsappQr, whatsappPairingCode, telegramStatus, backendConnected } = useJarvisStore();
   const [isResetting, setIsResetting] = useState(false);
   const [isPairingLoading, setIsPairingLoading] = useState(false);
 
@@ -96,71 +96,12 @@ export function RightPanelContent({ className = '' }: { className?: string }) {
         </div>
       </section>
 
-      {/* System Health */}
-      <section className="mt-auto">
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-[10px] uppercase tracking-widest text-[var(--text-muted)] font-semibold">System Matrix</h3>
-          <span className="text-[9px] text-[var(--accent-cyan)]/70 font-mono tracking-wider">LIVE TELEMETRY</span>
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="bg-[rgba(0,0,0,0.2)] p-2 rounded-md border border-[rgba(255,255,255,0.03)] flex flex-col gap-1" title="Brain Core — Host CPU & AI compute load">
-            <div className="flex items-center gap-1.5 text-[10px] text-zinc-400"><Cpu size={12}/> Brain Core</div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-medium text-white min-w-[28px]">{systemStats.brainCore}%</span>
-              <div className="flex-1 h-1 bg-zinc-800 rounded-full overflow-hidden">
-                <div 
-                  className={`h-full transition-all duration-700 ease-out ${systemStats.brainCore > 85 ? 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)]' : systemStats.brainCore > 60 ? 'bg-amber-400' : 'bg-blue-500'}`} 
-                  style={{ width: `${Math.min(100, Math.max(0, systemStats.brainCore))}%` }} 
-                />
-              </div>
-            </div>
-          </div>
-          <div className="bg-[rgba(0,0,0,0.2)] p-2 rounded-md border border-[rgba(255,255,255,0.03)] flex flex-col gap-1" title="Router — RAM utilization & task routing buffers">
-            <div className="flex items-center gap-1.5 text-[10px] text-zinc-400"><Network size={12}/> Router</div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-medium text-white min-w-[28px]">{systemStats.router}%</span>
-              <div className="flex-1 h-1 bg-zinc-800 rounded-full overflow-hidden">
-                <div 
-                  className={`h-full transition-all duration-700 ease-out ${systemStats.router > 85 ? 'bg-[var(--accent-violet)] shadow-[0_0_8px_rgba(124,58,237,0.6)]' : 'bg-[var(--accent-cyan)]'}`} 
-                  style={{ width: `${Math.min(100, Math.max(0, systemStats.router))}%` }} 
-                />
-              </div>
-            </div>
-          </div>
-          <div className="bg-[rgba(0,0,0,0.2)] p-2 rounded-md border border-[rgba(255,255,255,0.03)] flex flex-col gap-1" title="Vision Engine — Camera & screen analysis status">
-            <div className="flex items-center gap-1.5 text-[10px] text-zinc-400"><Search size={12}/> Vision Engine</div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-medium text-white min-w-[28px]">{systemStats.visionEngine}%</span>
-              <div className="flex-1 h-1 bg-zinc-800 rounded-full overflow-hidden">
-                <div 
-                  className="h-full bg-[var(--accent-cyan)] transition-all duration-700 ease-out" 
-                  style={{ width: `${Math.min(100, Math.max(0, systemStats.visionEngine))}%` }} 
-                />
-              </div>
-            </div>
-          </div>
-          <div className="bg-[rgba(0,0,0,0.2)] p-2 rounded-md border border-[rgba(255,255,255,0.03)] flex flex-col gap-1" title="Voice Engine — Speech synthesis & audio processing pipeline">
-            <div className="flex items-center gap-1.5 text-[10px] text-zinc-400"><Server size={12}/> Voice Engine</div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-medium text-white min-w-[28px]">{systemStats.voiceEngine}%</span>
-              <div className="flex-1 h-1 bg-zinc-800 rounded-full overflow-hidden">
-                <div 
-                  className="h-full bg-[var(--accent-violet)] transition-all duration-700 ease-out" 
-                  style={{ width: `${Math.min(100, Math.max(0, systemStats.voiceEngine))}%` }} 
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
       {/* Backend Connection Status */}
-      <section>
+      <section className="mt-auto">
         <h3 className="text-[10px] uppercase tracking-widest text-[var(--text-muted)] font-semibold mb-3">Backend Connection</h3>
         <div 
           onClick={() => {
             useJarvisStore.getState().connectWebSocket();
-            useJarvisStore.getState().fetchSystemStats();
           }}
           className="bg-[rgba(0,0,0,0.2)] hover:bg-[rgba(255,255,255,0.03)] cursor-pointer transition-colors p-3 rounded-md border border-[rgba(255,255,255,0.03)] flex items-center justify-between"
           title="Click to test connection / reconnect"

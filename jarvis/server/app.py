@@ -125,7 +125,7 @@ async def runtime_lifespan():
             logger.error("Failed to start Telegram bridge", error=str(e))
 
     from jarvis.monitoring.daemon import get_system_monitor
-    system_monitor = get_system_monitor(interval_seconds=3)
+    system_monitor = get_system_monitor(interval_seconds=60)
     await system_monitor.start()
 
     # Background wake word listener on PC if enabled

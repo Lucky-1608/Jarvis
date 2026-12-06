@@ -189,10 +189,10 @@ def test_identity_and_ingress_scope(api):
     with TestClient(api, client=("127.0.0.1", 3456)) as client:
         assert client.get("/api/health").json() == {"status": "ready"}
         assert client.get("/api/health/details").status_code == 403
-        dev = client.get("/api/system/stats", headers={"X-API-Key": "JARVIS_DEV_KEY"})
+        dev = client.get("/api/health/details", headers={"X-API-Key": "JARVIS_DEV_KEY"})
         assert dev.status_code == 403
         untrusted = client.get(
-            "/api/system/stats", headers={"Origin": "https://untrusted.invalid", **OWNER_HEADERS}
+            "/api/health/details", headers={"Origin": "https://untrusted.invalid", **OWNER_HEADERS}
         )
         assert untrusted.status_code == 403
         assert client.post(
