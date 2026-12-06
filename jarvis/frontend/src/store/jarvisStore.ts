@@ -167,14 +167,26 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
         if (msg.type === 'system.ready') {
           get().addLog({ message: `Core system ready. Tools loaded: ${msg.data?.tools_registered || 0}` });
         } else if (msg.type === 'whatsapp.qr') {
+          if (get().whatsappStatus !== 'waiting_qr') {
+            get().addLog({ message: '[WhatsApp] Fresh QR code ready for scanning.' });
+          }
           set({ whatsappStatus: 'waiting_qr', whatsappQr: msg.data.payload });
         } else if (msg.type === 'whatsapp.pairing_code') {
           set({ whatsappStatus: 'waiting_qr', whatsappPairingCode: msg.data.payload });
+        } else if (msg.type === 'whatsapp.error') {
+          get().addLog({
+            message: `[WhatsApp] ${msg.data.payload || 'Connection error'}`,
+            type: 'error',
+          });
         } else if (msg.type === 'whatsapp.status') {
+          const prevStatus = get().whatsappStatus;
           set({ 
             whatsappStatus: msg.data.payload,
             ...(msg.data.payload === 'connected' ? { whatsappQr: null, whatsappPairingCode: null } : {})
           });
+          if (msg.data.payload === 'connected' && prevStatus !== 'connected') {
+            get().addLog({ message: '[WhatsApp] Bridge connected.' });
+          }
         } else if (msg.type === 'telegram.status') {
           set({ telegramStatus: msg.data.payload });
         } else if (msg.type === 'hud.notification') {

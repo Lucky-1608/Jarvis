@@ -34,6 +34,7 @@ async def hud_websocket(websocket: WebSocket):
     bus.subscribe("whatsapp.qr", _queue_event)
     bus.subscribe("whatsapp.pairing_code", _queue_event)
     bus.subscribe("whatsapp.status", _queue_event)
+    bus.subscribe("whatsapp.error", _queue_event)
     bus.subscribe("telegram.status", _queue_event)
 
     logger.info("hud.websocket_connected", id=subscriber_id)
@@ -90,4 +91,5 @@ async def hud_websocket(websocket: WebSocket):
         bus.unsubscribe("whatsapp.qr", _queue_event)
         bus.unsubscribe("whatsapp.pairing_code", _queue_event)
         bus.unsubscribe("whatsapp.status", _queue_event)
+        bus.unsubscribe("whatsapp.error", _queue_event)
         bus.unsubscribe("telegram.status", _queue_event)

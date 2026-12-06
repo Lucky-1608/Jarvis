@@ -34,7 +34,10 @@ async def receive_whatsapp_event(request: WhatsAppEventRequest):
         source="whatsapp_bridge"
     ))
 
-    logger.info("whatsapp.event_received", event_type=request.type)
+    if request.type == "whatsapp.error":
+        logger.error("whatsapp.connection_error", error=request.data)
+    else:
+        logger.info("whatsapp.event_received", event_type=request.type)
     return {"status": "ok"}
 
 

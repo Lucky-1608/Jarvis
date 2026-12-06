@@ -65,6 +65,23 @@ let globalSock = null;
 let isConnected = false;
 let reconnectTimeout = null;
 let lastEmittedQr = null;
+let consecutiveFailures = 0;
+const MAX_FAILURES_BEFORE_RESCAN = 3;
+
+function clearAuthAndRestartScan(reason) {
+    console.error(`[Bridge] ${reason}. Clearing ${authFolder} and restarting QR scanning automatically...`);
+    sendStatus('whatsapp.error', `${reason}. Clearing session and restarting QR scan...`, 3);
+    try {
+        if (fs.existsSync(authFolder)) {
+            fs.rmSync(authFolder, { recursive: true, force: true });
+        }
+    } catch (rmErr) {
+        console.error("[Bridge] Failed to delete authFolder:", rmErr.message);
+    }
+    lastEmittedQr = null;
+    consecutiveFailures = 0;
+    scheduleReconnect(3000);
+}
 
 function scheduleReconnect(delayMs = 5000) {
     if (reconnectTimeout) {
@@ -74,7 +91,12 @@ function scheduleReconnect(delayMs = 5000) {
     reconnectTimeout = setTimeout(() => {
         reconnectTimeout = null;
         if (isCurrentInstance()) {
-            connectToWhatsApp();
+            connectToWhatsApp().catch((err) => {
+                const errMsg = err?.message || String(err);
+                console.error("[Bridge] connectToWhatsApp failed:", errMsg);
+                sendStatus('whatsapp.error', `Connection attempt failed: ${errMsg}. Retrying in 5s...`, 3);
+                scheduleReconnect(5000);
+            });
         }
     }, delayMs);
 }
@@ -413,7 +435,7 @@ async function connectToWhatsApp() {
 
     const baileys = await import('@whiskeysockets/baileys');
     const makeWASocket = baileys.default || baileys.makeWASocket;
-    const { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, downloadMediaMessage, makeCacheableSignalKeyStore, Browsers } = baileys;
+    const { useMultiFileAuthState, DisconnectReason, fetchLatestWaWebVersion, fetchLatestBaileysVersion, downloadMediaMessage, makeCacheableSignalKeyStore, Browsers } = baileys;
 
     // Self-healing credentials check:
     // Only attempt recovery or wipe if creds.json exists but is completely corrupt (unparseable or empty).
@@ -453,16 +475,41 @@ async function connectToWhatsApp() {
 
     const { state, saveCreds } = await useMultiFileAuthState(authFolder);
     
-    // Resolve WhatsApp Web protocol version with modern fallback
-    let version = [2, 3000, 1043857760];
-    try {
-        const vData = await fetchLatestBaileysVersion();
-        if (vData?.version) {
-            version = vData.version;
-            console.log(`[Bridge] Using WhatsApp Web v${version.join('.')}, isLatest: ${vData.isLatest}`);
+    // Resolve WhatsApp Web protocol version:
+    // Prefer live WhatsApp Web version (fetchLatestWaWebVersion) so we don't fall back to
+    // Baileys' stale bundled version when GitHub's baileys-version.json returns 404 (which causes 405 Connection Failure).
+    let version = [2, 3000, 1057616471];
+    let versionResolved = false;
+    if (typeof fetchLatestWaWebVersion === 'function') {
+        try {
+            const waData = await fetchLatestWaWebVersion();
+            if (waData?.isLatest && Array.isArray(waData.version)) {
+                version = waData.version;
+                versionResolved = true;
+                console.log(`[Bridge] Using live WhatsApp Web v${version.join('.')}`);
+            } else if (waData?.error) {
+                console.warn(`[Bridge] fetchLatestWaWebVersion returned non-latest (${waData.error.message || waData.error})`);
+            }
+        } catch (verErr) {
+            console.warn(`[Bridge] Could not fetch live WhatsApp Web version (${verErr.message})`);
         }
-    } catch (verErr) {
-        console.warn(`[Bridge] Could not fetch latest Baileys version (${verErr.message}), using fallback v${version.join('.')}`);
+    }
+    if (!versionResolved && typeof fetchLatestBaileysVersion === 'function') {
+        try {
+            const vData = await fetchLatestBaileysVersion();
+            if (vData?.isLatest && Array.isArray(vData.version)) {
+                version = vData.version;
+                versionResolved = true;
+                console.log(`[Bridge] Using latest Baileys WhatsApp Web v${version.join('.')}`);
+            } else if (vData?.error) {
+                console.warn(`[Bridge] fetchLatestBaileysVersion failed (${vData.error.message || vData.error}), keeping fallback v${version.join('.')}`);
+            }
+        } catch (verErr) {
+            console.warn(`[Bridge] Could not fetch latest Baileys version (${verErr.message}), keeping fallback v${version.join('.')}`);
+        }
+    }
+    if (!versionResolved) {
+        console.log(`[Bridge] Using fallback WhatsApp Web v${version.join('.')}`);
     }
 
     // Standard Desktop browser tuple (Chrome on Ubuntu) for smooth WhatsApp Web companion linking
@@ -542,6 +589,7 @@ async function connectToWhatsApp() {
         const { connection, lastDisconnect, qr } = update;
         
         if (qr && !usePairingCode) {
+            consecutiveFailures = 0;
             if (qr !== lastEmittedQr) {
                 lastEmittedQr = qr;
                 console.log("[Bridge] QR code updated. Sending to Jarvis Frontend...");
@@ -558,7 +606,7 @@ async function connectToWhatsApp() {
         if (connection === 'close') {
             isConnected = false;
             const statusCode = lastDisconnect?.error?.output?.statusCode;
-            const errorMsg = String(lastDisconnect?.error?.message || lastDisconnect?.error || '');
+            const errorMsg = String(lastDisconnect?.error?.message || lastDisconnect?.error || 'Unknown error');
             const isConflict = statusCode === 440 || errorMsg.toLowerCase().includes('conflict');
             const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
 
@@ -573,17 +621,7 @@ async function connectToWhatsApp() {
 
             // 1) Explicit logout or 401 Unauthorized: session credentials permanently invalidated
             if (statusCode === DisconnectReason.loggedOut || statusCode === 401) {
-                console.log("⚠️ Connection closed: Logged out (401). WhatsApp session is invalidated.");
-                console.log(`Clearing ${authFolder} to allow a clean fresh login...`);
-                try {
-                    if (fs.existsSync(authFolder)) {
-                        fs.rmSync(authFolder, { recursive: true, force: true });
-                    }
-                } catch (rmErr) {
-                    console.error("Failed to delete authFolder:", rmErr.message);
-                }
-                lastEmittedQr = null;
-                scheduleReconnect(3000);
+                clearAuthAndRestartScan("WhatsApp logged out (401) — session invalidated");
                 return;
             }
 
@@ -595,29 +633,43 @@ async function connectToWhatsApp() {
                 return;
             }
 
-            // 3) Session conflict (440): another active session connected
-            if (isConflict) {
-                console.log("[Bridge] WhatsApp session conflict detected. Backing off 10s before reconnect...");
-                scheduleReconnect(10000);
-                return;
-            }
-
-            // 4) QR timeout / connection timeout (408):
+            // 3) QR timeout / connection timeout (408): restart scanning automatically
             if (statusCode === 408) {
-                console.log("[Bridge] QR code scanning window timed out. Refreshing session in 3s...");
+                console.error("[Bridge] QR code scanning window timed out (408). Restarting QR scan in 3s...");
+                sendStatus('whatsapp.error', 'QR scan timed out (408). Generating a fresh QR code...', 3);
+                lastEmittedQr = null;
                 scheduleReconnect(3000);
                 return;
             }
 
-            // 5) Any other normal disconnect / reconnect
+            // 4) Session conflict (440): another active session connected
+            if (isConflict) {
+                console.error(`[Bridge] WhatsApp session conflict (440): ${errorMsg}. Retrying in 10s...`);
+                sendStatus('whatsapp.error', `WhatsApp session conflict (440). Retrying in 10s...`, 3);
+                scheduleReconnect(10000);
+                return;
+            }
+
+            // 5) Any other connection failure: log error until resolved, or auto-restart QR scan after repeated failures
             if (shouldReconnect) {
-                console.log(`[Bridge] Connection closed (${statusCode || errorMsg}). Reconnecting in 5s...`);
+                consecutiveFailures += 1;
+                const detail = statusCode ? `code ${statusCode}: ${errorMsg}` : errorMsg;
+                console.error(`[Bridge] Connection failed (${detail}) [attempt ${consecutiveFailures}/${MAX_FAILURES_BEFORE_RESCAN}].`);
+
+                if (consecutiveFailures >= MAX_FAILURES_BEFORE_RESCAN) {
+                    clearAuthAndRestartScan(`WhatsApp connection failed ${consecutiveFailures} times (${detail})`);
+                    return;
+                }
+
+                sendStatus('whatsapp.error', `Connection failed (${detail}). Retrying in 5s... (attempt ${consecutiveFailures}/${MAX_FAILURES_BEFORE_RESCAN})`, 3);
                 scheduleReconnect(5000);
             }
         } else if (connection === 'open') {
+            const wasRecovering = consecutiveFailures > 0;
             isConnected = true;
             lastEmittedQr = null;
-            console.log('✅ Jarvis WhatsApp Bridge connected!');
+            consecutiveFailures = 0;
+            console.log(wasRecovering ? '✅ Jarvis WhatsApp Bridge connection restored!' : '✅ Jarvis WhatsApp Bridge connected!');
             console.log(`🔒 Listening for commands exclusively from: ${ownerJid}`);
             sendStatus('whatsapp.status', 'connected');
         }
@@ -1070,21 +1122,9 @@ server.listen(port, host, () => {
     console.log(`[Bridge] HTTP Server listening on http://${host}:${port} for push notifications`);
 });
 
-// Keep-alive / Connection check every 2 minutes
-setInterval(async () => {
-    // Only check presence if the socket is actively connected and authenticated
-    if (globalSock && isConnected && globalSock.user) {
-        try {
-            // Verify connection is alive by sending a presence update
-            await globalSock.sendPresenceUpdate('available');
-            console.log("[Bridge] Connection check (2 min): OK");
-        } catch (error) {
-            console.error("[Bridge] Connection check failed, connection might be stale:", error.message);
-            try { 
-                globalSock.ws.close(); 
-            } catch (e) {} // Force disconnect to trigger reconnect
-        }
-    }
-}, 120000);
-
-connectToWhatsApp();
+connectToWhatsApp().catch((err) => {
+    const errMsg = err?.message || String(err);
+    console.error("[Bridge] Initial connectToWhatsApp failed:", errMsg);
+    sendStatus('whatsapp.error', `Initial WhatsApp connection failed: ${errMsg}. Retrying in 5s...`, 3);
+    scheduleReconnect(5000);
+});
