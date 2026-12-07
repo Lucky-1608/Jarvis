@@ -71,6 +71,12 @@ if [ "$BIND_HOST" != "127.0.0.1" ] && [ "$BIND_HOST" != "localhost" ] && [ "$BIN
     export JARVIS_REQUIRE_AUTH=true
 fi
 export JARVIS_BIND_HOST="$BIND_HOST"
+# Prevent Azure Monitor autoinstrumentation's older /agents/python packages
+# from shadowing antenv's opentelemetry-api and crashing FastAPI on startup.
+if [ -n "${PYTHONPATH:-}" ]; then
+    PYTHONPATH=$(printf '%s\n' "$PYTHONPATH" | tr ':' '\n' | grep -v '^/agents/python' | paste -sd ':' -)
+    export PYTHONPATH
+fi
 python -m uvicorn jarvis.server.app:app --host "$BIND_HOST" --port "$PORT" --no-proxy-headers
 
 
