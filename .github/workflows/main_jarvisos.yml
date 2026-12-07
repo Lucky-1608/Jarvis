@@ -10,6 +10,10 @@ on:
       - main
   workflow_dispatch:
 
+concurrency:
+  group: azure-deploy-jarvisos
+  cancel-in-progress: false
+
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
@@ -47,7 +51,7 @@ jobs:
         run: |
           chmod +x startup.sh
           # Remove non-server artifacts to keep deployment fast, lean, and under upload limits
-          rm -rf .git .github tests jarvis/frontend/android jarvis/frontend/src-tauri
+          rm -rf .git .github tests docs jarvis/frontend/android jarvis/frontend/src-tauri jarvis/frontend/src jarvis/frontend/public
 
       - name: 'Deploy to Azure Web App'
         uses: azure/webapps-deploy@v3
