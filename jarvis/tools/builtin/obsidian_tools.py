@@ -12,7 +12,9 @@ from typing import Any
 import structlog
 
 from jarvis.config.settings import get_settings
+from jarvis.security.files import allowed_vault_path
 from jarvis.tools.base import (
+    RiskLevel,
     Tool,
     ToolCategory,
     ToolMetadata,
@@ -43,7 +45,9 @@ class SyncObsidianNoteTool(Tool):
                     description="The markdown content to write to the note.",
                 ),
             ],
-            dangerous=False,
+            dangerous=True,
+            risk_level=RiskLevel.MEDIUM,
+            side_effects="write_local",
         )
 
     async def execute(self, **params: Any) -> ToolResult:
@@ -60,9 +64,9 @@ class SyncObsidianNoteTool(Tool):
         if not title:
             return ToolResult(success=False, error="No title provided.")
 
-        file_path = vault_path / f"{title}.md"
-
         try:
+            file_path = allowed_vault_path(vault_path, f"{title}.md")
+            file_path.parent.mkdir(parents=True, exist_ok=True)
             with open(file_path, "w", encoding="utf-8") as f:
                 f.write(content)
             
@@ -91,7 +95,9 @@ class ReadObsidianNoteTool(Tool):
                     description="The title of the note (without .md extension).",
                 ),
             ],
-            dangerous=False,
+            dangerous=True,
+            risk_level=RiskLevel.MEDIUM,
+            side_effects="write_local",
         )
 
     async def execute(self, **params: Any) -> ToolResult:
@@ -105,7 +111,10 @@ class ReadObsidianNoteTool(Tool):
         if not title:
             return ToolResult(success=False, error="No title provided.")
 
-        file_path = vault_path / f"{title}.md"
+        try:
+            file_path = allowed_vault_path(vault_path, f"{title}.md")
+        except ValueError as exc:
+            return ToolResult(success=False, error=str(exc))
 
         if not file_path.exists():
             return ToolResult(success=False, error=f"Note '{title}' not found in Obsidian vault.")

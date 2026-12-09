@@ -49,58 +49,93 @@ fn run_command(command: String, cwd: Option<String>) -> Result<serde_json::Value
 
 #[tauri::command]
 fn open_app(app_name: String, url: Option<String>) -> Result<serde_json::Value, String> {
+    let trimmed_app = app_name.trim();
+    if trimmed_app.is_empty()
+        || trimmed_app.contains('&')
+        || trimmed_app.contains('|')
+        || trimmed_app.contains(';')
+        || trimmed_app.contains('`')
+        || trimmed_app.contains('\n')
+        || trimmed_app.contains('\r')
+    {
+        return Err("Invalid application name containing disallowed characters".to_string());
+    }
+
+    let safe_arg = url.and_then(|u| {
+        let t = u.trim().to_string();
+        if t.is_empty()
+            || t.contains('&')
+            || t.contains('|')
+            || t.contains(';')
+            || t.contains('`')
+            || t.contains('\n')
+            || t.contains('\r')
+        {
+            None
+        } else {
+            Some(t)
+        }
+    });
+
     #[cfg(target_os = "windows")]
     {
-        let lower = app_name.trim().to_lowercase();
-        let target_arg = url.unwrap_or_default();
-        let has_arg = !target_arg.trim().is_empty();
-
-        let full_cmd = match lower.as_str() {
-            "terminal" | "windows terminal" | "wt" | "wt.exe" => {
-                if has_arg {
-                    format!("wt.exe cmd.exe /K \"{}\"", target_arg)
-                } else {
-                    "start wt.exe".to_string()
-                }
-            }
-            "cmd" | "cmd.exe" | "command prompt" => {
-                if has_arg {
-                    format!("start cmd.exe /K \"{}\"", target_arg)
-                } else {
-                    "start cmd.exe".to_string()
-                }
-            }
-            "powershell" | "powershell.exe" => {
-                if has_arg {
-                    format!("start powershell.exe -NoExit -Command \"{}\"", target_arg)
-                } else {
-                    "start powershell.exe".to_string()
-                }
-            }
+        let lower = trimmed_app.to_lowercase();
+        let (program, args): (&str, Vec<String>) = match lower.as_str() {
+            "terminal" | "windows terminal" | "wt" | "wt.exe" => ("wt.exe", vec![]),
+            "cmd" | "cmd.exe" | "command prompt" => ("cmd.exe", vec![]),
+            "powershell" | "powershell.exe" => ("powershell.exe", vec![]),
             "code" | "vscode" | "vs code" => {
-                if has_arg {
-                    format!("start code \"{}\"", target_arg)
-                } else {
-                    "start code".to_string()
+                let mut a = vec![];
+                if let Some(arg) = safe_arg {
+                    a.push(arg);
                 }
+                ("code.cmd", a)
+            }
+            "notepad" | "notepad.exe" => {
+                let mut a = vec![];
+                if let Some(arg) = safe_arg {
+                    a.push(arg);
+                }
+                ("notepad.exe", a)
+            }
+            "calc" | "calculator" | "calc.exe" => ("calc.exe", vec![]),
+            "chrome" | "google chrome" | "msedge" | "edge" | "firefox" => {
+                let bin = if lower.contains("edge") {
+                    "msedge.exe"
+                } else if lower.contains("firefox") {
+                    "firefox.exe"
+                } else {
+                    "chrome.exe"
+                };
+                let mut a = vec![];
+                if let Some(arg) = safe_arg {
+                    if arg.starts_with("https://") || arg.starts_with("http://") {
+                        a.push(arg);
+                    }
+                }
+                (bin, a)
             }
             _ => {
-                if has_arg {
-                    format!("start \"\" \"{}\" \"{}\"", app_name, target_arg)
-                } else {
-                    format!("start \"\" \"{}\"", app_name)
-                }
+                return Err(format!(
+                    "Application '{}' is not in the authorized desktop launch allowlist.",
+                    trimmed_app
+                ));
             }
         };
-        let _ = Command::new("cmd").args(["/C", &full_cmd]).spawn();
-        Ok(json!({ "status": "success" }))
+
+        let mut cmd = Command::new(program);
+        if !args.is_empty() {
+            cmd.args(&args);
+        }
+        cmd.spawn().map_err(|e| format!("Failed to launch {}: {}", program, e))?;
+        Ok(json!({ "status": "success", "program": program }))
     }
 
     #[cfg(target_os = "macos")]
     {
         let mut cmd = Command::new("open");
-        cmd.args(["-a", &app_name]);
-        if let Some(target_url) = url {
+        cmd.args(["-a", trimmed_app]);
+        if let Some(target_url) = safe_arg {
             cmd.arg(&target_url);
         }
         let _ = cmd.spawn();
@@ -109,8 +144,8 @@ fn open_app(app_name: String, url: Option<String>) -> Result<serde_json::Value, 
 
     #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
     {
-        let mut cmd = Command::new(&app_name);
-        if let Some(target_url) = url {
+        let mut cmd = Command::new(trimmed_app);
+        if let Some(target_url) = safe_arg {
             cmd.arg(&target_url);
         }
         let _ = cmd.spawn();
@@ -308,12 +343,23 @@ fn exit_app(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
 
 #[tauri::command]
 fn install_update_and_restart(app: tauri::AppHandle, download_url: String) -> Result<serde_json::Value, String> {
+    let clean_url = download_url.trim().to_string();
+    if !clean_url.starts_with("https://")
+        || clean_url.contains('\'')
+        || clean_url.contains('"')
+        || clean_url.contains(';')
+        || clean_url.contains('`')
+        || clean_url.contains('$')
+        || clean_url.chars().any(|c| c.is_whitespace())
+    {
+        return Err("Update download URL must be a valid HTTPS URL without shell metacharacters".to_string());
+    }
+
     #[cfg(target_os = "windows")]
     {
         let temp_dir = std::env::temp_dir();
         let target_installer = temp_dir.join("Jarvis-Setup-Update.exe");
         let target_path_str = target_installer.to_string_lossy().to_string();
-        let clean_url = download_url.trim().to_string();
 
         let script = format!(
             "$wc = New-Object System.Net.WebClient; $wc.DownloadFile('{url}', '{dest}'); Start-Process -FilePath '{dest}'",

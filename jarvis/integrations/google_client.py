@@ -21,6 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jarvis.database.models import OAuthAccount
+from jarvis.security.manager import security_manager
 
 logger = structlog.get_logger(__name__)
 
@@ -96,7 +97,8 @@ class GoogleClient:
 
         for attempt in range(self._max_retries):
             headers = kwargs.pop("headers", {})
-            headers["Authorization"] = f"Bearer {self._account.access_token}"
+            access_token = security_manager.decrypt_or_plaintext(self._account.access_token)
+            headers["Authorization"] = f"Bearer {access_token}"
             kwargs["headers"] = headers
 
             response = await self._client.request(method, url, **kwargs)
@@ -170,13 +172,14 @@ class GoogleClient:
             return False
 
         try:
+            refresh_token = security_manager.decrypt_or_plaintext(self._account.refresh_token)
             async with httpx.AsyncClient() as http:
                 resp = await http.post(
                     GOOGLE_TOKEN_URL,
                     data={
                         "client_id": client_id,
                         "client_secret": client_secret,
-                        "refresh_token": self._account.refresh_token,
+                        "refresh_token": refresh_token,
                         "grant_type": "refresh_token",
                     },
                 )
@@ -193,15 +196,15 @@ class GoogleClient:
             new_token = data["access_token"]
             expires_in = data.get("expires_in", 3600)
 
-            # Update in-memory
-            self._account.access_token = new_token
+            # Update in-memory (encrypted at rest)
+            self._account.access_token = security_manager.encrypt_key(new_token)
             self._account.token_expires_at = datetime.now(UTC) + timedelta(
                 seconds=expires_in
             )
 
             # Google sometimes issues a new refresh token
             if data.get("refresh_token"):
-                self._account.refresh_token = data["refresh_token"]
+                self._account.refresh_token = security_manager.encrypt_key(data["refresh_token"])
 
             # Persist to database
             await self._db.commit()
@@ -240,6 +243,11 @@ async def get_google_account(
       2. If ``label`` is given (e.g., "Work"), return the first matching account.
       3. Otherwise, return the first (oldest) connected Google account.
     """
+    from jarvis.tools.execution_context import tool_actor
+
+    actor = tool_actor.get()
+    if actor:
+        user_id = actor.user_id
     query = select(OAuthAccount).where(
         OAuthAccount.user_id == user_id,
         OAuthAccount.provider == "google",
@@ -261,6 +269,11 @@ async def get_all_google_accounts(
     user_id: int = 1,
 ) -> list[OAuthAccount]:
     """Return all connected Google accounts for a user."""
+    from jarvis.tools.execution_context import tool_actor
+
+    actor = tool_actor.get()
+    if actor:
+        user_id = actor.user_id
     result = await db.execute(
         select(OAuthAccount).where(
             OAuthAccount.user_id == user_id,

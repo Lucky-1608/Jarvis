@@ -1,56 +1,42 @@
 """
-Jarvis OS - Morning Briefing Automation
+Jarvis OS — Real Morning Briefing Task (Replaces Hardcoded Mock).
+
+Generates a grounded daily summary from real persisted goals and scheduled jobs.
 """
-import asyncio
-import datetime
+
+from __future__ import annotations
+
 import structlog
+
 from jarvis.events.bus import Event, EventTypes, get_event_bus
+from jarvis.personal.service import personal_service
 
 logger = structlog.get_logger(__name__)
 
-class MorningBriefingTask:
-    """Collects morning briefing data (weather, schedule, tasks) and publishes it."""
 
-    def __init__(self, target_hour: int = 8, target_minute: int = 0):
+class MorningBriefingTask:
+    """Collects real personal goals, deadlines, and reminders and publishes a briefing."""
+
+    def __init__(self, target_hour: int = 8, target_minute: int = 0) -> None:
         self.target_hour = target_hour
         self.target_minute = target_minute
         self._bus = get_event_bus()
 
-    async def execute(self):
-        """Run the morning briefing collection and publish."""
-        logger.info("morning_briefing.execute.started")
-        
-        try:
-            # Mock data collection for briefing
-            # In a real scenario, this would query Google Calendar APIs, 
-            # Weather APIs, and local task databases.
-            now = datetime.datetime.now()
-            
-            briefing_data = {
-                "date": now.strftime("%A, %B %d, %Y"),
-                "weather": "Sunny, 24°C",
-                "events": [
-                    "10:00 AM - Team Standup",
-                    "02:00 PM - Design Review"
-                ],
-                "tasks": [
-                    "Complete Jarvis OS feature integration",
-                    "Respond to urgent emails"
-                ],
-                "summary": "Good morning! It's going to be a sunny day. You have 2 events and 2 tasks scheduled."
-            }
-
-            await self._bus.publish(Event(
+    async def execute(self, *, user_id: int | None = 1) -> dict:
+        briefing = await personal_service.generate_briefing(user_id=user_id, is_admin=True)
+        lines = [
+            f"Daily Briefing ({briefing['active_goals_count']} active goal(s), "
+            f"{len(briefing['upcoming_reminders'])} upcoming reminder(s)):"
+        ]
+        for s in briefing["proactive_suggestions"][:5]:
+            lines.append(f"- {s}")
+        summary = "\n".join(lines)
+        await self._bus.publish(
+            Event(
                 type=EventTypes.NOTIFICATION_SEND,
-                data={
-                    "title": "Morning Briefing",
-                    "content": briefing_data["summary"],
-                    "priority": "normal",
-                    "details": briefing_data
-                },
-                source="morning_briefing"
-            ))
-
-            logger.info("morning_briefing.execute.completed", data=briefing_data)
-        except Exception as e:
-            logger.error("morning_briefing.execute.failed", error=str(e))
+                data={"title": "Morning Briefing", "content": summary, "priority": "medium", "user_id": user_id},
+                source="morning_briefing",
+            )
+        )
+        logger.info("morning_briefing.completed", active_goals=briefing["active_goals_count"])
+        return briefing

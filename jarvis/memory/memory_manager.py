@@ -1,19 +1,22 @@
 """
-Jarvis OS — Memory Manager.
+Jarvis OS — User-Scoped 8-Category Memory Manager.
 
-Multi-tier memory system (spec Volume 4):
-  - Working Memory:  current task context
-  - Short-Term:      active conversation
-  - Long-Term:       persistent facts, preferences, projects
-  - Semantic:        vector-searchable knowledge
-  - Episodic:        past events and actions
+Supports 8 structured memory categories:
+  conversation | preference | goal | project | episodic | procedural | semantic | working
 
-All long-lived memories are stored in Supabase (PostgreSQL) using pgvector
-with BAAI/bge-small-en-v1.5 embeddings.
+Guarantees:
+- Strict user, organization, and project isolation
+- Duplicate detection & conflict update via content_hash
+- Untrusted-content & prompt-injection memory write guard
+- Non-blocking async embeddings with LRU caching
+- User-controlled retention opt-out, viewing, editing, and deletion
+- Rebind-safe database access (`db_core.AsyncSessionLocal`)
 """
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 import math
 import time
@@ -23,20 +26,29 @@ from enum import Enum
 from typing import Any
 
 import structlog
-from sqlalchemy import String, cast, delete, func, select
+from sqlalchemy import delete, func, select
 
 from jarvis.config.settings import get_settings
-from jarvis.database.core import AsyncSessionLocal, is_sqlite
-from jarvis.database.models import MemoryNode
+from jarvis.database import core as db_core
+from jarvis.database.models import MemoryNode, User
 from jarvis.events.bus import Event, EventTypes, get_event_bus
 from jarvis.memory.embeddings import JarvisEmbeddingFunction, chunk_text
+from jarvis.security.prompt_guard import scan_for_prompt_injection
 
 logger = structlog.get_logger(__name__)
 
+VALID_MEMORY_CATEGORIES = {
+    "conversation",
+    "preference",
+    "goal",
+    "project",
+    "episodic",
+    "procedural",
+    "semantic",
+    "working",
+}
 
-# ---------------------------------------------------------------------------
-# Memory data types
-# ---------------------------------------------------------------------------
+
 class MemoryType(str, Enum):
     CONVERSATION = "conversations"
     DOCUMENT = "documents"
@@ -45,387 +57,461 @@ class MemoryType(str, Enum):
     TASK = "tasks"
     WORKFLOW = "workflows"
     EPISODIC = "episodic"
+    GOAL = "goals"
+    PROCEDURAL = "procedural"
+    SEMANTIC = "semantic"
+    KNOWLEDGE = "knowledge"
+
+
+_TYPE_TO_CATEGORY: dict[str, str] = {
+    "conversations": "conversation",
+    "preferences": "preference",
+    "goals": "goal",
+    "projects": "project",
+    "episodic": "episodic",
+    "procedural": "procedural",
+    "workflows": "procedural",
+    "tasks": "goal",
+    "documents": "semantic",
+    "knowledge": "semantic",
+    "semantic": "semantic",
+}
 
 
 @dataclass
 class MemoryEntry:
-    """A single memory record."""
-
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:16])
     content: str = ""
     memory_type: MemoryType = MemoryType.CONVERSATION
+    category: str = "conversation"
+    user_id: int | None = None
+    organization_id: int | None = None
+    project_id: str | None = None
+    source_trust: str = "trusted_user"
     metadata: dict[str, Any] = field(default_factory=dict)
     timestamp: float = field(default_factory=time.time)
-    importance: float = 0.5  # 0.0–1.0
+    importance: float = 0.5
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
             "content": self.content,
-            "memory_type": self.memory_type.value,
+            "memory_type": self.memory_type.value if isinstance(self.memory_type, MemoryType) else str(self.memory_type),
+            "category": self.category,
+            "user_id": self.user_id,
+            "organization_id": self.organization_id,
+            "project_id": self.project_id,
+            "source_trust": self.source_trust,
             "timestamp": self.timestamp,
             "importance": self.importance,
-            **self.metadata,
+            "metadata": self.metadata,
         }
 
 
 @dataclass
 class SearchResult:
-    """A memory search result with relevance score."""
-
     entry: MemoryEntry
-    score: float  # 0.0–1.0 relevance
-    distance: float  # raw distance from vector search
+    score: float
+    distance: float
 
 
-# ---------------------------------------------------------------------------
-# Memory Manager
-# ---------------------------------------------------------------------------
+def _content_hash(user_id: int | None, category: str, text: str) -> str:
+    norm = " ".join(text.strip().lower().split())
+    return hashlib.sha256(f"{user_id}:{category}:{norm}".encode("utf-8")).hexdigest()
+
+
+def _coerce_memory_type(val: MemoryType | str) -> MemoryType:
+    if isinstance(val, MemoryType):
+        return val
+    s = str(val).strip().lower()
+    for mt in MemoryType:
+        if mt.value == s or mt.name.lower() == s:
+            return mt
+    return MemoryType.SEMANTIC
+
+
 class MemoryManager:
-    """
-    Central memory system for Jarvis OS.
-
-    Manages PostgreSQL pgvector storage via SQLAlchemy MemoryNode.
-    Provides store, search, and lifecycle operations.
-    """
+    """User-scoped, isolated long-term and working memory manager."""
 
     def __init__(self) -> None:
         self._settings = get_settings().memory
         self._bus = get_event_bus()
         self._embedding_fn = JarvisEmbeddingFunction()
+        self._embed_cache: dict[str, list[float]] = {}
 
-        # Working memory (in-process, not persisted)
+        # Scoped ephemeral working & conversation buffers keyed by user_key
         self._working_memory: dict[str, Any] = {}
-        # Short-term conversation buffer
-        self._conversation_buffer: list[dict[str, str]] = []
+        self._scoped_working: dict[str, dict[str, Any]] = {}
+        self._conversation_buffer: list[dict[str, Any]] = []
+        self._scoped_conversations: dict[str, list[dict[str, Any]]] = {}
         self._max_buffer = 50
+
+    async def _embed_async(self, texts: list[str]) -> list[list[float]]:
+        missing_idx: list[int] = []
+        missing_texts: list[str] = []
+        results: list[list[float] | None] = [None] * len(texts)
+
+        for idx, t in enumerate(texts):
+            key = hashlib.sha256(t.encode("utf-8")).hexdigest()
+            cached = self._embed_cache.get(key)
+            if cached is not None:
+                results[idx] = cached
+            else:
+                missing_idx.append(idx)
+                missing_texts.append(t)
+
+        if missing_texts:
+            try:
+                computed = await asyncio.to_thread(self._embedding_fn, missing_texts)
+            except Exception as exc:
+                logger.warning("memory.embedding_fallback_zero", error=str(exc))
+                computed = [[0.0] * 384 for _ in missing_texts]
+            for idx, vec in zip(missing_idx, computed):
+                vec_list = list(vec)
+                results[idx] = vec_list
+                if len(self._embed_cache) > 512:
+                    self._embed_cache.pop(next(iter(self._embed_cache)), None)
+                self._embed_cache[hashlib.sha256(texts[idx].encode("utf-8")).hexdigest()] = vec_list
+
+        return [r or [0.0] * 384 for r in results]
 
     # -- Working Memory (ephemeral) -----------------------------------------
 
-    def set_working(self, key: str, value: Any) -> None:
-        """Store a value in working memory (current task only)."""
-        self._working_memory[key] = value
+    def set_working(self, key: str, value: Any, *, scope: str | None = None) -> None:
+        if scope:
+            self._scoped_working.setdefault(scope, {})[key] = value
+        else:
+            self._working_memory[key] = value
 
-    def get_working(self, key: str, default: Any = None) -> Any:
-        """Retrieve from working memory."""
+    def get_working(self, key: str, default: Any = None, *, scope: str | None = None) -> Any:
+        if scope:
+            return self._scoped_working.get(scope, {}).get(key, default)
         return self._working_memory.get(key, default)
 
-    def clear_working(self) -> None:
-        """Reset working memory."""
-        self._working_memory.clear()
+    def clear_working(self, *, scope: str | None = None) -> None:
+        if scope:
+            self._scoped_working.pop(scope, None)
+        else:
+            self._working_memory.clear()
 
     # -- Conversation Buffer (short-term) -----------------------------------
 
-    def add_to_conversation(self, role: str, content: str) -> None:
-        """Append a message to the short-term conversation buffer."""
-        self._conversation_buffer.append({
-            "role": role,
-            "content": content,
-            "timestamp": time.time(),
-        })
-        if len(self._conversation_buffer) > self._max_buffer:
-            self._conversation_buffer = self._conversation_buffer[-self._max_buffer:]
+    def add_to_conversation(self, role: str, content: str, *, scope: str | None = None) -> None:
+        entry = {"role": role, "content": content, "timestamp": time.time()}
+        buf = self._scoped_conversations.setdefault(scope, []) if scope else self._conversation_buffer
+        buf.append(entry)
+        if len(buf) > self._max_buffer:
+            del buf[:-self._max_buffer]
 
-    def get_conversation(self, limit: int = 20) -> list[dict[str, str]]:
-        """Return recent conversation messages."""
-        return self._conversation_buffer[-limit:]
+    def get_conversation(self, limit: int = 20, *, scope: str | None = None) -> list[dict[str, Any]]:
+        buf = self._scoped_conversations.get(scope, []) if scope else self._conversation_buffer
+        return buf[-limit:]
 
-    def clear_conversation(self) -> None:
-        """Clear the conversation buffer."""
-        self._conversation_buffer.clear()
+    def clear_conversation(self, *, scope: str | None = None) -> None:
+        if scope:
+            self._scoped_conversations.pop(scope, None)
+        else:
+            self._conversation_buffer.clear()
 
-    def remove_last_if_user(self) -> None:
-        """Remove the trailing message if it was an unfulfilled user message."""
-        if self._conversation_buffer and self._conversation_buffer[-1].get("role") == "user":
-            self._conversation_buffer.pop()
+    def remove_last_if_user(self, *, scope: str | None = None) -> None:
+        buf = self._scoped_conversations.get(scope, []) if scope else self._conversation_buffer
+        if buf and buf[-1].get("role") == "user":
+            buf.pop()
 
-    # -- Long-term Memory (pgvector) ----------------------------------------
+    # -- Long-Term Scoped Memory --------------------------------------------
 
     async def store(
         self,
         content: str,
-        memory_type: MemoryType = MemoryType.CONVERSATION,
+        memory_type: MemoryType | str = MemoryType.CONVERSATION,
         metadata: dict[str, Any] | None = None,
         importance: float = 0.5,
         chunk: bool = True,
-        project_id: int | None = None,
+        project_id: int | str | None = None,
+        *,
+        user_id: int | None = None,
+        organization_id: int | None = None,
+        category: str | None = None,
+        source_trust: str = "trusted_user",
     ) -> list[str]:
-        """
-        Store content in long-term memory via pgvector.
-        """
-        meta = metadata or {}
-        stored_ids = []
+        """Store user-scoped memory with dedup, retention check, and prompt-injection guard."""
+        if not content or not content.strip():
+            return []
 
-        texts = chunk_text(content) if (chunk and len(content) > 500) else [content]
-        embeddings = self._embedding_fn(texts)
+        # Guard: Never auto-convert untrusted external content or injection payloads into personal memory
+        if source_trust == "untrusted_external":
+            raise PermissionError("Untrusted external content cannot be persisted as personal memory")
+        scan = scan_for_prompt_injection(content)
+        if scan.suspicious and scan.severity == "high":
+            raise PermissionError(
+                f"Blocked suspected memory poisoning / prompt injection ({', '.join(scan.matched_rules)})"
+            )
 
-        async with AsyncSessionLocal() as session:
-            for i, (text, emb) in enumerate(zip(texts, embeddings)):
+        mt = _coerce_memory_type(memory_type)
+        resolved_cat = (category or _TYPE_TO_CATEGORY.get(mt.value, "semantic")).lower()
+        if resolved_cat not in VALID_MEMORY_CATEGORIES:
+            resolved_cat = "semantic"
+        proj_str = str(project_id) if project_id is not None else None
+
+        # Respect user's memory retention opt-out preference
+        async with db_core.AsyncSessionLocal() as session:
+            if user_id is not None:
+                user_row = await session.get(User, user_id)
+                if user_row is not None and not user_row.memory_retention_enabled:
+                    logger.info("memory.retention_disabled_skip", user_id=user_id)
+                    return []
+
+            meta = dict(metadata or {})
+            texts = chunk_text(content) if (chunk and len(content) > 500) else [content]
+            embeddings = await self._embed_async(texts)
+            stored_ids: list[str] = []
+
+            for idx, (text_chunk, emb) in enumerate(zip(texts, embeddings)):
+                c_hash = _content_hash(user_id, resolved_cat, text_chunk)
+                # Duplicate detection within same user+category
+                dup_stmt = select(MemoryNode).where(
+                    MemoryNode.content_hash == c_hash,
+                    MemoryNode.user_id == user_id,
+                    MemoryNode.organization_id == organization_id,
+                    MemoryNode.category == resolved_cat,
+                    MemoryNode.project_id == proj_str,
+                )
+                dup_res = await session.execute(dup_stmt)
+                existing = dup_res.scalars().first()
+                if existing is not None:
+                    existing.timestamp = time.time()
+                    existing.importance = max(float(existing.importance or 0.5), importance)
+                    existing.metadata_ = {**(existing.metadata_ or {}), **meta}
+                    stored_ids.append(existing.id)
+                    continue
+
                 entry_id = uuid.uuid4().hex[:16]
-
-                db_meta = {**meta, "chunk_index": i, "total_chunks": len(texts)}
-                if project_id is not None:
-                    db_meta["project_id"] = project_id
+                db_meta = {**meta, "chunk_index": idx, "total_chunks": len(texts)}
+                if proj_str is not None:
+                    db_meta["project_id"] = proj_str
 
                 node = MemoryNode(
                     id=entry_id,
-                    content=text,
-                    memory_type=memory_type.value,
+                    user_id=user_id,
+                    organization_id=organization_id,
+                    project_id=proj_str,
+                    content=text_chunk,
+                    memory_type=mt.value,
+                    category=resolved_cat,
+                    source_trust=source_trust,
+                    content_hash=c_hash,
                     metadata_=db_meta,
                     timestamp=time.time(),
                     importance=importance,
-                    embedding=emb
+                    embedding=emb,
                 )
                 session.add(node)
                 stored_ids.append(entry_id)
 
             await session.commit()
 
-        await self._bus.publish(Event(
-            type=EventTypes.MEMORY_STORED,
-            data={
-                "memory_type": memory_type.value,
-                "ids": stored_ids,
-                "content_preview": content[:100],
-            },
-            source="memory_manager",
-        ))
-
-        logger.info(
-            "memory.stored",
-            memory_type=memory_type.value,
-            chunks=len(stored_ids),
-            content_len=len(content),
+        await self._bus.publish(
+            Event(
+                type=EventTypes.MEMORY_STORED,
+                data={"memory_type": mt.value, "category": resolved_cat, "ids": stored_ids, "user_id": user_id},
+                source="memory_manager",
+            )
         )
         return stored_ids
+
+    @staticmethod
+    def _cosine_similarity(a: list[float], b: list[float]) -> float:
+        dot = sum(x * y for x, y in zip(a, b))
+        na = math.sqrt(sum(x * x for x in a))
+        nb = math.sqrt(sum(x * x for x in b))
+        if na == 0.0 or nb == 0.0:
+            return 0.0
+        return max(0.0, min(1.0, dot / (na * nb)))
+
+    @staticmethod
+    def _keyword_score(query: str, text: str) -> float:
+        q_tokens = {w for w in query.lower().split() if len(w) > 2}
+        if not q_tokens:
+            return 0.0
+        t_lower = text.lower()
+        hits = sum(1 for tok in q_tokens if tok in t_lower)
+        return hits / len(q_tokens)
 
     async def search(
         self,
         query: str,
+        *,
         memory_type: MemoryType | None = None,
-        limit: int = 10,
+        category: str | None = None,
+        limit: int = 5,
         min_relevance: float = 0.0,
-        project_id: int | None = None,
+        project_id: int | str | None = None,
+        user_id: int | None = None,
+        organization_id: int | None = None,
+        is_admin: bool = False,
+        strict_scope: bool = False,
     ) -> list[SearchResult]:
-        """
-        Search memories by semantic similarity using pgvector.
-        """
-        import os
+        """Hybrid vector + keyword scoped search strictly enforcing user/org boundaries."""
+        query_vecs = await self._embed_async([query])
+        query_vec = query_vecs[0]
 
-        import httpx
+        async with db_core.AsyncSessionLocal() as session:
+            stmt = select(MemoryNode)
+            if not is_admin and user_id is not None:
+                stmt = stmt.where(MemoryNode.user_id == user_id)
+            elif user_id is not None:
+                stmt = stmt.where(MemoryNode.user_id == user_id)
+            if organization_id is not None or strict_scope:
+                stmt = stmt.where(MemoryNode.organization_id == organization_id)
+            if memory_type is not None:
+                stmt = stmt.where(MemoryNode.memory_type == _coerce_memory_type(memory_type).value)
+            if category is not None:
+                stmt = stmt.where(MemoryNode.category == category.lower())
+            if project_id is not None:
+                stmt = stmt.where(MemoryNode.project_id == str(project_id))
 
-        results: list[SearchResult] = []
-        jina_api_key = os.getenv("JINA_API_KEY")
-        fetch_limit = max(limit, 50) if jina_api_key else limit
+            res = await session.execute(stmt)
+            rows = res.scalars().all()
 
-        # Generate query embedding
-        query_vector = self._embedding_fn([query])[0]
+        scored: list[SearchResult] = []
+        for row in rows:
+            emb = row.embedding
+            if isinstance(emb, str):
+                try:
+                    emb = json.loads(emb)
+                except Exception:
+                    emb = None
+            vec_sim = self._cosine_similarity(query_vec, list(emb)) if emb is not None else 0.0
+            kw_sim = self._keyword_score(query, row.content)
+            # Hybrid score combining semantic vector similarity, lexical overlap & importance
+            combined = 0.65 * vec_sim + 0.30 * kw_sim + 0.05 * float(row.importance or 0.5)
+            if combined < min_relevance:
+                continue
+            entry = MemoryEntry(
+                id=row.id,
+                content=row.content,
+                memory_type=_coerce_memory_type(row.memory_type),
+                category=row.category or "semantic",
+                user_id=row.user_id,
+                organization_id=row.organization_id,
+                project_id=row.project_id,
+                source_trust=row.source_trust or "trusted_user",
+                metadata=dict(row.metadata_ or {}),
+                timestamp=row.timestamp,
+                importance=float(row.importance or 0.5),
+            )
+            scored.append(SearchResult(entry=entry, score=round(combined, 4), distance=round(1.0 - vec_sim, 4)))
 
-        async with AsyncSessionLocal() as session:
-            if is_sqlite:
-                # SQLite has no pgvector cosine-distance operator. Load the
-                # filtered rows and calculate cosine similarity in Python.
-                stmt = select(MemoryNode)
-                if memory_type:
-                    stmt = stmt.where(MemoryNode.memory_type == memory_type.value)
-                if project_id is not None:
-                    stmt = stmt.where(
-                        cast(MemoryNode.metadata_["project_id"].as_string(), String)
-                        == str(project_id)
-                    )
-                rows = (await session.execute(stmt)).scalars().all()
-                for node in rows:
-                    embedding = node.embedding
-                    if isinstance(embedding, str):
-                        try:
-                            embedding = json.loads(embedding)
-                        except json.JSONDecodeError:
-                            embedding = [float(v) for v in embedding.strip("[]").split(",") if v]
-                    if not embedding:
-                        continue
-                    dot = sum(a * b for a, b in zip(query_vector, embedding))
-                    query_norm = math.sqrt(sum(value * value for value in query_vector))
-                    node_norm = math.sqrt(sum(value * value for value in embedding))
-                    relevance = (
-                        max(0.0, dot / (query_norm * node_norm))
-                        if query_norm and node_norm
-                        else 0.0
-                    )
-                    if relevance < min_relevance:
-                        continue
-                    entry = MemoryEntry(
-                        id=node.id,
-                        content=node.content,
-                        memory_type=MemoryType(node.memory_type),
-                        metadata=node.metadata_,
-                        timestamp=node.timestamp,
-                        importance=node.importance,
-                    )
-                    results.append(
-                        SearchResult(entry=entry, score=relevance, distance=1.0 - relevance)
-                    )
-                results.sort(key=lambda result: result.score, reverse=True)
-                results = results[:fetch_limit]
-            else:
-                # PostgreSQL/pgvector performs the distance calculation in SQL.
-                distance_col = MemoryNode.embedding.cosine_distance(query_vector).label("distance")
-                stmt = select(MemoryNode, distance_col).order_by(distance_col).limit(fetch_limit)
-
-                if memory_type:
-                    stmt = stmt.where(MemoryNode.memory_type == memory_type.value)
-
-                if project_id is not None:
-                    stmt = stmt.where(
-                        cast(MemoryNode.metadata_["project_id"].as_string(), String)
-                        == str(project_id)
-                    )
-
-                db_result = await session.execute(stmt)
-                for node, dist in db_result.all():
-                    relevance = max(0.0, 1.0 - dist)
-                    if relevance < min_relevance:
-                        continue
-
-                    entry = MemoryEntry(
-                        id=node.id,
-                        content=node.content,
-                        memory_type=MemoryType(node.memory_type),
-                        metadata=node.metadata_,
-                        timestamp=node.timestamp,
-                        importance=node.importance,
-                    )
-                    results.append(SearchResult(entry=entry, score=relevance, distance=dist))
-
-        # Rerank (Stage 2)
-        if jina_api_key and len(results) > 1:
-            try:
-                docs = [r.entry.content for r in results]
-                async with httpx.AsyncClient(timeout=30.0) as client:
-                    resp = await client.post(
-                        "https://api.jina.ai/v1/rerank",
-                        headers={"Authorization": f"Bearer {jina_api_key}"},
-                        json={
-                            "model": "jina-reranker-v3.5",
-                            "query": query,
-                            "documents": docs,
-                            "top_n": limit
-                        }
-                    )
-                    resp.raise_for_status()
-                    data = resp.json()
-
-                    reranked_results = []
-                    for item in data["results"]:
-                        idx = item["index"]
-                        new_score = item["relevance_score"]
-                        original_result = results[idx]
-                        original_result.score = new_score
-                        reranked_results.append(original_result)
-
-                    results = reranked_results
-                    logger.info("memory.jina_reranked", items=len(results))
-            except Exception as exc:
-                logger.warning("memory.jina_reranker_failed", error=str(exc))
-                results.sort(key=lambda r: r.score, reverse=True)
-        else:
-            results.sort(key=lambda r: r.score, reverse=True)
-
-        await self._bus.publish(Event(
-            type=EventTypes.MEMORY_RETRIEVED,
-            data={"query": query[:100], "results_count": len(results[:limit])},
-            source="memory_manager",
-        ))
-
-        return results[:limit]
+        scored.sort(key=lambda r: r.score, reverse=True)
+        return scored[:limit]
 
     async def get_recent(
         self,
-        memory_type: MemoryType | None = None,
+        *,
         limit: int = 20,
+        memory_type: MemoryType | None = None,
+        category: str | None = None,
+        user_id: int | None = None,
+        organization_id: int | None = None,
+        project_id: int | str | None = None,
+        is_admin: bool = False,
     ) -> list[MemoryEntry]:
-        """
-        Fetch recent memories, optionally filtered by type.
-        """
-        all_entries: list[MemoryEntry] = []
-
-        async with AsyncSessionLocal() as session:
-            stmt = select(MemoryNode).order_by(MemoryNode.timestamp.desc()).limit(limit)
-            if memory_type:
-                stmt = stmt.where(MemoryNode.memory_type == memory_type.value)
-
-            db_result = await session.execute(stmt)
-            for node in db_result.scalars():
-                all_entries.append(
-                    MemoryEntry(
-                        id=node.id,
-                        content=node.content,
-                        memory_type=MemoryType(node.memory_type),
-                        metadata=node.metadata_,
-                        timestamp=node.timestamp,
-                        importance=node.importance,
-                    )
+        async with db_core.AsyncSessionLocal() as session:
+            stmt = select(MemoryNode).order_by(MemoryNode.timestamp.desc()).limit(min(200, max(1, limit)))
+            if not is_admin and user_id is not None:
+                stmt = stmt.where(MemoryNode.user_id == user_id)
+            elif user_id is not None:
+                stmt = stmt.where(MemoryNode.user_id == user_id)
+            if organization_id is not None:
+                stmt = stmt.where(MemoryNode.organization_id == organization_id)
+            if memory_type is not None:
+                stmt = stmt.where(MemoryNode.memory_type == _coerce_memory_type(memory_type).value)
+            if category is not None:
+                stmt = stmt.where(MemoryNode.category == category.lower())
+            if project_id is not None:
+                stmt = stmt.where(MemoryNode.project_id == str(project_id))
+            res = await session.execute(stmt)
+            rows = res.scalars().all()
+            return [
+                MemoryEntry(
+                    id=r.id,
+                    content=r.content,
+                    memory_type=_coerce_memory_type(r.memory_type),
+                    category=r.category or "semantic",
+                    user_id=r.user_id,
+                    organization_id=r.organization_id,
+                    project_id=r.project_id,
+                    source_trust=r.source_trust or "trusted_user",
+                    metadata=dict(r.metadata_ or {}),
+                    timestamp=r.timestamp,
+                    importance=float(r.importance or 0.5),
                 )
+                for r in rows
+            ]
 
-        return all_entries
-
-    async def delete_entry(self, entry_id: str) -> bool:
-        """Delete a specific memory entry by ID."""
-        async with AsyncSessionLocal() as session:
-            stmt = delete(MemoryNode).where(MemoryNode.id == entry_id)
-            result = await session.execute(stmt)
-            await session.commit()
-            return result.rowcount > 0
-
-    async def update_entry(self, entry_id: str, content: str | None = None, metadata: dict[str, Any] | None = None) -> bool:
-        """Update a specific memory entry's content or metadata."""
-        from sqlalchemy import update
-        async with AsyncSessionLocal() as session:
-            updates = {}
-            if content is not None:
-                updates["content"] = content
-                updates["embedding"] = self._embedding_fn([content])[0]
-            if metadata is not None:
-                updates["metadata_"] = metadata
-                
-            if not updates:
+    async def update_memory(
+        self,
+        memory_id: str,
+        new_content: str,
+        *,
+        user_id: int | None = None,
+        is_admin: bool = False,
+        category: str | None = None,
+    ) -> bool:
+        async with db_core.AsyncSessionLocal() as session:
+            node = await session.get(MemoryNode, memory_id)
+            if node is None:
                 return False
-                
-            stmt = update(MemoryNode).where(MemoryNode.id == entry_id).values(**updates)
-            result = await session.execute(stmt)
+            if not is_admin and node.user_id != user_id:
+                raise PermissionError("Cannot modify another user's memory")
+            scan = scan_for_prompt_injection(new_content)
+            if scan.suspicious and scan.severity == "high":
+                raise PermissionError("Memory correction contains instruction-override content")
+            node.content = new_content
+            node.metadata_ = {**(node.metadata_ or {}), "corrected_by": user_id}
+            node.source_trust = "trusted_user"
+            if category and category.lower() in VALID_MEMORY_CATEGORIES:
+                node.category = category.lower()
+            node.content_hash = _content_hash(node.user_id, node.category or "semantic", new_content)
+            node.timestamp = time.time()
+            vecs = await self._embed_async([new_content])
+            node.embedding = vecs[0]
             await session.commit()
-            return result.rowcount > 0
+            return True
 
-    # -- Stats & maintenance ------------------------------------------------
+    async def delete_memory(
+        self,
+        memory_id: str,
+        *,
+        user_id: int | None = None,
+        is_admin: bool = False,
+    ) -> bool:
+        async with db_core.AsyncSessionLocal() as session:
+            node = await session.get(MemoryNode, memory_id)
+            if node is None:
+                return False
+            if not is_admin and node.user_id != user_id:
+                raise PermissionError("Cannot delete another user's memory")
+            await session.delete(node)
+            await session.commit()
+            return True
 
-    async def get_stats(self) -> dict[str, Any]:
-        """Return memory statistics."""
-        stats = {
+    async def get_stats(
+        self,
+        *,
+        user_id: int | None = None,
+        is_admin: bool = False,
+    ) -> dict[str, Any]:
+        async with db_core.AsyncSessionLocal() as session:
+            stmt = select(MemoryNode.category, func.count(MemoryNode.id)).group_by(MemoryNode.category)
+            if not is_admin and user_id is not None:
+                stmt = stmt.where(MemoryNode.user_id == user_id)
+            res = await session.execute(stmt)
+            by_cat = {cat or "semantic": int(cnt) for cat, cnt in res.all()}
+        return {
+            "total": sum(by_cat.values()),
+            "by_category": by_cat,
+            "categories": sorted(VALID_MEMORY_CATEGORIES),
             "working_memory_keys": len(self._working_memory),
-            "conversation_buffer_size": len(self._conversation_buffer),
-            "collections": {},
+            "conversation_buffer": len(self._conversation_buffer),
         }
-
-        async with AsyncSessionLocal() as session:
-            stmt = select(MemoryNode.memory_type, func.count(MemoryNode.id)).group_by(MemoryNode.memory_type)
-            result = await session.execute(stmt)
-
-            for mem_type, count in result.all():
-                stats["collections"][mem_type] = {"count": count}
-
-            # Fill empty ones
-            for mt in MemoryType:
-                if mt.value not in stats["collections"]:
-                    stats["collections"][mt.value] = {"count": 0}
-
-        return stats
-
-    async def clear_collection(self, memory_type: MemoryType) -> int:
-        """Delete all entries in a collection. Returns count deleted."""
-        async with AsyncSessionLocal() as session:
-            stmt = delete(MemoryNode).where(MemoryNode.memory_type == memory_type.value)
-            result = await session.execute(stmt)
-            count = result.rowcount
-            await session.commit()
-
-        logger.info("memory.collection_cleared", collection=memory_type.value, deleted=count)
-        return count

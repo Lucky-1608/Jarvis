@@ -22,9 +22,19 @@ class WhatsAppEventRequest(BaseModel):
     data: str | None = Field(None, description="Event data (e.g., the base64 URI or status string)")
 
 
+_ALLOWED_WHATSAPP_EVENTS = {
+    "whatsapp.qr",
+    "whatsapp.pairing_code",
+    "whatsapp.status",
+    "whatsapp.error",
+}
+
+
 @router.post("/event")
 async def receive_whatsapp_event(request: WhatsAppEventRequest):
-    """Receive an event from the WhatsApp Node.js bridge and publish to the Event Bus."""
+    """Receive an allowlisted event from the WhatsApp Node.js bridge."""
+    if request.type not in _ALLOWED_WHATSAPP_EVENTS:
+        raise HTTPException(status_code=400, detail="Disallowed WhatsApp event type")
     bus = get_event_bus()
 
     # Publish to the global event bus

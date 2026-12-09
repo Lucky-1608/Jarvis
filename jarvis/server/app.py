@@ -27,27 +27,40 @@ from fastapi.staticfiles import StaticFiles
 
 from jarvis.automation.reminders import run_worker
 from jarvis.brain.jarvis_brain import JarvisBrain
+from jarvis.personal.proactive import run_personal_jobs
 from jarvis.server.auth import (
     WS_AUDIENCES,
     authentication_required,
     browser_origins,
+    consume_websocket_ticket_principal,
+    get_current_principal,
     issue_websocket_ticket,
     origin_allowed,
-    owner_authenticated,
+    resolve_principal_from_connection,
     secret_is_configured,
 )
 from jarvis.server.dependencies import set_brain
 from jarvis.server.routes import (
     agents,
+    analytics,
+    auth as auth_routes,
+    automation as automation_routes,
     chat,
+    developer,
     health,
     hud,
     memory,
+    models as model_routes,
+    multimodal,
     oauth,
+    personal,
     reminders,
+    research,
     settings,
+    support,
     telegram,
     tools,
+    trust,
     vision,
     voice,
     whatsapp,
@@ -75,6 +88,7 @@ async def lifespan(app: FastAPI):
         reminders.reminder_lifespan(app) as worker,
         runtime_lifespan(),
         run_worker(worker),
+        run_personal_jobs(),
     ):
         yield
 
@@ -83,9 +97,22 @@ async def lifespan(app: FastAPI):
 async def runtime_lifespan():
     logger.info("server.starting")
 
-    from jarvis.database.core import Base, engine
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    from jarvis.config.settings import get_settings as _get_settings
+
+    _srv = _get_settings().server
+    _auto_migrate = os.getenv("JARVIS_AUTO_MIGRATE", "").strip().lower()
+    if _auto_migrate in ("true", "1", "yes") or (
+        not _auto_migrate and _srv.deployment_profile == "local_dev"
+    ):
+        from jarvis.database.migrations import run_migrations
+
+        await run_migrations()
+    else:
+        logger.info(
+            "server.auto_migrate_disabled",
+            profile=_srv.deployment_profile,
+            hint="Run `alembic upgrade head` explicitly during controlled cutover, or set JARVIS_AUTO_MIGRATE=true.",
+        )
 
     brain = JarvisBrain()
     await brain.initialize()
@@ -177,11 +204,18 @@ class WebSocketTicketRequest(BaseModel):
 
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
+    from jarvis.config.settings import get_settings
+
+    server_cfg = get_settings().server
+    expose_docs = bool(server_cfg.debug and server_cfg.deployment_profile == "local_dev")
     app = FastAPI(
         title="Jarvis OS",
         description="AI Operating System — API",
-        version="0.1.0",
+        version="0.2.0",
         lifespan=lifespan,
+        docs_url="/docs" if expose_docs else None,
+        redoc_url="/redoc" if expose_docs else None,
+        openapi_url="/openapi.json" if expose_docs else None,
     )
 
     # CORS — allow the frontend (and any local dev tools)
@@ -201,6 +235,8 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def api_key_auth(request: Request, call_next):
         path = request.url.path
+        correlation_id = (request.headers.get("x-correlation-id") or f"cor_{secrets.token_hex(8)}")[:64]
+        request.state.correlation_id = correlation_id
 
         if path.startswith("/api/") and not origin_allowed(request):
             return JSONResponse(status_code=403, content={"detail": "Browser origin not allowed"})
@@ -226,6 +262,11 @@ def create_app() -> FastAPI:
             client_host = request.client.host if request.client else "unknown"
             rate_key = (client_host, path)
             now = time.monotonic()
+            # Evict stale entries to prevent unbounded memory growth
+            if len(_EXPENSIVE_REQUESTS) > 2048:
+                for k in list(_EXPENSIVE_REQUESTS.keys()):
+                    if not [t for t in _EXPENSIVE_REQUESTS[k] if now - t < _EXPENSIVE_REQUEST_WINDOW]:
+                        _EXPENSIVE_REQUESTS.pop(k, None)
             recent = [
                 timestamp
                 for timestamp in _EXPENSIVE_REQUESTS.get(rate_key, [])
@@ -238,48 +279,86 @@ def create_app() -> FastAPI:
 
         # Allow CORS preflight requests
         if request.method == "OPTIONS":
-            return await call_next(request)
+            response = await call_next(request)
+            response.headers["X-Correlation-ID"] = correlation_id
+            return response
 
-        # Only enforce API key authentication on /api/ routes
-        # This allows SPA frontend routes (e.g. /settings) to load without an API key
+        # Only enforce auth on /api/ routes so SPA frontend routes can load
         if not path.startswith("/api/"):
-            return await call_next(request)
+            response = await call_next(request)
+            response.headers["X-Correlation-ID"] = correlation_id
+            return response
 
-        # This ingress authenticates its own narrowly scoped bridge credential.
+        # Reminder ingress authenticates its own narrowly scoped bridge credential.
         if path == reminders.INGRESS_PATH and request.method == "POST":
-            return await call_next(request)
+            response = await call_next(request)
+            response.headers["X-Correlation-ID"] = correlation_id
+            return response
 
-        # Legacy OAuth redirects and native update discovery remain public.
-        public_oauth_route = (
-            path.startswith("/api/oauth/login/")
-            or path.startswith("/api/oauth/auth/")
-        )
+        # Public readiness, auth handshake, OAuth callbacks, and update discovery
+        public_paths = {
+            "/api/health",
+            "/api/health/live",
+            "/api/health/ready",
+            "/api/auth/login",
+            "/api/auth/register",
+            "/api/auth/refresh",
+            "/api/auth/demo-login",
+        }
+        public_oauth_callback = path.startswith("/api/oauth/auth/")
         public_update_route = path.startswith("/api/updates")
-        if path == "/api/health" or public_oauth_route or public_update_route:
-            return await call_next(request)
+        if path in public_paths or public_oauth_callback or public_update_route:
+            # Opportunistically attach principal if caller supplied credentials (e.g. admin registering a user)
+            principal = await resolve_principal_from_connection(request)
+            if principal is not None:
+                request.state.principal = principal
+            response = await call_next(request)
+            response.headers["X-Correlation-ID"] = correlation_id
+            return response
 
         if "token" in request.query_params:
             return JSONResponse(
                 status_code=400,
-                content={"detail": "API keys must be sent in the X-API-Key header"},
+                content={"detail": "Credentials must be sent in Authorization or X-API-Key header"},
             )
-        client_host = request.client.host if request.client else None
-        if not owner_authenticated(client_host, request.headers.get("X-API-Key", "")):
-            return JSONResponse(status_code=403, content={"detail": "Invalid owner credential"})
 
-        return await call_next(request)
+        if path == "/api/hud/events/stream" and (ticket := request.query_params.get("ticket")):
+            principal = consume_websocket_ticket_principal(ticket, path)
+        else:
+            principal = await resolve_principal_from_connection(request)
+        if principal is None:
+            return JSONResponse(status_code=403, content={"detail": "Invalid or missing credential"})
+        request.state.principal = principal
+
+        response = await call_next(request)
+        response.headers["X-Correlation-ID"] = correlation_id
+        return response
 
     @app.post("/api/auth/ws-ticket")
-    async def websocket_ticket(request: WebSocketTicketRequest):
-        """Create a one-use ticket for a browser WebSocket handshake."""
-        if request.audience not in WS_AUDIENCES:
+    async def websocket_ticket(
+        ticket_req: WebSocketTicketRequest,
+        request: Request,
+    ):
+        """Create a one-use ticket for a browser WebSocket or SSE handshake."""
+        if ticket_req.audience not in WS_AUDIENCES:
             raise HTTPException(400, "Unknown WebSocket audience")
-        return issue_websocket_ticket(request.audience)
+        principal = await get_current_principal(request)
+        return issue_websocket_ticket(ticket_req.audience, principal=principal)
 
     # Mount route modules
+    app.include_router(auth_routes.router, prefix="/api", tags=["Auth"])
     app.include_router(chat.router, prefix="/api", tags=["Chat"])
     app.include_router(memory.router, prefix="/api", tags=["Memory"])
+    app.include_router(model_routes.router, prefix="/api", tags=["Models"])
+    app.include_router(personal.router, prefix="/api", tags=["Personal Assistant"])
+    app.include_router(research.router, prefix="/api", tags=["Research Lab"])
+    app.include_router(developer.router, prefix="/api", tags=["Developer Studio"])
+    app.include_router(automation_routes.router, prefix="/api", tags=["Business Automation"])
+    app.include_router(support.router, prefix="/api", tags=["Customer Operations"])
+    app.include_router(analytics.router, prefix="/api", tags=["Analytics Studio"])
+    app.include_router(multimodal.router, prefix="/api", tags=["Multimodal"])
     app.include_router(tools.router, prefix="/api", tags=["Tools"])
+    app.include_router(trust.router, prefix="/api", tags=["Trust & Safety"])
     app.include_router(voice.router, prefix="/api", tags=["Voice"])
     app.include_router(vision.router, prefix="/api", tags=["Vision"])
     app.include_router(health.router, prefix="/api", tags=["Health"])

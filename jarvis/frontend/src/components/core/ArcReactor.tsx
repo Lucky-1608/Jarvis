@@ -18,7 +18,7 @@ export function ArcReactor() {
   const midNormalColor = useMemo(() => new THREE.Color(0x0088ff), []);
   const outerNormalColor = useMemo(() => new THREE.Color(0x00aaff), []);
 
-  const isThinking = aiState === 'thinking';
+  const isThinking = ['thinking', 'planning', 'executing', 'speaking'].includes(aiState);
   const baseRotationSpeed = 0.01;
 
   useFrame(({ clock }) => {

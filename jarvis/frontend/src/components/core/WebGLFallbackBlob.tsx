@@ -6,6 +6,8 @@ const STATE_COLORS: Record<string, { primary: string; secondary: string; glow: s
   idle:      { primary: '#00d4ff', secondary: '#0055ff', glow: 'rgba(0,212,255,0.4)' },
   listening: { primary: '#00ffff', secondary: '#0088ff', glow: 'rgba(0,255,255,0.5)' },
   thinking:  { primary: '#7c3aed', secondary: '#d946ef', glow: 'rgba(124,58,237,0.5)' },
+  planning:  { primary: '#9a70ff', secondary: '#00d4ff', glow: 'rgba(124,58,237,0.5)' },
+  awaiting_approval: { primary: '#f59e0b', secondary: '#fcd34d', glow: 'rgba(245,158,11,0.45)' },
   executing: { primary: '#ffffff', secondary: '#00d4ff', glow: 'rgba(255,255,255,0.6)' },
   speaking:  { primary: '#00d4ff', secondary: '#00aaff', glow: 'rgba(0,212,255,0.5)' },
   error:     { primary: '#ff3333', secondary: '#ff8800', glow: 'rgba(255,50,50,0.6)' },
@@ -217,14 +219,7 @@ export function WebGLFallbackBlob() {
       <canvas
         ref={canvasRef}
         style={{ width: 400, height: 400 }}
-        className="relative z-10 cursor-pointer"
-        onClick={() => {
-          const { setAIState } = useJarvisStore.getState();
-          const states = ['idle', 'listening', 'thinking', 'executing', 'speaking', 'success', 'error'] as const;
-          const cur = useJarvisStore.getState().aiState;
-          const next = states[(states.indexOf(cur) + 1) % states.length];
-          setAIState(next);
-        }}
+        className="relative z-10 pointer-events-none"
       />
     </div>
   );

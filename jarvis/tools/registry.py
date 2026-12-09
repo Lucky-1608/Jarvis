@@ -1,89 +1,100 @@
 """
-Jarvis OS — Tool Registry.
+Jarvis OS — Centralized Universal Tool Registry & Discovery Gateway.
 
-Central registry that discovers, registers, and provides tools
-to the Planner and Executor.
+Supports registration, collision tracking, capability/category discovery,
+health checks, tool allowlists, and redacted execution record persistence.
 """
 
 from __future__ import annotations
 
+import secrets
 from typing import Any
 
 import structlog
 
-from jarvis.tools.base import Tool, ToolCategory, ToolMetadata
+from jarvis.security.audit import redact_sensitive_data
+from jarvis.tools.base import RiskLevel, Tool, ToolCategory, ToolMetadata
 
 logger = structlog.get_logger(__name__)
 
 
 class ToolRegistry:
-    """
-    Central registry for all Jarvis tools.
-
-    Tools are registered at startup and looked up by name
-    when the Planner or Executor needs them.
-    """
+    """Central registry for all builtin, plugin, REST, MCP, and approved learned tools."""
 
     def __init__(self) -> None:
         self._tools: dict[str, Tool] = {}
+        self._disabled: set[str] = set()
 
-    # -- Registration -------------------------------------------------------
-
-    def register(self, tool: Tool) -> None:
-        """Register a tool instance."""
+    def register(self, tool: Tool, *, allow_override: bool = True) -> None:
+        """Register a tool instance with collision visibility."""
         name = tool.metadata.name
         if name in self._tools:
-            logger.warning("tool_registry.duplicate", name=name)
+            if not allow_override:
+                logger.info("tool_registry.skip_duplicate", name=name)
+                return
+            logger.warning("tool_registry.override", name=name, source=tool.metadata.source)
         self._tools[name] = tool
         logger.info(
             "tool_registry.registered",
             name=name,
             category=tool.metadata.category.value,
-            dangerous=tool.metadata.dangerous,
+            risk_level=tool.risk_level.value,
+            source=tool.metadata.source,
         )
 
-    def register_many(self, tools: list[Tool]) -> None:
-        """Register multiple tools at once."""
+    def register_many(self, tools: list[Tool], *, allow_override: bool = True) -> None:
         for tool in tools:
-            self.register(tool)
+            self.register(tool, allow_override=allow_override)
 
-    # -- Lookup -------------------------------------------------------------
+    def unregister(self, name: str) -> bool:
+        self._disabled.discard(name)
+        return self._tools.pop(name, None) is not None
+
+    def disable(self, name: str) -> None:
+        self._disabled.add(name)
+
+    def enable(self, name: str) -> None:
+        self._disabled.discard(name)
+
+    def is_disabled(self, name: str) -> bool:
+        return name in self._disabled
 
     def get(self, name: str) -> Tool | None:
-        """Return a tool by exact name, or ``None``."""
+        if name in self._disabled:
+            return None
         return self._tools.get(name)
 
     def get_by_category(self, category: ToolCategory) -> list[Tool]:
-        """Return all tools in a category."""
-        return [t for t in self._tools.values() if t.metadata.category == category]
+        return [
+            t for name, t in self._tools.items()
+            if name not in self._disabled and t.metadata.category == category
+        ]
 
-    def list_all(self) -> list[ToolMetadata]:
-        """Return metadata for every registered tool."""
-        return [t.metadata for t in self._tools.values()]
+    def get_by_risk(self, risk_level: RiskLevel) -> list[Tool]:
+        return [
+            t for name, t in self._tools.items()
+            if name not in self._disabled and t.risk_level == risk_level
+        ]
+
+    def list_all(self, *, include_disabled: bool = False) -> list[ToolMetadata]:
+        return [
+            t.metadata
+            for name, t in self._tools.items()
+            if include_disabled or name not in self._disabled
+        ]
 
     def list_names(self) -> list[str]:
-        """Return just the tool names."""
-        return list(self._tools.keys())
+        return [name for name in self._tools if name not in self._disabled]
 
     def get_compact_catalog(self) -> str:
-        """Return a compact catalog string with category grouping and truncated descriptions.
-
-        Example output::
-
-            ## SYSTEM
-            - check_system_health: Check the health of Jarvis subsystems.
-            - system_info: Get current system information.
-
-            ## WEB
-            - web_search: Search the web for current information.
-        """
         groups: dict[str, list[str]] = {}
-        for tool in self._tools.values():
+        for name, tool in self._tools.items():
+            if name in self._disabled:
+                continue
             cat = tool.metadata.category.value.upper()
             desc = tool.metadata.description
-            # Truncate to first sentence or 100 chars
             if ". " in desc:
-                desc = desc[:desc.index(". ") + 1]
+                desc = desc[: desc.index(". ") + 1]
             if len(desc) > 100:
                 desc = desc[:97] + "..."
             groups.setdefault(cat, []).append(f"- {tool.metadata.name}: {desc}")
@@ -95,27 +106,85 @@ class ToolRegistry:
             parts.append("")
         return "\n".join(parts)
 
-    # -- OpenAI schema export -----------------------------------------------
-
-    def to_openai_tools(self, category: ToolCategory | None = None) -> list[dict[str, Any]]:
-        """
-        Export all tools as OpenAI function-calling schemas.
-
-        Optionally filter by *category*.
-        """
-        tools = self._tools.values()
+    def to_openai_tools(
+        self,
+        category: ToolCategory | None = None,
+        allowlist: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        tools = [t for name, t in self._tools.items() if name not in self._disabled]
         if category:
             tools = [t for t in tools if t.metadata.category == category]
+        if allowlist is not None:
+            tools = [t for t in tools if t.name in allowlist]
         return [t.metadata.to_openai_schema() for t in tools]
 
-    # -- Info ---------------------------------------------------------------
+    async def health_check_all(self) -> dict[str, dict[str, Any]]:
+        report: dict[str, dict[str, Any]] = {}
+        for name, tool in self._tools.items():
+            if name in self._disabled:
+                report[name] = {"tool": name, "healthy": False, "disabled": True}
+                continue
+            try:
+                report[name] = await tool.health_check()
+            except Exception as exc:
+                report[name] = {"tool": name, "healthy": False, "error": str(exc)}
+        return report
+
+    @staticmethod
+    async def record_execution(
+        *,
+        tool_name: str,
+        raw_args: dict[str, Any],
+        output_summary: Any,
+        status: str,
+        risk_level: str,
+        duration_ms: float,
+        retries: int = 0,
+        error: str | None = None,
+        plan_id: str | None = None,
+        step_id: str | None = None,
+        user_id: int | None = None,
+        organization_id: int | None = None,
+        correlation_id: str | None = None,
+        agent_id: str | None = None,
+    ) -> str:
+        """Persist a redacted tool execution record for the Tool Execution Inspector."""
+        record_id = f"tc_{secrets.token_hex(8)}"
+        try:
+            from jarvis.database.core import AsyncSessionLocal
+            from jarvis.database.models import ToolCallRecord
+
+            async with AsyncSessionLocal() as session:
+                session.add(
+                    ToolCallRecord(
+                        id=record_id,
+                        plan_id=plan_id,
+                        step_id=step_id,
+                        user_id=user_id,
+                        organization_id=organization_id,
+                        correlation_id=correlation_id,
+                        agent_id=agent_id,
+                        tool_name=tool_name,
+                        redacted_args=redact_sensitive_data(raw_args),
+                        output_summary=redact_sensitive_data(output_summary),
+                        status=status,
+                        risk_level=risk_level,
+                        duration_ms=round(duration_ms, 2),
+                        retries=retries,
+                        error=error,
+                    )
+                )
+                await session.commit()
+        except Exception as exc:
+            logger.debug("tool_registry.record_persist_skipped", tool=tool_name, error=str(exc))
+        return record_id
 
     @property
     def count(self) -> int:
-        return len(self._tools)
+        return len([n for n in self._tools if n not in self._disabled])
 
     def __contains__(self, name: str) -> bool:
-        return name in self._tools
+        return name in self._tools and name not in self._disabled
 
     def __repr__(self) -> str:
         return f"ToolRegistry({self.count} tools)"

@@ -1,20 +1,34 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { useJarvisStore } from '../../store/jarvisStore';
 import { api } from '../../lib/api';
-import { CheckCircle2, CircleDashed, Clock, ChevronRight, Search, FileText, Code2, Smartphone, WifiOff, Wifi, Send, RefreshCw, KeyRound } from 'lucide-react';
-
-const ToolIcon = ({ name }: { name: string }) => {
-  if (name.includes('Search')) return <Search size={14} className="text-blue-400" />;
-  if (name.includes('File')) return <FileText size={14} className="text-yellow-400" />;
-  if (name.includes('Code')) return <Code2 size={14} className="text-purple-400" />;
-  return <ChevronRight size={14} className="text-zinc-400" />;
-};
+import { CheckCircle2, CircleDashed, Clock, Smartphone, WifiOff, Wifi, Send, RefreshCw, KeyRound, ShieldAlert, StopCircle, Activity } from 'lucide-react';
+import { Link } from 'wouter';
 
 export function RightPanelContent({ className = '' }: { className?: string }) {
-  const { currentTask, whatsappStatus, whatsappQr, whatsappPairingCode, telegramStatus, backendConnected } = useJarvisStore();
+  const { currentTask, executionEvents, recentTools, whatsappStatus, whatsappQr, whatsappPairingCode, telegramStatus, backendConnected } = useJarvisStore();
   const [isResetting, setIsResetting] = useState(false);
   const [isPairingLoading, setIsPairingLoading] = useState(false);
+  const [pendingApprovals, setPendingApprovals] = useState<number>(0);
+  const [recentPlans, setRecentPlans] = useState<any[]>([]);
+
+  const loadCommandCenterTelemetry = async () => {
+    const [appRes, planRes] = await Promise.all([
+      api.get<{ approvals?: any[] }>('/api/trust/approvals?status=pending'),
+      api.get<{ plans?: any[] }>('/api/plans'),
+    ]);
+    if (appRes.ok) setPendingApprovals((appRes.data?.approvals || []).length);
+    if (planRes.ok) setRecentPlans((planRes.data?.plans || []).slice(0, 3));
+  };
+
+  useEffect(() => {
+    loadCommandCenterTelemetry().catch(() => {});
+  }, []);
+
+  const handleCancelPlan = async (planId: string) => {
+    await api.post(`/api/plans/${planId}/cancel`);
+    loadCommandCenterTelemetry().catch(() => {});
+  };
 
   const handleResetWhatsApp = async () => {
     setIsResetting(true);
@@ -79,6 +93,58 @@ export function RightPanelContent({ className = '' }: { className?: string }) {
       )}
 
 
+
+      {/* Pending Approvals Alert + Live Plans */}
+      <section>
+        <div className="flex items-center justify-between mb-2">
+          <h3 className="text-[10px] uppercase tracking-widest text-[var(--text-muted)] font-semibold">Command Control</h3>
+          <button onClick={loadCommandCenterTelemetry} className="text-[10px] text-zinc-400 hover:text-[var(--accent-cyan)]">Refresh</button>
+        </div>
+        <Link href="/trust" className="block mb-2">
+          <div className={`p-2.5 rounded-md border flex items-center justify-between text-xs ${pendingApprovals > 0 ? 'border-amber-500/40 bg-amber-500/10 text-amber-300' : 'border-white/5 bg-black/20 text-zinc-400'}`}>
+            <span className="flex items-center gap-2"><ShieldAlert size={14} /> Pending Approvals</span>
+            <span className="font-mono font-bold">{pendingApprovals}</span>
+          </div>
+        </Link>
+        {recentPlans.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            {recentPlans.map((p) => (
+              <div key={p.plan_id} className="p-2 rounded bg-black/30 border border-white/5 text-[11px] flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-zinc-200 truncate">{p.goal}</div>
+                  <div className="text-[10px] text-zinc-500 font-mono">{p.status}</div>
+                </div>
+                {(p.status === 'running' || p.status === 'pending' || p.status === 'awaiting_approval') && (
+                  <button
+                    onClick={() => handleCancelPlan(p.plan_id)}
+                    title="Cancel plan"
+                    className="p-1 rounded text-red-400 hover:bg-red-500/20"
+                  >
+                    <StopCircle size={14} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Live Execution Trace */}
+      {(executionEvents.length > 0 || recentTools.length > 0) && (
+        <section>
+          <h3 className="text-[10px] uppercase tracking-widest text-[var(--text-muted)] font-semibold mb-2 flex items-center gap-1.5">
+            <Activity size={12} /> Live Execution Trace
+          </h3>
+          <div className="flex flex-col gap-1.5 font-mono text-[11px]">
+            {executionEvents.slice(0, 6).map((ev) => (
+              <div key={ev.id} className="p-1.5 rounded bg-black/25 border border-white/5 text-zinc-300 truncate">
+                <span className="text-zinc-500 mr-1.5">{ev.timestamp}</span>
+                <span className="text-[var(--accent-cyan)]">{ev.summary}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* System Logs */}
       <section>

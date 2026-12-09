@@ -115,7 +115,10 @@ async def _chat_loop():
             continue
 
         if user_input.lower() == "/clear":
-            brain.memory.clear_conversation()
+            from jarvis.server.auth import local_owner_principal
+
+            actor = local_owner_principal()
+            brain.memory.clear_conversation(scope=f"{actor.organization_id}:{actor.user_id}")
             console.print("[dim]Conversation cleared.[/dim]\n")
             continue
 

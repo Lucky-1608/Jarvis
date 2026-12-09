@@ -1,13 +1,44 @@
 import asyncio
+import json
 
 import structlog
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import StreamingResponse
+from sqlalchemy import select
 
+from jarvis.database import core
+from jarvis.database.models import WorkflowEvent
 from jarvis.events.bus import EventTypes, get_event_bus
-from jarvis.server.auth import authenticate_websocket
+from jarvis.server.auth import AuthPrincipal, authenticate_websocket, get_current_principal
 
 router = APIRouter(prefix="/hud", tags=["HUD"])
 logger = structlog.get_logger(__name__)
+
+def event_visible(event, principal: AuthPrincipal) -> bool:
+    if event.user_id is not None:
+        return (event.user_id, event.organization_id) == (principal.user_id, principal.organization_id)
+    if event.type == EventTypes.SYSTEM_READY:
+        return True
+    if event.type.startswith(("whatsapp.", "telegram.")):
+        return principal.user_id == 1 and principal.is_admin
+    if event.type == "hud.notification":
+        return event.data.get("user_id") == principal.user_id
+    return False
+
+
+@router.get("/events")
+async def replay_events(
+    after: int = 0, limit: int = 100,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    async with core.AsyncSessionLocal() as db:
+        rows = (await db.scalars(select(WorkflowEvent).where(
+            WorkflowEvent.user_id == principal.user_id,
+            WorkflowEvent.organization_id == principal.organization_id,
+            WorkflowEvent.id > after,
+        ).order_by(WorkflowEvent.id).limit(min(250, max(1, limit))))).all()
+    return {"events": [{"id": row.id, "type": row.type, "data": row.payload} for row in rows]}
+
 
 @router.websocket("/ws")
 async def hud_websocket(websocket: WebSocket):
@@ -16,26 +47,15 @@ async def hud_websocket(websocket: WebSocket):
     await websocket.accept()
     bus = get_event_bus()
 
-    # Create a unique subscriber ID for this websocket
+    principal = websocket.state.principal
     subscriber_id = f"hud_ws_{id(websocket)}"
-    queue = asyncio.Queue()
+    queue: asyncio.Queue = asyncio.Queue(maxsize=150)
 
-    # Subscribe to relevant HUD events
-    # Including notifications and system readiness
     async def _queue_event(event):
-        await queue.put(event)
+        if event_visible(event, principal) and not queue.full():
+            queue.put_nowait(event)
 
-    bus.subscribe("hud.notification", _queue_event)
-    bus.subscribe(EventTypes.SYSTEM_READY, _queue_event)
-    bus.subscribe(EventTypes.VISION_STARTED, _queue_event)
-    bus.subscribe(EventTypes.VISION_COMPLETED, _queue_event)
-    bus.subscribe(EventTypes.TTS_STARTED, _queue_event)
-    bus.subscribe(EventTypes.TTS_COMPLETED, _queue_event)
-    bus.subscribe("whatsapp.qr", _queue_event)
-    bus.subscribe("whatsapp.pairing_code", _queue_event)
-    bus.subscribe("whatsapp.status", _queue_event)
-    bus.subscribe("whatsapp.error", _queue_event)
-    bus.subscribe("telegram.status", _queue_event)
+    bus.subscribe("*", _queue_event)
 
     logger.info("hud.websocket_connected", id=subscriber_id)
 
@@ -43,7 +63,7 @@ async def hud_websocket(websocket: WebSocket):
     for event_type in ["telegram.status", "whatsapp.status"]:
         history = bus.get_history(event_type=event_type, limit=1)
         if history:
-            await queue.put(history[0])
+            await _queue_event(history[0])
 
     # Only replay QR or pairing code if WhatsApp is not already connected
     wa_status = bus.get_history(event_type="whatsapp.status", limit=1)
@@ -52,10 +72,10 @@ async def hud_websocket(websocket: WebSocket):
     if not is_wa_connected:
         qr_history = bus.get_history(event_type="whatsapp.qr", limit=1)
         if qr_history:
-            await queue.put(qr_history[0])
+            await _queue_event(qr_history[0])
         pair_history = bus.get_history(event_type="whatsapp.pairing_code", limit=1)
         if pair_history:
-            await queue.put(pair_history[0])
+            await _queue_event(pair_history[0])
 
     try:
         while True:
@@ -64,6 +84,7 @@ async def hud_websocket(websocket: WebSocket):
 
             # Send the event data as JSON to the HUD frontend
             payload = {
+                "id": event.id,
                 "type": event.type,
                 "data": event.data,
                 "source": event.source
@@ -81,15 +102,41 @@ async def hud_websocket(websocket: WebSocket):
     except Exception as e:
         logger.error("hud.websocket_error", error=str(e))
     finally:
-        bus.unsubscribe("hud.notification", _queue_event)
-        bus.unsubscribe(EventTypes.SYSTEM_READY, _queue_event)
-        bus.unsubscribe(EventTypes.SYSTEM_STATS, _queue_event)
-        bus.unsubscribe(EventTypes.VISION_STARTED, _queue_event)
-        bus.unsubscribe(EventTypes.VISION_COMPLETED, _queue_event)
-        bus.unsubscribe(EventTypes.TTS_STARTED, _queue_event)
-        bus.unsubscribe(EventTypes.TTS_COMPLETED, _queue_event)
-        bus.unsubscribe("whatsapp.qr", _queue_event)
-        bus.unsubscribe("whatsapp.pairing_code", _queue_event)
-        bus.unsubscribe("whatsapp.status", _queue_event)
-        bus.unsubscribe("whatsapp.error", _queue_event)
-        bus.unsubscribe("telegram.status", _queue_event)
+        bus.unsubscribe("*", _queue_event)
+
+
+@router.get("/events/stream")
+async def live_execution_sse(
+    request: Request,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    """Authenticated Server-Sent Events (SSE) stream for live execution traces, handoffs & approvals."""
+    bus = get_event_bus()
+    queue: asyncio.Queue = asyncio.Queue(maxsize=100)
+
+    async def _on_event(event):
+        if event_visible(event, principal) and not queue.full():
+            queue.put_nowait(event)
+
+    bus.subscribe("*", _on_event)
+
+    async def _event_generator():
+        try:
+            yield f"event: connected\ndata: {json.dumps({'user': principal.username})}\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    ev = await asyncio.wait_for(queue.get(), timeout=15.0)
+                    payload = {"id": ev.id, "type": ev.type, "source": ev.source, "data": ev.data, "timestamp": ev.timestamp}
+                    yield f"id: {ev.id}\ndata: {json.dumps(payload, default=str)}\n\n"
+                except TimeoutError:
+                    yield ": keepalive\n\n"
+        finally:
+            bus.unsubscribe("*", _on_event)
+
+    return StreamingResponse(
+        _event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

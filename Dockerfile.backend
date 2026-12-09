@@ -1,22 +1,38 @@
 FROM python:3.11-slim
 
-# Install required system packages for startup.sh
-RUN apt-get update && apt-get install -y curl xz-utils && rm -rf /var/lib/apt/lists/*
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
 
-# Set the working directory
+# Install system packages and Node.js at build time (no runtime curl downloads needed)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    nodejs \
+    npm \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create non-root runtime user
+RUN useradd --create-home --shell /bin/bash jarvis
+
 WORKDIR /app
 
-# Copy the entire project
+# Cache-friendly dependency layer before copying full source
+COPY pyproject.toml requirements.txt README.md ./
+RUN pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt || true
+
+# Copy full application source and install package
 COPY . .
+RUN pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -e . \
+    && chmod +x startup.sh \
+    && mkdir -p /app/data /home/jarvis \
+    && chown -R jarvis:jarvis /app /home/jarvis
 
-# Install the Python dependencies (since requirements.txt uses -e .)
-RUN pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
+USER jarvis
 
-# Make the startup script executable
-RUN chmod +x startup.sh
-
-# Expose port 8000
 EXPOSE 8000
 
-# Run the startup script
+HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8000/api/health/live || exit 1
+
 CMD ["./startup.sh"]

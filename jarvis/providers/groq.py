@@ -20,8 +20,10 @@ from jarvis.providers.base import (
     APIKeyRotator,
     ChatResponse,
     Message,
+    ProviderCapabilities,
     ProviderHealth,
     StreamChunk,
+    redact_secrets,
 )
 
 logger = structlog.get_logger(__name__)
@@ -42,10 +44,11 @@ class GroqProvider(AIProvider):
         self._max_retries = cfg.max_retries
 
     def _headers(self) -> dict[str, str]:
-        return {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {self._key_rotator.get_key()}",
-        }
+        headers = {"Content-Type": "application/json"}
+        key = self._key_rotator.get_key()
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        return headers
 
     # -- Chat (non-streaming) -----------------------------------------------
 
@@ -243,15 +246,16 @@ class GroqProvider(AIProvider):
 
         start = self._timer()
         try:
-            payload = {
-                "model": self._default_model,
-                "messages": [{"role": "user", "content": "hi"}],
-                "max_tokens": 10
-            }
+            if not self._key_rotator.get_key():
+                return ProviderHealth(
+                    name=self.name,
+                    available=False,
+                    error="GROQ_API_KEY not configured",
+                    model=self._default_model,
+                )
             async with httpx.AsyncClient(timeout=10) as client:
-                resp = await client.post(
-                    f"{self._base_url}/chat/completions",
-                    json=payload,
+                resp = await client.get(
+                    f"{self._base_url}/models",
                     headers=self._headers(),
                 )
                 resp.raise_for_status()
@@ -264,12 +268,15 @@ class GroqProvider(AIProvider):
                 )
         except Exception as exc:
             elapsed = self._timer() - start
-            err_msg = str(exc)
+            err_msg = redact_secrets(str(exc), self._key_rotator.get_key())
             if hasattr(exc, "response") and exc.response is not None:
                 try:
                     if exc.response.status_code == 429:
                         self.handle_rate_limit(exc.response, key_rotator=self._key_rotator)
-                    err_msg = f"HTTP {exc.response.status_code}: {exc.response.text}"
+                    err_msg = redact_secrets(
+                        f"HTTP {exc.response.status_code}: {exc.response.text[:300]}",
+                        self._key_rotator.get_key(),
+                    )
                 except Exception:
                     pass
             return ProviderHealth(

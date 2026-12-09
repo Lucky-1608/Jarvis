@@ -91,9 +91,28 @@ async def speak_text(request: SpeakRequest):
             "format": "mp3",
             "voice": request.voice,
             "size_bytes": len(audio_bytes),
+            "text_fallback": False,
+        }
+    except Exception as exc:
+        return {
+            "audio_base64": None,
+            "format": "text",
+            "voice": request.voice,
+            "size_bytes": 0,
+            "text_fallback": True,
+            "text": request.text,
+            "fallback_reason": f"TTS synthesis unavailable: {exc}",
         }
     finally:
         Path(tmp_path).unlink(missing_ok=True)
+
+
+@router.get("/voice/capabilities")
+async def voice_capabilities():
+    """Report real offline and cloud STT/TTS/wake-word capabilities."""
+    from jarvis.voice.offline import get_offline_speech_capabilities
+
+    return get_offline_speech_capabilities()
 
 
 @router.get("/voice/voices")

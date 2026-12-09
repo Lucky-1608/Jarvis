@@ -522,31 +522,33 @@ async def test_brain_does_not_replay_started_tool_action(isolated_env, monkeypat
                 provider="ollama_gateway",
             )
 
-    class DummyMemory:
-        def add_to_conversation(self, role: str, content: str) -> None:
-            pass
+    from jarvis.database import core
+    from jarvis.database.migrations import run_migrations
+    from jarvis.memory.context_manager import ContextManager
+    from jarvis.memory.memory_manager import MemoryManager
+    from jarvis.planner.planner import Planner
+    from jarvis.team.runtime import UnifiedOrchestrator
 
-        def remove_last_if_user(self) -> None:
-            pass
+    core.configure_database("sqlite+aiosqlite:///:memory:")
+    await run_migrations()
 
-        async def store(self, **kwargs) -> None:
-            pass
-
-    class DummyContext:
-        async def build_messages(self, user_input: str) -> list[Message]:
-            return [Message(role="user", content=user_input)]
+    async def embed(texts):
+        return [[] for _ in texts]
 
     registry = ToolRegistry()
     registry.register(ReadOnlyCounterTool())
 
     brain = JarvisBrain()
     brain._initialized = True
-    monkeypatch.setattr(brain, "_router", RepeatToolRouter())
+    brain._router = RepeatToolRouter()
     brain._tools = registry
     brain._verifier = Verifier()
     brain._executor = Executor(registry, brain._verifier)
-    monkeypatch.setattr(brain, "_memory", DummyMemory())
-    monkeypatch.setattr(brain, "_context", DummyContext())
+    brain._memory = MemoryManager()
+    monkeypatch.setattr(brain._memory, "_embed_async", embed)
+    brain._context = ContextManager(brain._memory)
+    brain._planner = Planner(brain._router, registry)
+    brain._orchestrator = UnifiedOrchestrator(brain._router, registry, brain._executor)
     monkeypatch.setattr(
         brain,
         "_preprocess_multimodal_input",

@@ -9,23 +9,27 @@ from __future__ import annotations
 
 import asyncio
 import json
+import structlog
 
-from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
-from jarvis.server.auth import authenticate_websocket
+from jarvis.server.auth import AuthPrincipal, authenticate_websocket, get_current_principal
 from jarvis.server.dependencies import get_brain
 from jarvis.server.routes.reminders import reminder_chat_reply
 
 router = APIRouter()
+logger = structlog.get_logger(__name__)
 
 
 # ---------------------------------------------------------------------------
 # Request / Response models
 # ---------------------------------------------------------------------------
 class ChatRequest(BaseModel):
-    message: str = Field(..., description="User message to Jarvis")
+    message: str = Field(..., min_length=1, max_length=12_000_000, description="User message to Jarvis")
     stream: bool = Field(False, description="Whether to stream the response")
+    channel: str = Field("web", pattern="^(web|voice|desktop|mobile|telegram|whatsapp)$")
+    review_plan: bool = False
 
 
 class ChatResponse(BaseModel):
@@ -34,21 +38,24 @@ class ChatResponse(BaseModel):
     model: str = ""
     latency_ms: float = 0.0
     plan: dict | None = None
-    tool_results: list[dict] = []
+    tool_results: list[dict] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
 # REST endpoint
 # ---------------------------------------------------------------------------
 @router.post("/chat", response_model=ChatResponse)
-async def chat(request: ChatRequest, connection: Request):
+async def chat(request: ChatRequest, connection: Request,
+               principal: AuthPrincipal = Depends(get_current_principal)):
     """Send a message to Jarvis and receive a response."""
-    reply = await reminder_chat_reply(connection, request.message)
-    if reply is not None:
-        return ChatResponse(content=reply, provider="deterministic")
     brain = get_brain()
     try:
-        result = await brain.process(request.message)
+        result = await brain.process(
+            request.message, principal=principal, channel=request.channel,
+            correlation_id=getattr(connection.state, "correlation_id", None),
+            deterministic_reply=lambda: reminder_chat_reply(connection, request.message),
+            review_plan=request.review_plan,
+        )
         return ChatResponse(
             content=result.content,
             provider=result.provider,
@@ -73,18 +80,18 @@ async def chat(request: ChatRequest, connection: Request):
         else:
             raise HTTPException(
                 status_code=502,
-                detail=f"Could not reach any AI provider. Check your network and provider configuration. ({e})",
+                detail="Could not reach an AI provider.",
             )
     except RuntimeError as e:
         error_str = str(e)
         if "not available" in error_str:
             raise HTTPException(
                 status_code=503,
-                detail=f"No AI provider is configured. Please add a valid provider and API key in your .env file. ({e})",
+                detail="No configured AI provider is available.",
             )
         raise HTTPException(
             status_code=500,
-            detail=f"Internal error: {e}",
+            detail="JARVIS could not complete this request.",
         )
     except Exception as e:
         error_str = str(e).lower()
@@ -93,9 +100,11 @@ async def chat(request: ChatRequest, connection: Request):
                 status_code=401,
                 detail="AI provider authentication failed. Please check your API key in the .env file.",
             )
+        logger.error("chat.failed", correlation_id=getattr(connection.state, "correlation_id", None),
+                     error_type=type(e).__name__)
         raise HTTPException(
             status_code=500,
-            detail=f"An unexpected error occurred while processing your request: {e}",
+            detail="JARVIS could not complete this request.",
         )
 
 
@@ -105,11 +114,9 @@ async def chat(request: ChatRequest, connection: Request):
 @router.websocket("/chat/stream")
 async def chat_stream(ws: WebSocket):
     """
-    Streaming chat via WebSocket.
+    Accept a chat message and send the consolidated response with `done: true`.
 
-    Client sends: ``{"message": "..."}``
-    Server streams: ``{"chunk": "...", "done": false}`` per token,
-                    ``{"chunk": "", "done": true}`` at end.
+    Live workflow progress is published separately through the authenticated HUD.
     """
     if not await authenticate_websocket(ws):
         return
@@ -121,29 +128,31 @@ async def chat_stream(ws: WebSocket):
             payload = json.loads(data)
             message = payload.get("message", "")
 
-            if not isinstance(message, str) or not message:
-                await ws.send_json({"error": "No message provided"})
+            if not isinstance(message, str) or not message or len(message) > 12_000_000:
+                await ws.send_json({"error": "Provide a message within the input size limit"})
                 continue
-
-            reply = await reminder_chat_reply(ws, message)
-            if reply is not None:
-                await ws.send_json({"chunk": reply, "done": True, "provider": "deterministic"})
-                continue
-
-            async for chunk in get_brain().process_stream(message):
-                await ws.send_json({
+            async for chunk in get_brain().process_stream(
+                message, principal=ws.state.principal, channel="web",
+                deterministic_reply=lambda: reminder_chat_reply(ws, message),
+            ):
+                response = {
                     "chunk": chunk.content,
                     "done": chunk.done,
                     "provider": chunk.provider,
-                    "model": chunk.model,
-                })
+                }
+                if chunk.model:
+                    response["model"] = chunk.model
+                if chunk.plan:
+                    response["plan"] = chunk.plan
+                await ws.send_json(response)
 
     except WebSocketDisconnect:
         pass
     except asyncio.CancelledError:
         pass
     except Exception as exc:
+        logger.error("chat.socket_failed", error_type=type(exc).__name__)
         try:
-            await ws.send_json({"error": str(exc)})
+            await ws.send_json({"error": "JARVIS could not complete this request."})
         except Exception:
             pass

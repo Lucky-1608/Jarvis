@@ -58,7 +58,7 @@ class EmailBriefingTask:
                     logger.error("email_briefing.list_failed", account=account.account_id, error=list_result.error)
                     continue
                 
-                messages_str = list_result.data.get("output", "")
+                messages_str = str(list_result.output or "")
                 if "No messages found matching your query." not in messages_str and messages_str.strip():
                     all_messages.append(f"=== {account.account_id} ===\n{messages_str}")
 
@@ -75,15 +75,11 @@ class EmailBriefingTask:
                 data={
                     "title": "Email Briefing",
                     "content": summary,
-                    "priority": "critical",
+                    "priority": "high",
                     "details": {"source": "gmail"}
                 },
                 source="email_briefing"
             ))
-
-            # Forward directly to Telegram and WhatsApp bridges
-            await self._telegram_tool.execute(message=summary)
-            await self._whatsapp_tool.execute(message=summary)
 
             logger.info("email_briefing.execute.completed", message_count=message_count)
         except Exception as e:

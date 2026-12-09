@@ -233,7 +233,8 @@ class SpeechToText:
                     return _clean_whisper_output(raw_text, segments)
             except httpx.HTTPStatusError as e:
                 logger.warning("stt.groq_key_error", status=e.response.status_code, error=e.response.text[:200])
-                if e.response.status_code in (401, 429) and len(self._groq_rotator.keys) > 1:
+                # Never rotate keys on 429 to evade rate limits; only rotate on 401 auth failure.
+                if e.response.status_code == 401 and len(self._groq_rotator.keys) > 1:
                     self._groq_rotator.rotate()
                     continue
                 raise
@@ -284,7 +285,7 @@ class SpeechToText:
                 except Exception:
                     pass
 
-                if e.response.status_code in (401, 429) and attempt < self._settings.elevenlabs.max_retries - 1:
+                if e.response.status_code == 401 and attempt < self._settings.elevenlabs.max_retries - 1:
                     logger.debug("stt.elevenlabs.rotator", status=e.response.status_code, error=error_msg, msg="Rotating key")
                     self._elevenlabs_rotator.rotate()
                     continue
@@ -306,13 +307,22 @@ class SpeechToText:
 
         preferred = self._settings.stt_provider or "groq"
         providers = [preferred]
-        for p in ["groq", "azure", "elevenlabs"]:
+        for p in ["offline", "groq", "azure", "elevenlabs"]:
             if p not in providers:
                 providers.append(p)
 
         last_error = None
         for provider in providers:
             try:
+                if provider in ("offline", "faster_whisper"):
+                    from jarvis.voice.offline import OfflineSpeechEngine
+
+                    engine = OfflineSpeechEngine()
+                    suffix = Path(filename or "audio.wav").suffix or ".wav"
+                    text = await engine.transcribe_bytes(audio_bytes, language=language, suffix=suffix)
+                    if text and text.strip():
+                        return _clean_whisper_output(text.strip())
+                    continue
                 has_groq = bool(
                     self._groq_rotator.keys
                     or os.environ.get("GROQ_API_KEYS")

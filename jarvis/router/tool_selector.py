@@ -23,8 +23,9 @@ logger = structlog.get_logger(__name__)
 
 # Tools that should ALWAYS be included regardless of classification
 ALWAYS_INCLUDE = frozenset({
-    "search_web",
-    "open_app",
+    "web_search",
+    "calculator",
+    "get_datetime",
 })
 
 # Quick keyword -> category heuristic for timeout/error fallback
@@ -73,12 +74,12 @@ class ToolSelector:
                 self._llm_select(user_input),
                 timeout=self._timeout,
             )
-            if len(selected) > self._max_tools:
-                selected = selected[:self._max_tools]
-            # Always include core tools
+            # Always include core tools while strictly honoring _max_tools
             for name in ALWAYS_INCLUDE:
                 if name not in selected and self._registry.get(name):
                     selected.append(name)
+            if len(selected) > self._max_tools:
+                selected = selected[: self._max_tools]
             logger.info(
                 "tool_selector.success",
                 input_preview=user_input[:30],

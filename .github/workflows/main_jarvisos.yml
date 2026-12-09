@@ -29,9 +29,12 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Verify Python Syntax
+      - name: Verify Python Syntax & Run Quality Gate Tests
         run: |
           python -m compileall -q -x "frontend" jarvis/
+          python -m pip install --upgrade pip uv
+          uv pip install --system -e ".[dev]"
+          python -m pytest -p no:cacheprovider -v
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -40,10 +43,11 @@ jobs:
           cache: 'npm'
           cache-dependency-path: './jarvis/frontend/package-lock.json'
 
-      - name: Install and Build Frontend
+      - name: Install, Typecheck, and Build Frontend
         working-directory: ./jarvis/frontend
         run: |
-          npm install --legacy-peer-deps
+          npm ci --legacy-peer-deps
+          npm run typecheck
           npm run build
           rm -rf node_modules
 

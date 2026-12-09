@@ -15,7 +15,8 @@ async def companion_websocket(websocket: WebSocket):
     """WebSocket endpoint for local companion apps to connect."""
     if not await authenticate_websocket(websocket):
         return
-    connection_id = await companion_manager.connect(websocket)
+    principal = websocket.state.principal
+    connection_id = await companion_manager.connect(websocket, principal)
     try:
         while True:
             raw = await websocket.receive_text()
@@ -41,6 +42,8 @@ async def companion_websocket(websocket: WebSocket):
 
             # Companion wake word detected
             if data.get("type") == "wake_word_detected":
+                if principal.user_id != 1 or not principal.is_admin:
+                    continue
                 from jarvis.events.bus import Event, EventTypes, get_event_bus
                 device = companion_manager.device_types.get(connection_id, "mobile")
                 logger.info("companion.wake_word_detected", connection_id=connection_id, device=device)
@@ -49,6 +52,8 @@ async def companion_websocket(websocket: WebSocket):
                     type=EventTypes.WAKE_WORD_DETECTED,
                     data={"source": "companion", "device": device},
                     source="companion",
+                    user_id=principal.user_id,
+                    organization_id=principal.organization_id,
                 ))
                 continue
 

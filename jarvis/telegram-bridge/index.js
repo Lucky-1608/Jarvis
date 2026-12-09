@@ -449,21 +449,23 @@ async function connectToTelegram() {
             try {
                 response = await axios.post(`${JARVIS_BACKEND_URL}/api/chat`, {
                     message: finalMessage,
+                    channel: "telegram",
                     stream: false
                 }, {
                     headers: apiKeyHeader,
-                    timeout: 30000
+                    timeout: 240000
                 });
             } catch (primaryErr) {
                 const fallbackUrl = `http://127.0.0.1:${localPort}/api/chat`;
-                if (!primaryErr.response && `${JARVIS_BACKEND_URL}/api/chat` !== fallbackUrl) {
+                if (['ECONNREFUSED', 'ENOTFOUND'].includes(primaryErr.code) && `${JARVIS_BACKEND_URL}/api/chat` !== fallbackUrl) {
                     console.warn(`[Bridge] Primary backend failed (${primaryErr.message}). Retrying via loopback ${fallbackUrl}...`);
                     response = await axios.post(fallbackUrl, {
                         message: finalMessage,
+                        channel: "telegram",
                         stream: false
                     }, {
                         headers: apiKeyHeader,
-                        timeout: 30000
+                        timeout: 240000
                     });
                 } else {
                     throw primaryErr;

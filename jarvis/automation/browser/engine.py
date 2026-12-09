@@ -59,7 +59,10 @@ class BrowserEngine:
 
     @classmethod
     async def navigate(cls, url: str) -> dict[str, Any]:
-        """Navigate to a specific URL."""
+        """Navigate to a validated public URL (SSRF-guarded)."""
+        from jarvis.security.network import validate_public_url
+
+        validate_public_url(url)
         page = await cls.get_page()
         logger.info("browser.navigating", url=url)
         response = await page.goto(url, wait_until="domcontentloaded")

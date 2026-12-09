@@ -175,21 +175,68 @@ class CompareScenesRequest(BaseModel):
 
 @router.post("/vision/track", response_model=VisionResponse)
 async def track_object(request: TrackObjectRequest | None = None):
-    """Start tracking an object across frames (Simulated)."""
+    """Continuous background visual tracking is disabled without explicit camera/frame opt-in."""
+    from fastapi import HTTPException
+
     desc = request.description if request and request.description else "target object"
-    return VisionResponse(
-        summary=f"Tracking object: {desc}. Feature active and monitoring screen frames.",
-        elements=[{"name": desc, "status": "tracking_active", "type": "tracked_target", "location": "center"}],
-        confidence=0.9,
+    raise HTTPException(
+        status_code=501,
+        detail=(
+            f"Continuous background object tracking for '{desc}' is not enabled. "
+            "Covert monitoring is disabled; submit explicit opt-in frames via /api/multimodal/ingest "
+            "or /api/vision/analyze."
+        ),
     )
 
 
 @router.post("/vision/compare", response_model=VisionResponse)
 async def compare_scenes(request: CompareScenesRequest | None = None):
-    """Compare two scenes for differences (Simulated)."""
+    """Compare two base64-encoded images using real pixel-level structural diff."""
+    import io
+    from fastapi import HTTPException
+    from PIL import Image, ImageChops, ImageStat
+
+    if not request or not request.image1_b64 or not request.image2_b64:
+        raise HTTPException(
+            status_code=400,
+            detail="Both image1_b64 and image2_b64 are required for scene comparison.",
+        )
+
+    try:
+        raw1 = base64.b64decode(request.image1_b64, validate=False)
+        raw2 = base64.b64decode(request.image2_b64, validate=False)
+        img1 = Image.open(io.BytesIO(raw1)).convert("RGB")
+        img2 = Image.open(io.BytesIO(raw2)).convert("RGB")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid image payload: {exc}") from exc
+
+    orig_sizes = {"image1": [img1.width, img1.height], "image2": [img2.width, img2.height]}
+    resized = img1.size != img2.size
+    if resized:
+        img2 = img2.resize(img1.size)
+
+    diff = ImageChops.difference(img1, img2)
+    stat = ImageStat.Stat(diff)
+    mean_diff = sum(stat.mean) / (len(stat.mean) * 255.0)
+    bbox = diff.getbbox()
+    diff_pct = round(mean_diff * 100.0, 4)
+
+    elements = [
+        {
+            "type": "scene_diff",
+            "mean_diff_percent": diff_pct,
+            "dimensions": orig_sizes,
+            "resized_for_comparison": resized,
+            "changed_bbox": list(bbox) if bbox else None,
+        }
+    ]
+    summary = (
+        f"Real pixel comparison complete: {diff_pct}% mean pixel difference"
+        + (f", changed region bbox={list(bbox)}." if bbox else ", images are pixel-identical.")
+    )
     return VisionResponse(
-        summary="Scene comparison complete: Frames analyzed. No conflicting changes or anomalies detected.",
-        elements=[],
-        confidence=0.88,
+        summary=summary,
+        elements=elements,
+        confidence=1.0,
     )
 

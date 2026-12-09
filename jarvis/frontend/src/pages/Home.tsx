@@ -8,13 +8,14 @@ import { ArcReactor } from '../components/core/ArcReactor';
 import { ConversationInput } from '../components/ui/ConversationInput';
 import { ChatHistory } from '../components/ui/ChatHistory';
 import { StateIndicator } from '../components/ui/StateIndicator';
+import { WorkflowActivity } from '../components/ui/WorkflowActivity';
 import { WebGLErrorBoundary, webGLAvailable } from '../components/core/WebGLErrorBoundary';
 import { WebGLFallbackBlob } from '../components/core/WebGLFallbackBlob';
 import { MobileHeader } from '../components/ui/MobileHeader';
 import { Suspense, useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { useJarvisStore } from '../store/jarvisStore';
-import { checkBackendHealth } from '../lib/api';
+import { apiFetch, checkBackendHealth } from '../lib/api';
 import * as THREE from 'three';
 
 function LoadingScreen() {
@@ -54,6 +55,8 @@ export function Home() {
   const connectWebSocket = useJarvisStore(s => s.connectWebSocket);
   const setBackendConnected = useJarvisStore(s => s.setBackendConnected);
   const addLog = useJarvisStore(s => s.addLog);
+  const reducedMotion = useJarvisStore(s => s.reducedMotion);
+  const setReducedMotion = useJarvisStore(s => s.setReducedMotion);
 
   useEffect(() => {
     setHasWebGL(webGLAvailable());
@@ -64,6 +67,15 @@ export function Home() {
       setBackendConnected(connected);
       if (connected) {
         addLog({ message: 'Backend API reachable.' });
+        void apiFetch<{ plans: Array<{ id: string; status: string }> }>('/api/plans?limit=10').then(result => {
+          const store = useJarvisStore.getState();
+          if (!result.ok || store.activeCorrelationId || store.workflowId) return;
+          const active = result.data.plans.find(plan => ['pending', 'running', 'awaiting_approval'].includes(plan.status));
+          if (active) {
+            store.showWorkflow(active.id);
+            if (active.status === 'awaiting_approval') store.setAIState('awaiting_approval');
+          }
+        });
       } else {
         addLog({ message: 'Backend API unreachable — start with: python -m jarvis serve', type: 'warning' });
       }
@@ -82,19 +94,29 @@ export function Home() {
       <div className="flex-1 relative h-full flex flex-col">
         <MobileHeader />
         
-        {/* Subtle Wordmark */}
-        <div className="hidden lg:block absolute top-6 left-1/2 -translate-x-1/2 z-10 opacity-30 pointer-events-none">
-          <h2 className="text-[10px] font-bold tracking-[0.5em] text-center">J.A.R.V.I.S.</h2>
-          <p className="text-[8px] tracking-widest text-[var(--accent-cyan)] text-center mt-1">OPERATING SYSTEM</p>
+        {/* Subtle Wordmark + Lightweight Render Toggle */}
+        <div className="hidden lg:flex items-center gap-4 absolute top-5 left-1/2 -translate-x-1/2 z-20">
+          <div className="opacity-40 pointer-events-none">
+            <h2 className="text-[10px] font-bold tracking-[0.5em] text-center">J.A.R.V.I.S.</h2>
+            <p className="text-[8px] tracking-widest text-[var(--accent-cyan)] text-center mt-1">COMMAND CENTER</p>
+          </div>
+          <button
+            onClick={() => setReducedMotion(!reducedMotion)}
+            className="px-2.5 py-1 rounded-full text-[10px] font-mono border border-white/15 bg-black/50 text-zinc-300 hover:border-[var(--accent-cyan)] transition-colors"
+            title="Toggle lightweight / reduced-motion rendering mode"
+          >
+            {reducedMotion ? 'Lite Mode: ON' : '3D Core: ON'}
+          </button>
         </div>
 
         <StateIndicator />
+        <WorkflowActivity />
         
-        {/* 3D Scene — WebGL when available, CSS canvas fallback otherwise */}
+        {/* 3D Scene — WebGL when available and reducedMotion is off, lightweight fallback otherwise */}
         <div className="absolute inset-0 w-full h-full pointer-events-auto">
           {hasWebGL === null ? (
             <LoadingScreen />
-          ) : hasWebGL ? (
+          ) : hasWebGL && !reducedMotion ? (
             <WebGLErrorBoundary fallback={<WebGLFallbackBlob />}>
               <Suspense fallback={<LoadingScreen />}>
                 <Canvas camera={{ position: [0, 0, 8], fov: 45 }}>

@@ -214,6 +214,7 @@ export function VoicePage() {
     try {
       const res = await api.post<any>('/api/chat', {
         message: spokenText.trim(),
+        channel: 'voice',
         stream: false,
       });
 

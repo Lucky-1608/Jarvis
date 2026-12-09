@@ -1,18 +1,17 @@
 """
-Jarvis OS — Verification Engine.
+Jarvis OS — Verification Engine (Fail-Closed & Honest Verification States).
 
-"Never blindly execute." (Spec Volume 1)
-
-Every tool result passes through the Verifier before being
-reported as successful.  The verifier checks:
-  - Tool's own verify() method
-  - Error patterns in output
-  - Expected result format
+Distinguishes:
+- `verified`: independent verification succeeded (tool overrides `verify()` and returns True)
+- `partially_verified`: tool succeeded with non-fatal warnings or deterministic local check
+- `unverified`: tool reported success without independent downstream verification
+- `failed_verification`: tool failed, output showed critical failure, or `verify()` returned False / raised
 """
 
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Any
 
 import structlog
@@ -21,7 +20,6 @@ from jarvis.tools.base import Tool, ToolResult
 
 logger = structlog.get_logger(__name__)
 
-# Common error patterns to detect in tool output
 ERROR_PATTERNS = [
     re.compile(r"(?i)\berror\b.*\b(fatal|critical|exception)\b"),
     re.compile(r"(?i)\btraceback\b"),
@@ -33,91 +31,90 @@ ERROR_PATTERNS = [
 ]
 
 
+@dataclass(frozen=True)
+class VerificationOutcome:
+    passed: bool
+    status: str  # verified | failed_verification | unverified | partially_verified
+    independent_check: bool
+    warning: str | None = None
+
+
 class Verifier:
-    """
-    Verification engine for tool results.
+    """Fail-closed verification engine for tool results and AI outputs."""
 
-    Three layers of verification:
-    1. **Basic**: check ``result.success`` flag
-    2. **Pattern**: scan output for known error patterns
-    3. **Tool-specific**: call the tool's ``verify()`` method
-    """
+    @staticmethod
+    def _has_independent_verifier(tool: Tool) -> bool:
+        return type(tool).verify is not Tool.verify
 
-    async def verify_tool_result(self, tool: Tool, result: ToolResult) -> bool:
-        """
-        Run all verification layers on a tool result.
-
-        Returns ``True`` if the result is considered valid.
-        """
-        # Layer 1: Basic success check
+    async def evaluate_tool_result(self, tool: Tool, result: ToolResult) -> VerificationOutcome:
+        """Evaluate a tool result honestly and fail closed on verification errors."""
         if not result.success:
-            logger.debug("verifier.basic_fail", tool=tool.name, error=result.error)
-            return False
+            return VerificationOutcome(
+                passed=False,
+                status="failed_verification",
+                independent_check=False,
+                warning=result.error,
+            )
 
-        # Layer 2: Pattern scanning on output
-        if result.output:
+        warning: str | None = None
+        if result.output is not None:
             output_str = str(result.output)
             for pattern in ERROR_PATTERNS:
                 if pattern.search(output_str):
-                    logger.warning(
-                        "verifier.error_pattern_detected",
-                        tool=tool.name,
-                        pattern=pattern.pattern,
-                        output_preview=output_str[:200],
-                    )
-                    # Don't fail — just warn.  Some legitimate output
-                    # mentions errors (e.g., log analysis tools).
-                    result.metadata["verification_warning"] = (
-                        f"Possible error pattern detected: {pattern.pattern}"
-                    )
+                    warning = f"Possible error pattern detected: {pattern.pattern}"
+                    result.metadata["verification_warning"] = warning
                     break
 
-        # Layer 3: Tool-specific verification
+        independent = self._has_independent_verifier(tool)
         try:
-            tool_verified = await tool.verify(result)
-            if not tool_verified:
-                logger.warning("verifier.tool_verify_fail", tool=tool.name)
-                return False
+            tool_ok = await tool.verify(result)
         except Exception as exc:
-            logger.warning(
-                "verifier.tool_verify_error",
-                tool=tool.name,
-                error=str(exc),
+            logger.warning("verifier.tool_verify_exception", tool=tool.name, error=str(exc))
+            return VerificationOutcome(
+                passed=False,
+                status="failed_verification",
+                independent_check=independent,
+                warning=f"Verification raised exception: {exc}",
             )
-            # If the verify method itself fails, we still trust the result
-            pass
 
-        return True
+        if not tool_ok:
+            return VerificationOutcome(
+                passed=False,
+                status="failed_verification",
+                independent_check=independent,
+                warning="Independent tool verifier returned False",
+            )
+
+        if independent:
+            status = "partially_verified" if warning else "verified"
+        elif tool.metadata.side_effects == "none":
+            status = "partially_verified" if warning else "verified"
+        else:
+            status = "partially_verified" if warning else "unverified"
+
+        return VerificationOutcome(
+            passed=True,
+            status=status,
+            independent_check=independent,
+            warning=warning,
+        )
+
+    async def verify_tool_result(self, tool: Tool, result: ToolResult) -> bool:
+        """Backward-compatible boolean wrapper over `evaluate_tool_result`."""
+        outcome = await self.evaluate_tool_result(tool, result)
+        result.metadata["verification_status"] = outcome.status
+        result.metadata["independent_verification"] = outcome.independent_check
+        return outcome.passed
 
     async def verify_ai_response(self, response: str) -> dict[str, Any]:
-        """
-        Basic verification of an AI-generated response.
-
-        Checks for common issues like empty responses,
-        hallucination markers, or refusal patterns.
-        """
         issues: list[str] = []
-
         if not response or not response.strip():
             issues.append("Empty response")
-
-        if len(response) < 5:
+        elif len(response) < 5:
             issues.append("Suspiciously short response")
-
-        # Check for common AI refusal/error phrases
-        refusal_patterns = [
-            "I cannot",
-            "I'm unable to",
-            "I don't have access",
-            "As an AI",
-        ]
-        for pattern in refusal_patterns:
-            if pattern.lower() in response.lower():
-                issues.append(f"Possible refusal: '{pattern}'")
-                break
 
         return {
             "valid": len(issues) == 0,
             "issues": issues,
-            "response_length": len(response),
+            "response_length": len(response or ""),
         }

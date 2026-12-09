@@ -1,37 +1,102 @@
 /**
- * Jarvis OS — Centralized API Client.
+ * Jarvis OS — Centralized API Client (JWT Bearer + Refresh + Device/API-Key Compat).
  *
- * Provides a consistent fetch wrapper with:
- * - Connection status tracking (backend reachable / unreachable)
- * - Automatic API key injection
- * - Typed responses
- * - Global error handling
+ * Never stores or embeds hardcoded secrets. Supports:
+ * - JWT access/refresh tokens (`Authorization: Bearer <token>`)
+ * - Backward-compatible owner `X-API-Key`
+ * - Automatic base URL resolution (local dev, Tauri desktop, production origin)
+ * - Automatic token refresh on 401 before emitting `jarvis:unauthorized`
  */
 
 import { useJarvisStore } from '../store/jarvisStore';
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-export function getApiKey(): string {
-  const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('JARVIS_API_KEY')?.trim() : null;
-  // Invalidate known revoked legacy key
-  if (stored === 'A9dj3vvXJVot08OKUYDpffkuIOkk0OjJDk0LjdY1Vf8=') {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.removeItem('JARVIS_API_KEY');
-    }
-  } else if (stored) {
-    return stored;
-  }
+export interface AuthUser {
+  id?: number;
+  username: string;
+  role: string;
+  organization_id?: number | null;
+}
 
+const ACCESS_TOKEN_KEY = 'JARVIS_ACCESS_TOKEN';
+const REFRESH_TOKEN_KEY = 'JARVIS_REFRESH_TOKEN';
+const USER_KEY = 'JARVIS_AUTH_USER';
+const API_KEY_STORAGE = 'JARVIS_API_KEY';
+
+export function getAccessToken(): string {
+  try {
+    return localStorage.getItem(ACCESS_TOKEN_KEY)?.trim() || '';
+  } catch {
+    return '';
+  }
+}
+
+export function getRefreshToken(): string {
+  try {
+    return localStorage.getItem(REFRESH_TOKEN_KEY)?.trim() || '';
+  } catch {
+    return '';
+  }
+}
+
+export function getApiKey(): string {
+  try {
+    const stored = localStorage.getItem(API_KEY_STORAGE)?.trim();
+    if (stored) return stored;
+  } catch {
+    // ignore storage errors
+  }
   const envKey = (import.meta.env.VITE_JARVIS_SECRET_KEY as string | undefined)?.trim();
-  if (envKey && envKey !== 'A9dj3vvXJVot08OKUYDpffkuIOkk0OjJDk0LjdY1Vf8=') {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem('JARVIS_API_KEY', envKey);
+  if (envKey) {
+    try {
+      localStorage.setItem(API_KEY_STORAGE, envKey);
+    } catch {
+      // ignore
     }
     return envKey;
   }
   return '';
+}
+
+export function getCurrentUser(): AuthUser | null {
+  try {
+    const raw = localStorage.getItem(USER_KEY);
+    return raw ? (JSON.parse(raw) as AuthUser) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isAuthenticated(): boolean {
+  return Boolean(getAccessToken() || getApiKey());
+}
+
+export function setAuthSession(tokens: {
+  access_token: string;
+  refresh_token?: string;
+  user?: AuthUser;
+}): void {
+  try {
+    localStorage.setItem(ACCESS_TOKEN_KEY, tokens.access_token);
+    if (tokens.refresh_token) {
+      localStorage.setItem(REFRESH_TOKEN_KEY, tokens.refresh_token);
+    }
+    if (tokens.user) {
+      localStorage.setItem(USER_KEY, JSON.stringify(tokens.user));
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function clearAuthSession(): void {
+  try {
+    localStorage.removeItem(ACCESS_TOKEN_KEY);
+    localStorage.removeItem(REFRESH_TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
+    localStorage.removeItem(API_KEY_STORAGE);
+  } catch {
+    // ignore
+  }
 }
 
 export async function getWebSocketTicket(audience: string): Promise<string | null> {
@@ -41,57 +106,58 @@ export async function getWebSocketTicket(audience: string): Promise<string | nul
   });
   return result.ok ? result.data.ticket : null;
 }
+
 let activeBaseUrl: string | null = null;
 let isResolving = false;
 let resolveQueue: ((url: string) => void)[] = [];
 
-/**
- * Dynamically resolves the active backend URL by pinging candidate URLs
- * (local backend, env-configured, or relative paths).
- */
 export async function getBaseUrl(forceRefresh = false): Promise<string> {
   if (activeBaseUrl !== null && !forceRefresh) {
     return activeBaseUrl;
   }
-
   if (isResolving) {
-    return new Promise(resolve => resolveQueue.push(resolve));
+    return new Promise((resolve) => resolveQueue.push(resolve));
   }
 
   isResolving = true;
 
-  const isTauri = typeof window !== 'undefined' && (
-    '__TAURI_INTERNALS__' in window ||
-    '__TAURI__' in window ||
-    window.location.protocol.startsWith('tauri') ||
-    window.location.protocol === 'file:'
-  );
+  const isTauri =
+    typeof window !== 'undefined' &&
+    ('__TAURI_INTERNALS__' in window ||
+      '__TAURI__' in window ||
+      window.location.protocol.startsWith('tauri') ||
+      window.location.protocol === 'file:');
 
-  const isLocalHost = typeof window !== 'undefined' && (
-    window.location.hostname === 'localhost' ||
-    window.location.hostname === '127.0.0.1' ||
-    window.location.hostname === '0.0.0.0'
-  );
+  const isLocalHost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1' ||
+      window.location.hostname === '0.0.0.0');
 
-  const customUrl = typeof localStorage !== 'undefined' ? localStorage.getItem('JARVIS_BACKEND_URL')?.trim() : null;
+  const customUrl =
+    typeof localStorage !== 'undefined'
+      ? localStorage.getItem('JARVIS_BACKEND_URL')?.trim()
+      : null;
   const envStr = import.meta.env.VITE_API_BASE_URL || '';
-  const envUrls = envStr.split(',').map((u: string) => u.trim()).filter(Boolean);
+  const envUrls = envStr
+    .split(',')
+    .map((u: string) => u.trim())
+    .filter(Boolean);
 
   const candidateUrls: string[] = [];
   if (customUrl) candidateUrls.push(customUrl);
-
   if (isTauri || isLocalHost) {
     if (!candidateUrls.includes('http://127.0.0.1:8000')) candidateUrls.push('http://127.0.0.1:8000');
     if (!candidateUrls.includes('http://localhost:8000')) candidateUrls.push('http://localhost:8000');
     if (!isTauri && !candidateUrls.includes('')) candidateUrls.push('');
   }
-
   for (const u of envUrls) {
     if (!candidateUrls.includes(u)) candidateUrls.push(u);
   }
-
   if (!isTauri && !candidateUrls.includes('')) candidateUrls.push('');
-  if (isTauri && !candidateUrls.includes('http://127.0.0.1:8000')) candidateUrls.push('http://127.0.0.1:8000');
+  if (isTauri && !candidateUrls.includes('http://127.0.0.1:8000')) {
+    candidateUrls.push('http://127.0.0.1:8000');
+  }
 
   let found: string | null = null;
   for (const url of candidateUrls) {
@@ -109,19 +175,20 @@ export async function getBaseUrl(forceRefresh = false): Promise<string> {
 
   if (found === null) {
     found = isTauri
-      ? (candidateUrls.find(u => u.startsWith('https://')) || 'http://127.0.0.1:8000')
-      : (candidateUrls.includes('') ? '' : candidateUrls[0] || 'http://127.0.0.1:8000');
+      ? candidateUrls.find((u) => u.startsWith('https://')) || 'http://127.0.0.1:8000'
+      : candidateUrls.includes('')
+        ? ''
+        : candidateUrls[0] || 'http://127.0.0.1:8000';
   }
 
   activeBaseUrl = found;
   isResolving = false;
-  resolveQueue.forEach(resolve => resolve(found as string));
+  resolveQueue.forEach((resolve) => resolve(found as string));
   resolveQueue = [];
 
   return activeBaseUrl || '';
 }
 
-/** Check if the backend is reachable by hitting the root endpoint. */
 export async function checkBackendHealth(): Promise<boolean> {
   try {
     const base = await getBaseUrl(true);
@@ -133,10 +200,6 @@ export async function checkBackendHealth(): Promise<boolean> {
     return false;
   }
 }
-
-// ---------------------------------------------------------------------------
-// Fetch wrapper
-// ---------------------------------------------------------------------------
 
 export interface ApiError {
   ok: false;
@@ -151,12 +214,31 @@ export interface ApiOk<T> {
 
 export type ApiResult<T> = ApiOk<T> | ApiError;
 
-/**
- * Call an API endpoint. Returns `{ ok: true, data }` on success
- * or `{ ok: false, status, detail }` on any failure (network or 4xx/5xx).
- *
- * On network errors it automatically logs to the Jarvis store.
- */
+async function tryRefreshAccessToken(base: string): Promise<boolean> {
+  const refresh = getRefreshToken();
+  if (!refresh) return false;
+  try {
+    const res = await fetch(`${base}/api/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: refresh }),
+    });
+    if (!res.ok) return false;
+    const data = await res.json();
+    if (data?.access_token) {
+      setAuthSession({
+        access_token: data.access_token,
+        refresh_token: data.refresh_token || refresh,
+        user: data.user || getCurrentUser() || undefined,
+      });
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 export async function apiFetch<T = any>(
   path: string,
   options: RequestInit = {},
@@ -166,11 +248,18 @@ export async function apiFetch<T = any>(
   const url = `${base}${path}`;
 
   const headers: Record<string, string> = {
-    'X-API-Key': getApiKey(),
     ...(options.headers as Record<string, string> | undefined),
   };
 
-  if (options.body && !headers['Content-Type']) {
+  const token = getAccessToken();
+  const apiKey = getApiKey();
+  if (token && !headers['Authorization']) {
+    headers['Authorization'] = `Bearer ${token}`;
+  } else if (apiKey && !headers['X-API-Key']) {
+    headers['X-API-Key'] = apiKey;
+  }
+
+  if (options.body && !(options.body instanceof FormData) && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json';
   }
 
@@ -179,12 +268,15 @@ export async function apiFetch<T = any>(
     useJarvisStore.getState().setBackendConnected(true);
 
     if (!res.ok) {
-      if (res.status === 401) {
-        if (typeof localStorage !== 'undefined') {
-          localStorage.removeItem('JARVIS_API_KEY');
+      if ((res.status === 401 || res.status === 403) && !isRetry && path !== '/api/auth/refresh') {
+        if (token && (await tryRefreshAccessToken(base))) {
+          return apiFetch<T>(path, options, true);
         }
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('jarvis:unauthorized'));
+        if (res.status === 401) {
+          clearAuthSession();
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('jarvis:unauthorized'));
+          }
         }
       }
 
@@ -218,7 +310,6 @@ export async function apiFetch<T = any>(
     return { ok: true, data };
   } catch (err: any) {
     if (!isRetry) {
-      // Network error, try one more time by forcing a refresh of the base URL
       return apiFetch(path, options, true);
     }
 
@@ -233,10 +324,6 @@ export async function apiFetch<T = any>(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Convenience methods
-// ---------------------------------------------------------------------------
-
 export const api = {
   get: <T = any>(path: string, opts?: RequestInit) =>
     apiFetch<T>(path, { method: 'GET', ...opts }),
@@ -244,21 +331,21 @@ export const api = {
   post: <T = any>(path: string, body?: any, opts?: RequestInit) =>
     apiFetch<T>(path, {
       method: 'POST',
-      body: body ? JSON.stringify(body) : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
       ...opts,
     }),
 
   put: <T = any>(path: string, body?: any, opts?: RequestInit) =>
     apiFetch<T>(path, {
       method: 'PUT',
-      body: body ? JSON.stringify(body) : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
       ...opts,
     }),
 
   patch: <T = any>(path: string, body?: any, opts?: RequestInit) =>
     apiFetch<T>(path, {
       method: 'PATCH',
-      body: body ? JSON.stringify(body) : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
       ...opts,
     }),
 

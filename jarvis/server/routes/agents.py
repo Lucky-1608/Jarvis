@@ -1,230 +1,156 @@
 """
-Jarvis OS — Agents API Routes.
+Jarvis OS — Multi-Agent Studio & Registry API Routes.
 
-GET  /api/agents              — List all tracked agents (system + spawned)
-GET  /api/agents/stats        — Agent statistics
-POST /api/agents/spawn        — Spawn a new sub-agent
-POST /api/agents/{id}/wake    — Wake a sleeping agent
-POST /api/agents/{id}/terminate — Terminate an agent
+- GET  /api/agents              — All registered agents + spawned sub-agents (URL-safe IDs)
+- GET  /api/agents/definitions  — Standardized AgentDefinition schemas
+- GET  /api/agents/roles        — Complete 48-logical-role mapping directory
+- GET  /api/agents/handoffs     — Persisted agent-to-agent handoffs & artifacts
+- GET  /api/agents/stats        — Real agent counts
+- POST /api/agents/spawn        — Registry-aware bounded sub-agent execution
+- POST /api/agents/{id}/wake
+- POST /api/agents/{id}/terminate
 """
 
 from __future__ import annotations
 
-import time
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
+from jarvis.server.auth import AuthPrincipal, get_current_principal
 from jarvis.server.dependencies import get_brain
-from jarvis.team.sub_agent import SubAgent
-from jarvis.tools.builtin.team_tools import _agent_history, get_agent_history
+from jarvis.team.orchestrator import MultiAgentOrchestrator
+from jarvis.team.registry import team_registry
+from jarvis.team.sub_agent import make_agent_id
+from jarvis.server.routes.workflows import authorized_plan
 
 router = APIRouter()
 
 
 def _get_system_agents() -> list[dict]:
-    """Return the built-in system agents that are always present."""
     brain = get_brain()
-    tool_count = brain.tools.count if brain.tools else 0
+    tool_count = brain.tools.count if getattr(brain, "tools", None) else 0
 
     system_agents = [
+        {
+            "id": "sys_orchestrator",
+            "name": "Master Orchestrator",
+            "type": "SystemAgent",
+            "persona": "Coordinates goal decomposition, specialist delegation, reviewer loops, and verification.",
+            "status": "running",
+            "created_at": None,
+            "task": "Coordinating multi-agent runtime",
+        },
         {
             "id": "sys_planner",
             "name": "Planner",
             "type": "SystemAgent",
-            "persona": "Decomposes complex user requests into structured, multi-step execution plans using LLM reasoning.",
+            "persona": "Decomposes natural-language goals into validated, editable DAG plans.",
             "status": "running",
             "created_at": None,
-            "task": "Watching for complex requests to decompose",
+            "task": "Ready for goal decomposition",
         },
         {
             "id": "sys_executor",
             "name": "Executor",
             "type": "SystemAgent",
-            "persona": "Executes tool-calling steps from the Planner's execution plans, with verification and error handling.",
+            "persona": "Executes DAG plan steps with parallel waves, policy enforcement, retries, and DB checkpoints.",
             "status": "running",
             "created_at": None,
             "task": f"Ready to execute {tool_count} registered tools",
         },
         {
-            "id": "sys_memory",
-            "name": "MemoryManager",
+            "id": "sys_policy",
+            "name": "Policy Enforcement Service",
             "type": "SystemAgent",
-            "persona": "Manages long-term semantic memory, conversation context, and knowledge retrieval using vector embeddings.",
+            "persona": "Deterministically classifies risk, enforces durable approvals, and prevents prompt-injection escalation.",
             "status": "running",
             "created_at": None,
-            "task": "Storing and retrieving memories",
-        },
-        {
-            "id": "sys_vision",
-            "name": "VisionAnalyzer",
-            "type": "SystemAgent",
-            "persona": "Real-time environmental perception — captures screenshots, reads screens, detects UI elements and errors.",
-            "status": "idle",
-            "created_at": None,
-            "task": "Waiting for vision requests",
-        },
-        {
-            "id": "sys_voice",
-            "name": "VoiceEngine",
-            "type": "SystemAgent",
-            "persona": "Handles speech-to-text transcription and text-to-speech synthesis using neural TTS voices.",
-            "status": "idle",
-            "created_at": None,
-            "task": "Waiting for audio input/output",
-        },
-        {
-            "id": "sys_browser",
-            "name": "BrowserAutomation",
-            "type": "BackgroundAgent",
-            "persona": "Controls headless and visible browsers — navigates pages, extracts content, fills forms, clicks elements.",
-            "status": "idle",
-            "created_at": None,
-            "task": "No active browser sessions",
-        },
-        {
-            "id": "sys_desktop",
-            "name": "DesktopAutomation",
-            "type": "BackgroundAgent",
-            "persona": "Controls the desktop environment — launches apps, types text, moves mouse, manages windows.",
-            "status": "idle",
-            "created_at": None,
-            "task": "No active desktop tasks",
-        },
-        {
-            "id": "sys_router",
-            "name": "AIRouter",
-            "type": "SystemAgent",
-            "persona": "Intelligent model router — selects the best AI provider (OpenAI, Gemini, Ollama, etc.) based on task complexity and availability.",
-            "status": "running",
-            "created_at": None,
-            "task": "Routing AI requests to optimal provider",
+            "task": "Guarding all protected tool calls",
         },
     ]
 
-    # Inject registered Team/Specialist agents
-    try:
-        from jarvis.team.registry import team_registry
-        for agent_name in team_registry.list_agents():
-            agent_class = team_registry.get_agent(agent_name)
-            if agent_class:
-                persona_preview = agent_class.persona[:197] + "..." if len(agent_class.persona) > 200 else agent_class.persona
-                system_agents.append({
-                    "id": f"spec_{agent_name.replace(' ', '_').lower()}",
+    for agent_name in team_registry.list_agents():
+        agent_class = team_registry.get_agent(agent_name)
+        if agent_class:
+            persona_preview = (
+                agent_class.persona[:197] + "..."
+                if len(agent_class.persona) > 200
+                else agent_class.persona
+            )
+            system_agents.append(
+                {
+                    "id": make_agent_id(agent_class.name),
                     "name": agent_class.name,
                     "type": "SystemAgent",
                     "persona": persona_preview,
                     "status": "idle",
                     "created_at": None,
                     "task": "Available in registry",
-                })
-    except ImportError:
-        pass
-
+                }
+            )
     return system_agents
 
 
-def _is_system_agent(agent_id: str) -> bool:
-    return any(agent["id"] == agent_id for agent in _get_system_agents())
-
-
 class SpawnAgentRequest(BaseModel):
-    name: str = "DelegatedExpert"
-    persona: str = "You are a helpful AI assistant."
+    name: str = "Research Agent"
+    persona: str = ""
     task: str = ""
 
 
+@router.get("/agents/definitions")
+async def list_agent_definitions(principal: AuthPrincipal = Depends(get_current_principal)):
+    defs = team_registry.list_definitions()
+    return {"count": len(defs), "definitions": defs}
+
+
+@router.get("/agents/roles")
+async def list_logical_roles(principal: AuthPrincipal = Depends(get_current_principal)):
+    roles = team_registry.list_logical_roles()
+    return {"count": len(roles), "roles": roles}
+
+
+@router.get("/agents/handoffs")
+async def list_agent_handoffs(
+    plan_id: str | None = None,
+    limit: int = 50,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    if plan_id is None:
+        return {"count": 0, "handoffs": []}
+    await authorized_plan(plan_id, principal)
+    handoffs = await MultiAgentOrchestrator.list_handoffs(plan_id=plan_id, limit=limit)
+    return {"count": len(handoffs), "handoffs": handoffs}
+
+
 @router.post("/agents/spawn")
-async def spawn_agent(req: SpawnAgentRequest):
-    """Spawn a new sub-agent with a given persona and task."""
-    brain = get_brain()
-    router = brain._router
-
-    agent = SubAgent(name=req.name, persona=req.persona, router=router)
-
-    agent_entry = {
-        "id": f"agent_{int(time.time())}_{len(_agent_history)}",
-        "name": req.name,
-        "type": "SubAgent",
-        "persona": req.persona[:200],
-        "status": "running",
-        "created_at": time.time(),
-        "task": req.task[:200] if req.task else "No task assigned",
-    }
-    _agent_history.insert(0, agent_entry)
-
-    if req.task:
-        result = await agent.execute_task(req.task)
-        agent_entry["status"] = "completed"
-        agent_entry["completed_at"] = time.time()
-        return {"success": True, "agent": agent_entry, "result": result}
-
-    return {"success": True, "agent": agent_entry}
-
-
-@router.post("/agents/{agent_id}/wake")
-async def wake_agent(agent_id: str):
-    """Wake a sleeping agent."""
-    for agent in _agent_history:
-        if agent["id"] == agent_id:
-            agent["status"] = "running"
-            agent["task"] = "Woken by user request"
-            return {"success": True, "agent": agent}
-
-    if _is_system_agent(agent_id):
-        raise HTTPException(
-            status_code=409,
-            detail="Built-in agents are managed by Jarvis and cannot be woken manually.",
-        )
-
-    raise HTTPException(status_code=404, detail="Agent not found")
-
-
-@router.post("/agents/{agent_id}/terminate")
-async def terminate_agent(agent_id: str):
-    """Terminate a spawned agent."""
-    for i, agent in enumerate(_agent_history):
-        if agent["id"] == agent_id:
-            agent["status"] = "completed"
-            agent["completed_at"] = time.time()
-            agent["task"] = "Terminated by user"
-            return {"success": True, "agent": agent}
-
-    if _is_system_agent(agent_id):
-        raise HTTPException(
-            status_code=409,
-            detail="Built-in agents are managed by Jarvis and cannot be terminated manually.",
-        )
-
-    raise HTTPException(status_code=404, detail="Agent not found")
+async def spawn_agent(
+    req: SpawnAgentRequest,
+    request: Request,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    if not req.task.strip():
+        raise HTTPException(422, "Provide a goal for JARVIS")
+    result = await get_brain().process(
+        req.task, principal=principal, correlation_id=request.state.correlation_id,
+    )
+    return {"success": not result.plan or result.plan["status"] == "completed",
+            "result": result.content, "plan": result.plan, "tool_calls": result.tool_results}
 
 
 @router.get("/agents")
-async def list_agents():
-    """List all agents — built-in system agents + dynamically spawned sub-agents."""
-    system_agents = _get_system_agents()
-    spawned_agents = get_agent_history()
-
-    all_agents = system_agents + spawned_agents
-    return {
-        "count": len(all_agents),
-        "agents": all_agents,
-    }
+async def list_agents(principal: AuthPrincipal = Depends(get_current_principal)):
+    all_agents = _get_system_agents()
+    return {"count": len(all_agents), "agents": all_agents}
 
 
 @router.get("/agents/stats")
-async def agent_stats():
-    """Return agent statistics."""
-    system_agents = _get_system_agents()
-    spawned_agents = get_agent_history()
-    all_agents = system_agents + spawned_agents
-
-    running = sum(1 for a in all_agents if a.get("status") == "running")
-    completed = sum(1 for a in all_agents if a.get("status") == "completed")
-    idle = sum(1 for a in all_agents if a.get("status") == "idle")
+async def agent_stats(principal: AuthPrincipal = Depends(get_current_principal)):
+    all_agents = _get_system_agents()
     return {
         "total": len(all_agents),
-        "running": running,
-        "completed": completed,
-        "idle": idle,
+        "running": sum(1 for a in all_agents if a.get("status") == "running"),
+        "completed": sum(1 for a in all_agents if a.get("status") == "completed"),
+        "idle": sum(1 for a in all_agents if a.get("status") == "idle"),
+        "logical_roles_mapped": len(team_registry.list_logical_roles()),
     }

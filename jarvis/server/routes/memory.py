@@ -1,158 +1,175 @@
 """
-Jarvis OS — Memory API Routes.
+Jarvis OS — User-Scoped Memory Manager API Routes.
 
-GET  /api/memory/search  — Semantic search across memories
-POST /api/memory         — Store a new memory
-GET  /api/memory/stats   — Memory statistics
+Supports all 8 memory categories, strict user isolation, user viewing/editing/deletion,
+and memory retention opt-out controls.
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from jarvis.memory.memory_manager import MemoryType
+from jarvis.database.core import get_db
+from jarvis.database.models import User
+from jarvis.memory.memory_manager import VALID_MEMORY_CATEGORIES, MemoryManager, MemoryType
+from jarvis.server.auth import AuthPrincipal, get_current_principal
 from jarvis.server.dependencies import get_brain
 
 router = APIRouter()
 
 
-# ---------------------------------------------------------------------------
-# Models
-# ---------------------------------------------------------------------------
+def _get_memory() -> MemoryManager:
+    try:
+        brain = get_brain()
+        if getattr(brain, "_memory", None) is not None:
+            return brain._memory
+    except Exception:
+        pass
+    return MemoryManager()
+
+
 class StoreMemoryRequest(BaseModel):
-    content: str = Field(..., description="Content to store")
-    memory_type: str = Field("conversations", description="Memory type")
-    importance: float = Field(0.5, ge=0.0, le=1.0, description="Importance score")
-    metadata: dict = Field(default_factory=dict, description="Additional metadata")
+    content: str = Field(..., min_length=1, max_length=10000)
+    memory_type: str = Field(default="semantic")
+    category: str | None = Field(default=None)
+    importance: float = Field(default=0.5, ge=0.0, le=1.0)
+    project_id: str | None = None
+    source_trust: str = Field(default="trusted_user")
 
 
-class MemorySearchResult(BaseModel):
-    id: str
-    content: str
-    memory_type: str
-    score: float
-    importance: float
-    timestamp: float
+class UpdateMemoryRequest(BaseModel):
+    content: str = Field(..., min_length=1, max_length=10000)
+    category: str | None = None
 
 
-# ---------------------------------------------------------------------------
-# Endpoints
-# ---------------------------------------------------------------------------
-@router.get("/memory/search")
-async def search_memory(
-    query: str = Query(..., description="Search query"),
-    memory_type: str | None = Query(None, description="Filter by memory type"),
-    limit: int = Query(10, ge=1, le=50, description="Max results"),
-):
-    """Search memories by semantic similarity."""
-    brain = get_brain()
-    mem_type = MemoryType(memory_type) if memory_type else None
+class RetentionPreferenceRequest(BaseModel):
+    memory_retention_enabled: bool
 
-    results = await brain.memory.search(
-        query=query,
-        memory_type=mem_type,
-        limit=limit,
-    )
 
-    return {
-        "query": query,
-        "results": [
-            MemorySearchResult(
-                id=r.entry.id,
-                content=r.entry.content,
-                memory_type=r.entry.memory_type.value,
-                score=round(r.score, 4),
-                importance=r.entry.importance,
-                timestamp=r.entry.timestamp,
-            ).model_dump()
-            for r in results
-        ],
-    }
+@router.get("/memory/stats")
+async def memory_stats(principal: AuthPrincipal = Depends(get_current_principal)):
+    mm = _get_memory()
+    return await mm.get_stats(user_id=principal.user_id, is_admin=principal.is_admin)
 
 
 @router.get("/memory/recent")
-async def recent_memory(
-    memory_type: str | None = Query(None, description="Filter by memory type"),
-    limit: int = Query(20, ge=1, le=50, description="Max results"),
+async def recent_memories(
+    limit: int = Query(default=20, ge=1, le=200),
+    category: str | None = None,
+    project_id: str | None = None,
+    principal: AuthPrincipal = Depends(get_current_principal),
 ):
-    """Fetch recent memories."""
-    brain = get_brain()
-    mem_type = MemoryType(memory_type) if memory_type else None
-
-    entries = await brain.memory.get_recent(
-        memory_type=mem_type,
+    mm = _get_memory()
+    entries = await mm.get_recent(
         limit=limit,
+        category=category,
+        project_id=project_id,
+        user_id=principal.user_id,
+        is_admin=principal.is_admin,
     )
+    return {"count": len(entries), "results": [e.to_dict() for e in entries]}
 
+
+@router.get("/memory/search")
+async def search_memories(
+    query: str = Query(..., min_length=1),
+    limit: int = Query(default=10, ge=1, le=100),
+    category: str | None = None,
+    project_id: str | None = None,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    mm = _get_memory()
+    results = await mm.search(
+        query,
+        limit=limit,
+        category=category,
+        project_id=project_id,
+        user_id=principal.user_id,
+        is_admin=principal.is_admin,
+    )
     return {
-        "results": [
-            {
-                "id": entry.id,
-                "content": entry.content,
-                "memory_type": entry.memory_type.value,
-                "score": 1.0,  # Max score for recent fetch
-                "importance": entry.importance,
-                "timestamp": entry.timestamp,
-            }
-            for entry in entries
-        ],
+        "query": query,
+        "count": len(results),
+        "results": [{**r.entry.to_dict(), "score": r.score} for r in results],
     }
 
 
 @router.post("/memory")
-async def store_memory(request: StoreMemoryRequest):
-    """Store a new memory entry."""
-    brain = get_brain()
-
+async def store_memory(
+    body: StoreMemoryRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    mm = _get_memory()
     try:
-        mem_type = MemoryType(request.memory_type)
-    except ValueError:
-        mem_type = MemoryType.CONVERSATION
-
-    ids = await brain.memory.store(
-        content=request.content,
-        memory_type=mem_type,
-        metadata=request.metadata,
-        importance=request.importance,
-    )
-
-    return {"stored": True, "ids": ids, "memory_type": mem_type.value}
-
-
-class UpdateMemoryRequest(BaseModel):
-    content: str | None = Field(None, description="Updated content")
-    metadata: dict | None = Field(None, description="Updated metadata")
+        ids = await mm.store(
+            content=body.content,
+            memory_type=body.memory_type,
+            category=body.category,
+            importance=body.importance,
+            project_id=body.project_id,
+            user_id=principal.user_id,
+            organization_id=principal.organization_id,
+            source_trust=body.source_trust,
+        )
+        return {"stored": bool(ids), "ids": ids, "categories": sorted(VALID_MEMORY_CATEGORIES)}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
-@router.put("/memory/{entry_id}")
-async def update_memory(entry_id: str, request: UpdateMemoryRequest):
-    """Update a specific memory entry."""
-    brain = get_brain()
-    success = await brain.memory.update_entry(
-        entry_id=entry_id, 
-        content=request.content, 
-        metadata=request.metadata
-    )
-    if not success:
-        from fastapi import HTTPException
+@router.put("/memory/{memory_id}")
+async def update_memory(
+    memory_id: str,
+    body: UpdateMemoryRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    mm = _get_memory()
+    try:
+        ok = await mm.update_memory(
+            memory_id,
+            body.content,
+            user_id=principal.user_id,
+            is_admin=principal.is_admin,
+            category=body.category,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if not ok:
         raise HTTPException(status_code=404, detail="Memory not found")
-    return {"success": True, "id": entry_id}
+    return {"updated": True, "id": memory_id}
 
 
-@router.delete("/memory/{entry_id}")
-async def delete_memory(entry_id: str):
-    """Delete a specific memory entry."""
-    brain = get_brain()
-    success = await brain.memory.delete_entry(entry_id)
-    if not success:
-        from fastapi import HTTPException
+@router.delete("/memory/{memory_id}")
+async def delete_memory(
+    memory_id: str,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    mm = _get_memory()
+    try:
+        ok = await mm.delete_memory(
+            memory_id,
+            user_id=principal.user_id,
+            is_admin=principal.is_admin,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if not ok:
         raise HTTPException(status_code=404, detail="Memory not found")
-    return {"success": True, "id": entry_id}
+    return {"deleted": True, "id": memory_id}
 
 
-@router.get("/memory/stats")
-async def memory_stats():
-    """Return memory system statistics."""
-    brain = get_brain()
-    return await brain.memory.get_stats()
+@router.put("/memory/preferences/retention")
+async def set_retention_preference(
+    body: RetentionPreferenceRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    if principal.user_id is None:
+        raise HTTPException(status_code=400, detail="Authenticated user required")
+    user = await db.get(User, principal.user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    user.memory_retention_enabled = body.memory_retention_enabled
+    await db.commit()
+    return {"user_id": user.id, "memory_retention_enabled": user.memory_retention_enabled}

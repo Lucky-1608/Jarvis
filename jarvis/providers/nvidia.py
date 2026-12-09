@@ -96,7 +96,10 @@ class NvidiaNimProvider(AIProvider):
                     resp.raise_for_status()
                     data = resp.json()
 
-                choice = data["choices"][0]
+                choices = data.get("choices") or []
+                if not choices:
+                    raise ValueError(f"Nvidia NIM returned no choices: {data.get('error', '')}")
+                choice = choices[0]
                 elapsed = self._timer() - start
 
                 return ChatResponse(
@@ -209,7 +212,10 @@ class NvidiaNimProvider(AIProvider):
                         except json.JSONDecodeError:
                             continue
 
-                        delta = data.get("choices", [{}])[0].get("delta", {})
+                        choices = data.get("choices") or []
+                        if not choices:
+                            continue
+                        delta = choices[0].get("delta", {})
                         content = delta.get("content", "")
                         if content:
                             yield StreamChunk(

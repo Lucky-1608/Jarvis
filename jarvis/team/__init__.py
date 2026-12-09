@@ -3,6 +3,7 @@ Jarvis OS - Team Sub-Agents
 """
 # Import Core Agents
 from .core import ArchitectureAgent, CodingAgent, DevOpsAgent, ResearchAgent, SecurityAgent
+from .core.reviewer_agent import ReviewerAgent
 from .registry import team_registry
 
 # Import Specialist Agents
@@ -33,6 +34,7 @@ team_registry.register(ResearchAgent)
 team_registry.register(ArchitectureAgent)
 team_registry.register(DevOpsAgent)
 team_registry.register(SecurityAgent)
+team_registry.register(ReviewerAgent)
 
 # Register Specialist Agents
 team_registry.register(FrontendAgent)

@@ -210,7 +210,7 @@ class TextToSpeech:
                     except Exception:
                         pass
 
-                    if e.response.status_code in (401, 429) and attempt < self._settings.elevenlabs.max_retries - 1:
+                    if e.response.status_code == 401 and attempt < self._settings.elevenlabs.max_retries - 1:
                         logger.debug("tts.elevenlabs.rotator", status=e.response.status_code, error=error_msg, msg="Rotating key")
                         self._elevenlabs_rotator.rotate()
                         continue
@@ -276,13 +276,18 @@ class TextToSpeech:
 
         preferred = self._settings.tts_provider or "azure"
         providers = [preferred]
-        for p in ["azure", "edge_tts", "elevenlabs"]:
+        for p in ["offline", "azure", "edge_tts", "elevenlabs"]:
             if p not in providers:
                 providers.append(p)
 
         last_error = None
         for provider in providers:
             try:
+                if provider in ("offline", "piper", "pyttsx3", "kokoro"):
+                    from jarvis.voice.offline import OfflineSpeechEngine
+
+                    engine = OfflineSpeechEngine()
+                    return await engine.synthesize_to_file(text, output_path)
                 has_azure = bool(
                     os.environ.get("AZURE_SPEECH_KEY")
                     or (hasattr(self._settings, "azure_speech") and self._settings.azure_speech.key)
@@ -342,7 +347,7 @@ class TextToSpeech:
                 except Exception:
                     pass
 
-                if e.response.status_code in (401, 429) and attempt < self._settings.elevenlabs.max_retries - 1:
+                if e.response.status_code == 401 and attempt < self._settings.elevenlabs.max_retries - 1:
                     logger.debug("tts.elevenlabs.rotator", status=e.response.status_code, error=error_msg, msg="Rotating key")
                     self._elevenlabs_rotator.rotate()
                     continue

@@ -1,51 +1,168 @@
 """
-Jarvis OS - Truth Seals
+Jarvis OS — Durable Execution Receipts & Improved Truth Seals.
 
-Forces the AI to generate a verifiable seal of truth (a cryptographic or database record) 
-when it claims to have executed a side-effecting action.
+Creates durable execution receipts containing redacted evidence, action identifiers,
+timestamps, verification state (`verified`, `failed_verification`, `unverified`,
+`partially_verified`), and integrity hash metadata.
+
+IMPORTANT: An integrity hash records what Jarvis observed and persisted — it is
+NOT represented as proof that an external side effect succeeded unless
+`independent_check=True` (i.e. independent readback verified the downstream state).
 """
 
-import time
+from __future__ import annotations
+
 import hashlib
 import json
-import logging
+import secrets
+import time
 from typing import Any
 
-logger = logging.getLogger(__name__)
+import structlog
+
+from jarvis.security.audit import redact_sensitive_data
+
+logger = structlog.get_logger(__name__)
+
+VALID_VERIFICATION_STATES = {
+    "verified",
+    "failed_verification",
+    "unverified",
+    "partially_verified",
+}
+
 
 class TruthSealManager:
-    """Manages the creation and verification of Truth Seals for tool execution."""
-    
-    _seals = {}
+    """Manages durable verification receipts and backward-compatible Truth Seals."""
+
+    _seals: dict[str, dict[str, Any]] = {}
 
     @classmethod
-    def issue_seal(cls, tool_name: str, parameters: dict, result: Any) -> str:
-        """
-        Issues a Truth Seal for a successful side-effecting tool call.
-        """
+    def _compute_integrity_hash(cls, payload: dict[str, Any]) -> str:
+        serialized = json.dumps(payload, sort_keys=True, default=str, separators=(",", ":"))
+        return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+    @classmethod
+    def issue_seal(
+        cls,
+        tool_name: str,
+        parameters: dict[str, Any],
+        result: Any,
+        *,
+        verification_status: str = "unverified",
+        independent_check: bool = False,
+    ) -> str:
+        """Issue a redacted execution receipt ID (sync helper for compatibility)."""
+        if verification_status not in VALID_VERIFICATION_STATES:
+            verification_status = "unverified"
         timestamp = time.time()
-        
-        # Serialize deterministically
-        data_str = json.dumps({
-            "tool": tool_name,
-            "params": parameters,
-            "result": str(result),
-            "timestamp": timestamp
-        }, sort_keys=True)
-        
-        # Create a SHA-256 hash as the seal ID
-        seal_id = "seal_" + hashlib.sha256(data_str.encode()).hexdigest()[:16]
-        
+        redacted_params = redact_sensitive_data(parameters)
+        redacted_result = redact_sensitive_data(result)
+        integrity_hash = cls._compute_integrity_hash(
+            {
+                "tool": tool_name,
+                "params": redacted_params,
+                "result": str(redacted_result)[:1000],
+                "status": verification_status,
+                "independent_check": independent_check,
+                "timestamp": timestamp,
+            }
+        )
+        seal_id = f"rcpt_{integrity_hash[:16]}"
+        # Keep bounded cache (max 500 entries)
+        if len(cls._seals) >= 500:
+            oldest = next(iter(cls._seals))
+            cls._seals.pop(oldest, None)
         cls._seals[seal_id] = {
             "tool": tool_name,
             "timestamp": timestamp,
-            "valid": True
+            "status": verification_status,
+            "independent_check": independent_check,
+            "integrity_hash": integrity_hash,
+            "valid": verification_status in ("verified", "partially_verified", "unverified"),
         }
-        
-        logger.info(f"Issued Truth Seal [{seal_id}] for {tool_name}")
         return seal_id
-        
+
+    @classmethod
+    async def persist_receipt(
+        cls,
+        *,
+        action_type: str,
+        parameters: dict[str, Any],
+        result: Any,
+        status: str,
+        independent_check: bool = False,
+        plan_id: str | None = None,
+        tool_call_id: str | None = None,
+        user_id: int | None = None,
+        correlation_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Persist a durable, redacted VerificationReceipt row in the database."""
+        if status not in VALID_VERIFICATION_STATES:
+            status = "unverified"
+        evidence = redact_sensitive_data(
+            {
+                "parameters": parameters,
+                "result_preview": result,
+                "independent_check": independent_check,
+                "note": (
+                    "Independently verified against downstream state."
+                    if independent_check
+                    else "Tool reported completion; no independent downstream verification performed."
+                ),
+            }
+        )
+        integrity_hash = cls._compute_integrity_hash(
+            {
+                "action_type": action_type,
+                "status": status,
+                "independent_check": independent_check,
+                "evidence": evidence,
+            }
+        )
+        receipt_id = f"rcpt_{secrets.token_hex(8)}"
+        cls._seals[receipt_id] = {
+            "tool": action_type,
+            "timestamp": time.time(),
+            "status": status,
+            "independent_check": independent_check,
+            "integrity_hash": integrity_hash,
+            "valid": status == "verified",
+        }
+        try:
+            from jarvis.database.core import AsyncSessionLocal
+            from jarvis.database.models import VerificationReceipt
+
+            async with AsyncSessionLocal() as db:
+                db.add(
+                    VerificationReceipt(
+                        id=receipt_id,
+                        plan_id=plan_id,
+                        tool_call_id=tool_call_id,
+                        user_id=user_id,
+                        correlation_id=correlation_id,
+                        action_type=action_type,
+                        status=status,
+                        independent_check=independent_check,
+                        evidence=evidence,
+                        integrity_hash=integrity_hash,
+                    )
+                )
+                await db.commit()
+        except Exception as exc:
+            logger.debug("receipt.persist_skipped", action=action_type, error=str(exc))
+
+        return {
+            "receipt_id": receipt_id,
+            "status": status,
+            "independent_check": independent_check,
+            "integrity_hash": integrity_hash,
+        }
+
     @classmethod
     def verify_seal(cls, seal_id: str) -> bool:
-        """Verifies if a Truth Seal exists and is valid."""
-        return cls._seals.get(seal_id, {}).get("valid", False)
+        return bool(cls._seals.get(seal_id, {}).get("valid", False))
+
+    @classmethod
+    def get_seal(cls, seal_id: str) -> dict[str, Any] | None:
+        return cls._seals.get(seal_id)

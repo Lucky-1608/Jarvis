@@ -1,19 +1,19 @@
+"""Standalone database initialization and schema migration script for Jarvis OS."""
+
+from __future__ import annotations
+
 import asyncio
 
-from sqlalchemy import text
+from jarvis.database import models as _models  # noqa: F401
+from jarvis.database.core import engine
+from jarvis.database.migrations import run_migrations
 
-from jarvis.database.core import Base, engine
 
+async def init_db() -> None:
+    print("Initializing Jarvis OS database schema and running migrations...")
+    applied = await run_migrations(engine)
+    print(f"Database ready. Applied changes: {len(applied)}")
 
-async def init_models():
-    async with engine.begin() as conn:
-        print("Creating tables...")
-        # Enable pgvector if using Postgres
-        if str(engine.url).startswith("postgresql"):
-            await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector;"))
-
-        await conn.run_sync(Base.metadata.create_all)
-        print("Tables created successfully!")
 
 if __name__ == "__main__":
-    asyncio.run(init_models())
+    asyncio.run(init_db())

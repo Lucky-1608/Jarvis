@@ -42,10 +42,11 @@ class GeminiProvider(AIProvider):
         self._max_retries = cfg.max_retries
 
     def _headers(self) -> dict[str, str]:
-        return {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {self._key_rotator.get_key()}",
-        }
+        headers = {"Content-Type": "application/json"}
+        key = self._key_rotator.get_key()
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        return headers
 
     # -- Chat (non-streaming) -----------------------------------------------
 
@@ -95,7 +96,10 @@ class GeminiProvider(AIProvider):
                     resp.raise_for_status()
                     data = resp.json()
 
-                choice = data["choices"][0]
+                choices = data.get("choices") or []
+                if not choices:
+                    raise ValueError(f"Gemini returned no choices: {data.get('error', '')}")
+                choice = choices[0]
                 elapsed = self._timer() - start
 
                 return ChatResponse(
@@ -206,7 +210,10 @@ class GeminiProvider(AIProvider):
                         except json.JSONDecodeError:
                             continue
 
-                        delta = data.get("choices", [{}])[0].get("delta", {})
+                        choices = data.get("choices") or []
+                        if not choices:
+                            continue
+                        delta = choices[0].get("delta", {})
                         content = delta.get("content", "")
                         if content:
                             yield StreamChunk(

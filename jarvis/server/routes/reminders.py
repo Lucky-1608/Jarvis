@@ -102,7 +102,8 @@ async def reminder_receipt(request: Request, reminder_id: UUID):
 
 async def receipt_for_connection(request: Request | WebSocket, reminder_id: UUID) -> dict:
     service: TelegramReminders | None = getattr(request.app.state, "telegram_reminders", None)
-    if service:
+    principal = getattr(request.state, "principal", None)
+    if service and principal and principal.user_id == 1 and principal.is_admin:
         receipt = await asyncio.to_thread(service.store.receipt, service.owner, str(reminder_id))
         if receipt is not None:
             return receipt
@@ -110,7 +111,7 @@ async def receipt_for_connection(request: Request | WebSocket, reminder_id: UUID
 
 
 async def reminder_chat_reply(connection: Request | WebSocket, message: str) -> str | None:
-    """Intercept exact reminder commands before either chat path reaches the brain."""
+    """Resolve JARVIS's deterministic reminder commands inside the grounded request pipeline."""
     parts = message.strip().split(maxsplit=1)
     if not parts:
         return None

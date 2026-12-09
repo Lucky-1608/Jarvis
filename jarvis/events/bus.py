@@ -50,6 +50,8 @@ class Event:
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     timestamp: float = field(default_factory=time.time)
     source: str = "system"
+    user_id: int | None = None
+    organization_id: int | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -189,6 +191,40 @@ class EventBus:
                     handler=handlers[i].__name__,
                     error=str(result),
                 )
+
+    async def publish_workflow(
+        self, plan, event_type: str, key: str, data: dict[str, Any] | None = None
+    ) -> None:
+        """Record owner-scoped lifecycle events before notifying live subscribers."""
+        from sqlalchemy.exc import IntegrityError
+
+        from jarvis.database import core
+        from jarvis.database.models import WorkflowEvent
+
+        payload = {**(data or {}), "plan_id": plan.plan_id, "correlation_id": plan.correlation_id}
+        event_key = f"{plan.plan_id}:{key}"
+        async with core.AsyncSessionLocal() as db:
+            row = WorkflowEvent(
+                event_key=event_key, workflow_id=plan.plan_id,
+                user_id=plan.user_id, organization_id=plan.organization_id,
+                correlation_id=plan.correlation_id, type=event_type, payload=payload,
+            )
+            db.add(row)
+            try:
+                await db.commit()
+            except IntegrityError:
+                await db.rollback()
+                from sqlalchemy import select
+
+                if await db.scalar(select(WorkflowEvent.id).where(
+                    WorkflowEvent.event_key == event_key
+                )) is not None:
+                    return
+                raise
+        await self.publish(Event(
+            type=event_type, data=payload, id=str(row.id), source="workflow",
+            user_id=plan.user_id, organization_id=plan.organization_id,
+        ))
 
     # -- Emit (sync convenience) -------------------------------------------
 

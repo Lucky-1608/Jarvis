@@ -1,289 +1,146 @@
-import { useState, useEffect } from 'react';
-import { motion } from 'framer-motion';
+import { useEffect, useState } from 'react';
 import { PageShell } from '../components/ui/PageShell';
 import { PageHeader } from '../components/ui/PageHeader';
-import { toast } from '../hooks/use-toast';
-import { Users, Bot, Activity, Brain, Server, ShieldCheck, Power, Play, Square, WifiOff } from 'lucide-react';
 import { api } from '../lib/api';
-
-type ApiActionError = {
-  status: number;
-  detail: string;
-};
-
-const containerVariants = {
-  hidden: { opacity: 0 },
-  show: { opacity: 1, transition: { staggerChildren: 0.1 } }
-};
-
-const itemVariants = {
-  hidden: { opacity: 0, y: 15 },
-  show: { opacity: 1, y: 0, transition: { type: 'spring' as const, stiffness: 100 } }
-};
+import { Bot, GitCompareArrows, Layers, Users } from 'lucide-react';
 
 export function AgentsPage() {
-  const [selectedType, setSelectedType] = useState<string>('All');
   const [agents, setAgents] = useState<any[]>([]);
-  const [stats, setStats] = useState({ total: 0, running: 0, completed: 0, idle: 0 });
-  const [loading, setLoading] = useState(true);
-  const [backendConnected, setBackendConnected] = useState<boolean | null>(null);
+  const [definitions, setDefinitions] = useState<any[]>([]);
+  const [roles, setRoles] = useState<any[]>([]);
+  const [handoffs, setHandoffs] = useState<any[]>([]);
+  const [tab, setTab] = useState<'roster' | 'roles' | 'collaborate'>('roster');
+  const [plans, setPlans] = useState<Array<{ id: string; goal: string }>>([]);
+  const [planId, setPlanId] = useState('');
 
-  const showActionError = (action: 'spawn' | 'wake' | 'terminate', error: ApiActionError) => {
-    if (error.status === 0) {
-      setBackendConnected(false);
-      toast({
-        title: 'Backend not connected',
-        description: `Cannot ${action} agent - backend is unreachable.`,
-      });
+  const loadAll = async () => {
+    const [aRes, dRes, rRes, hRes] = await Promise.all([
+      api.get('/api/agents'),
+      api.get('/api/agents/definitions'),
+      api.get('/api/agents/roles'),
+      api.get('/api/plans?limit=20'),
+    ]);
+    if (aRes.ok) setAgents(aRes.data.agents || []);
+    if (dRes.ok) setDefinitions(dRes.data.definitions || []);
+    if (rRes.ok) setRoles(rRes.data.roles || []);
+    if (hRes.ok) setPlans(hRes.data.plans || []);
+  };
+
+  useEffect(() => {
+    loadAll().catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!planId) {
+      setHandoffs([]);
       return;
     }
-
-    setBackendConnected(true);
-    toast({
-      title: `Cannot ${action} agent`,
-      description: error.detail || `Backend rejected the ${action} request.`,
+    let current = true;
+    void api.get(`/api/agents/handoffs?plan_id=${encodeURIComponent(planId)}`).then(result => {
+      if (current) setHandoffs(result.ok ? result.data.handoffs : []);
     });
-  };
-
-  const fetchAgents = async () => {
-    setLoading(true);
-
-    const [agentsRes, statsRes] = await Promise.all([
-      api.get<any>('/api/agents'),
-      api.get<any>('/api/agents/stats'),
-    ]);
-
-    if (!agentsRes.ok) {
-      setBackendConnected(agentsRes.status !== 0);
-    } else if (agentsRes.data.agents) {
-      setAgents(agentsRes.data.agents);
-      setBackendConnected(true);
-    }
-
-    if (statsRes.ok) {
-      setStats(statsRes.data);
-    }
-
-    setLoading(false);
-  };
-
-  useEffect(() => { fetchAgents(); }, []);
-
-  const handleSpawn = async () => {
-    const res = await api.post<any>('/api/agents/spawn', {
-      name: 'DelegatedExpert',
-      persona: 'You are a specialized AI assistant.',
-      task: '',
-    });
-    if (res.ok && res.data.success) {
-      toast({ title: 'Agent spawned', description: `${res.data.agent.name} created successfully.` });
-      fetchAgents();
-    } else if (!res.ok) {
-      showActionError('spawn', res);
-    }
-  };
-
-  const handleWake = async (agentId: string) => {
-    const res = await api.post<any>(`/api/agents/${agentId}/wake`);
-    if (res.ok && res.data.success) {
-      toast({ title: 'Agent woken', description: 'Agent is now active.' });
-      fetchAgents();
-    } else if (!res.ok) {
-      showActionError('wake', res);
-    }
-  };
-
-  const handleTerminate = async (agentId: string) => {
-    const res = await api.post<any>(`/api/agents/${agentId}/terminate`);
-    if (res.ok && res.data.success) {
-      toast({ title: 'Agent terminated', description: 'Agent has been stopped.' });
-      fetchAgents();
-    } else if (!res.ok) {
-      showActionError('terminate', res);
-    }
-  };
-
-  const types = ['All', 'SystemAgent', 'SubAgent', 'BackgroundAgent'];
-  const filteredAgents = agents.filter(a => selectedType === 'All' || a.type === selectedType);
-
-  const formatRelativeTime = (ts: number | null) => {
-    if (!ts) return 'Always On';
-    const diff = Math.floor((Date.now() / 1000) - ts);
-    if (diff < 60) return 'Just now';
-    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-    return `${Math.floor(diff / 86400)}d ago`;
-  };
-
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'running': return 'text-green-400 bg-green-400/10 border-green-400/20';
-      case 'idle': return 'text-[var(--accent-cyan)] bg-[var(--accent-cyan)]/10 border-[var(--accent-cyan)]/20';
-      case 'completed': return 'text-[var(--accent-violet)] bg-[var(--accent-violet)]/10 border-[var(--accent-violet)]/20';
-      case 'sleeping': return 'text-zinc-400 bg-zinc-400/10 border-zinc-400/20';
-      default: return 'text-zinc-400 bg-zinc-400/10 border-zinc-400/20';
-    }
-  };
-
-  const getStatusIcon = (status: string) => {
-    switch (status) {
-      case 'running': return <Activity size={12} className="animate-pulse" />;
-      case 'idle': return <ShieldCheck size={12} />;
-      case 'sleeping': return <Power size={12} />;
-      default: return null;
-    }
-  };
+    return () => { current = false; };
+  }, [planId]);
 
   return (
     <PageShell>
-      <PageHeader 
-        title="Agent Swarm" 
-        description="Monitor and manage autonomous background agents and specialized sub-agents."
+      <PageHeader
+        title="Agent Studio"
+        description="Typed specialist definitions, 48-role capability catalog, persisted handoffs, and bounded Planner → Specialist → Reviewer → Verifier collaboration"
         actions={
-          <button 
-            onClick={handleSpawn}
-            className="px-4 py-2 bg-[var(--accent-cyan)] text-black rounded-md text-sm font-bold hover:bg-[rgba(0,212,255,0.8)] transition-colors shadow-[0_0_15px_rgba(0,212,255,0.3)] flex items-center gap-2">
-            <Users size={16} /> Spawn Agent
-          </button>
+          <div className="flex gap-1 bg-white/5 p-1 rounded-lg text-xs">
+            <button onClick={() => setTab('roster')} className={`px-3 py-1.5 rounded flex items-center gap-1.5 ${tab === 'roster' ? 'bg-[var(--accent-cyan)]/20 text-[var(--accent-cyan)]' : 'text-zinc-400'}`}>
+              <Users size={13} /> Agents ({definitions.length || agents.length})
+            </button>
+            <button onClick={() => setTab('roles')} className={`px-3 py-1.5 rounded flex items-center gap-1.5 ${tab === 'roles' ? 'bg-[var(--accent-cyan)]/20 text-[var(--accent-cyan)]' : 'text-zinc-400'}`}>
+              <Layers size={13} /> 48 Logical Roles ({roles.length})
+            </button>
+            <button onClick={() => setTab('collaborate')} className={`px-3 py-1.5 rounded flex items-center gap-1.5 ${tab === 'collaborate' ? 'bg-[var(--accent-cyan)]/20 text-[var(--accent-cyan)]' : 'text-zinc-400'}`}>
+              <GitCompareArrows size={13} /> Collaboration ({handoffs.length})
+            </button>
+          </div>
         }
       />
-      
-      <div className="flex-1 p-6 max-w-7xl mx-auto w-full flex flex-col gap-6">
-        
-        {/* Stats Row */}
-        <div className="grid grid-cols-1 xl:grid-cols-2 2xl:grid-cols-4 gap-4">
-          <div className="bg-[rgba(255,255,255,0.02)] border border-[rgba(255,255,255,0.05)] rounded-xl p-4 flex items-center gap-4">
-            <div className="w-12 h-12 rounded-lg bg-[rgba(0,212,255,0.1)] border border-[rgba(0,212,255,0.2)] flex items-center justify-center text-[var(--accent-cyan)]">
-              <Users size={20} />
-            </div>
-            <div>
-              <p className="text-xs text-zinc-400 uppercase tracking-widest font-mono">Total Agents</p>
-              <h3 className="text-2xl font-bold text-white">{stats.total}</h3>
-            </div>
-          </div>
-          
-          <div className="bg-[rgba(255,255,255,0.02)] border border-[rgba(255,255,255,0.05)] rounded-xl p-4 flex items-center gap-4">
-            <div className="w-12 h-12 rounded-lg bg-green-500/10 border border-green-500/20 flex items-center justify-center text-green-400">
-              <Activity size={20} />
-            </div>
-            <div>
-              <p className="text-xs text-zinc-400 uppercase tracking-widest font-mono">Active Tasks</p>
-              <h3 className="text-2xl font-bold text-white">{stats.running}</h3>
-            </div>
-          </div>
-          
-          <div className="bg-[rgba(255,255,255,0.02)] border border-[rgba(255,255,255,0.05)] rounded-xl p-4 flex items-center gap-4">
-            <div className="w-12 h-12 rounded-lg bg-[var(--accent-violet)]/10 border border-[var(--accent-violet)]/20 flex items-center justify-center text-[var(--accent-violet)]">
-              <Server size={20} />
-            </div>
-            <div>
-              <p className="text-xs text-zinc-400 uppercase tracking-widest font-mono">Idle Agents</p>
-              <h3 className="text-2xl font-bold text-white">{stats.idle}</h3>
-            </div>
-          </div>
-          
-          <div className="bg-[rgba(255,255,255,0.02)] border border-[rgba(255,255,255,0.05)] rounded-xl p-4 flex items-center gap-4">
-            <div className="w-12 h-12 rounded-lg bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-400">
-              <Brain size={20} />
-            </div>
-            <div>
-              <p className="text-xs text-zinc-400 uppercase tracking-widest font-mono">Completed</p>
-              <h3 className="text-2xl font-bold text-white">{stats.completed}</h3>
-            </div>
-          </div>
-        </div>
-        
-        {/* Backend Offline Banner */}
-      {backendConnected === false && (
-        <div className="flex items-center gap-3 px-4 py-3 bg-red-500/10 border border-red-500/20 rounded-lg text-sm text-red-400">
-          <WifiOff size={16} />
-          <span className="font-medium">Backend offline</span>
-          <span className="text-red-400/70 text-xs">API calls are not reaching the server. Start the backend with <code className="px-1.5 py-0.5 bg-black/30 rounded font-mono">python -m jarvis serve</code></span>
-        </div>
-      )}
 
-      {/* Filters */}
-        <div className="flex gap-2 border-b border-[rgba(255,255,255,0.05)] pb-4">
-          {types.map(t => (
-            <button 
-              key={t}
-              onClick={() => setSelectedType(t)}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${selectedType === t ? 'bg-[rgba(255,255,255,0.1)] text-white' : 'text-zinc-500 hover:text-zinc-300 hover:bg-[rgba(255,255,255,0.05)]'}`}
-            >
-              {t === 'All' ? 'All Agents' : t + 's'}
-            </button>
-          ))}
-        </div>
-        
-        {/* Agents Grid */}
-        <motion.div 
-          variants={containerVariants}
-          initial="hidden"
-          animate="show"
-          className="grid grid-cols-1 xl:grid-cols-2 2xl:grid-cols-3 gap-6"
-        >
-          {filteredAgents.map(agent => (
-            <motion.div 
-              key={agent.id}
-              variants={itemVariants}
-              className="bg-[rgba(255,255,255,0.02)] border border-[rgba(255,255,255,0.05)] rounded-xl p-5 hover:border-[rgba(255,255,255,0.1)] hover:bg-[rgba(255,255,255,0.03)] transition-colors flex flex-col"
-            >
-              <div className="flex justify-between items-start mb-4">
-                <div className="flex items-center gap-3">
-                  <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${agent.type === 'SubAgent' ? 'bg-[var(--accent-violet)]/10 border-[var(--accent-violet)]/20 text-[var(--accent-violet)]' : agent.type === 'SystemAgent' ? 'bg-green-500/10 border-green-500/20 text-green-400' : 'bg-[var(--accent-cyan)]/10 border-[var(--accent-cyan)]/20 text-[var(--accent-cyan)]'}`}>
-                    {agent.type === 'SystemAgent' ? <Server size={20} /> : <Bot size={20} />}
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-white">{agent.name}</h3>
-                    <p className="text-[10px] uppercase tracking-widest text-zinc-500 font-mono">{agent.type}</p>
-                  </div>
-                </div>
-                
-                <div className={`px-2 py-1 rounded border text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 ${getStatusColor(agent.status)}`}>
-                  {getStatusIcon(agent.status)}
-                  {agent.status}
-                </div>
-              </div>
-              
-              <p className="text-xs text-zinc-400 mb-2 flex-1 leading-relaxed">
-                {agent.persona}
-              </p>
-              {agent.task && (
-                <p className="text-[10px] text-zinc-500 mb-4 font-mono bg-[rgba(0,0,0,0.3)] px-2 py-1 rounded">
-                  ▸ {agent.task}
-                </p>
-              )}
-              
-              <div className="flex items-center justify-between py-3 border-t border-[rgba(255,255,255,0.05)] mt-auto">
-                <div className="flex flex-col">
-                  <span className="text-[10px] text-zinc-600 uppercase tracking-widest font-mono mb-0.5">Uptime</span>
-                  <span className="text-xs text-zinc-300">
-                    {agent.completed_at ? 'Completed' : agent.status === 'running' ? 'Active' : 'Idle'}
+      <div className="p-6 max-w-7xl mx-auto w-full flex flex-col gap-6">
+        {tab === 'roster' && (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {(definitions.length > 0 ? definitions : agents).map((a: any) => (
+              <div key={a.agent_id || a.id} className="p-4 rounded-lg bg-black/35 border border-white/10 flex flex-col gap-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-white flex items-center gap-1.5">
+                    <Bot size={14} className="text-[var(--accent-cyan)]" /> {a.name}
                   </span>
+                  <span className="text-[10px] font-mono text-zinc-400">{a.agent_id || a.id}</span>
                 </div>
-                <div className="flex flex-col text-right">
-                  <span className="text-[10px] text-zinc-600 uppercase tracking-widest font-mono mb-0.5">Last Active</span>
-                  <span className="text-xs text-zinc-300">
-                    {formatRelativeTime(agent.created_at)}
-                  </span>
+                <p className="text-zinc-400 line-clamp-2">{a.description || a.responsibility || a.persona}</p>
+                <div className="text-[10px] text-zinc-500 flex flex-wrap gap-1.5 mt-auto pt-2 border-t border-white/5">
+                  <span>Model: {a.model_tier || 'reasoning'}</span>
+                  <span>• Max iters: {a.max_iterations || 4}</span>
+                  <span>• Timeout: {a.timeout_s || 60}s</span>
                 </div>
               </div>
-              
-              <div className="grid grid-cols-2 gap-2 mt-4">
-                <button 
-                  onClick={() => handleWake(agent.id)}
-                  className="flex items-center justify-center gap-2 py-2 rounded bg-[rgba(255,255,255,0.05)] hover:bg-[rgba(255,255,255,0.1)] text-xs font-medium text-white transition-colors">
-                  <Play size={12} /> Wake
-                </button>
-                <button 
-                  onClick={() => handleTerminate(agent.id)}
-                  className="flex items-center justify-center gap-2 py-2 rounded bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 text-xs font-medium text-red-400 transition-colors">
-                  <Square size={12} /> Terminate
-                </button>
-              </div>
-            </motion.div>
-          ))}
-        </motion.div>
+            ))}
+          </div>
+        )}
+
+        {tab === 'roles' && (
+          <div className="p-4 rounded-lg bg-black/35 border border-white/10 overflow-x-auto">
+            <table className="w-full text-left text-xs font-mono">
+              <thead>
+                <tr className="border-b border-white/10 text-zinc-400">
+                  <th className="py-2 pr-3">#</th>
+                  <th className="py-2 pr-3">Logical Role</th>
+                  <th className="py-2 pr-3">Domain</th>
+                  <th className="py-2 pr-3">Execution Mode</th>
+                  <th className="py-2 pr-3">Mapped Implementation</th>
+                </tr>
+              </thead>
+              <tbody>
+                {roles.map((r: any, idx: number) => (
+                  <tr key={r.id || idx} className="border-b border-white/5 text-zinc-200">
+                    <td className="py-1.5 pr-3 text-zinc-500">{idx + 1}</td>
+                    <td className="py-1.5 pr-3 text-white">{r.role}</td>
+                    <td className="py-1.5 pr-3 text-zinc-400">{r.category}</td>
+                    <td className="py-1.5 pr-3">
+                      <span className={r.kind === 'deterministic' ? 'text-emerald-400' : 'text-[var(--accent-cyan)]'}>
+                        {r.kind}
+                      </span>
+                    </td>
+                    <td className="py-1.5 pr-3 text-zinc-300">{r.mapped_to}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {tab === 'collaborate' && (
+          <div className="flex flex-col gap-3">
+            <label className="flex max-w-xl flex-col gap-2 text-sm">
+              Workflow
+              <select value={planId} onChange={e => setPlanId(e.target.value)}
+                className="rounded border border-white/15 bg-black/50 p-2">
+                <option value="">Choose a saved workflow</option>
+                {plans.map(plan => <option key={plan.id} value={plan.id}>{plan.goal.slice(0, 120)}</option>)}
+              </select>
+            </label>
+            {planId && handoffs.length === 0 && <p className="text-sm text-zinc-400">No specialist handoffs were saved for this workflow.</p>}
+            {handoffs.map(handoff => (
+              <details key={handoff.id} className="rounded border border-white/10 bg-black/35 p-3 text-sm">
+                <summary className="cursor-pointer text-cyan-200">
+                  {handoff.from_agent} to {handoff.to_agent} ({handoff.status})
+                </summary>
+                <p className="mt-2 text-zinc-300">{handoff.task_summary}</p>
+                {handoff.artifact?.protocol && (
+                  <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap text-xs text-zinc-300">
+                    {JSON.stringify(handoff.artifact, null, 2)}
+                  </pre>
+                )}
+              </details>
+            ))}
+          </div>
+        )}
       </div>
     </PageShell>
   );

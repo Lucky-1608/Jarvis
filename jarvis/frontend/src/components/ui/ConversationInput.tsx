@@ -9,6 +9,7 @@ import { useToast } from '../../hooks/use-toast';
 export function ConversationInput() {
   const [value, setValue] = useState('');
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [reviewPlan, setReviewPlan] = useState(false);
   const [voiceOutput, setVoiceOutput] = useState(() => {
     try {
       return localStorage.getItem('JARVIS_VOICE_OUTPUT') === 'true';
@@ -54,7 +55,7 @@ export function ConversationInput() {
           };
           reader.onerror = () => resolve(`\n\n--- File: ${file.name} (Could not read) ---`);
           
-          if (file.type.startsWith('image/') || file.type.startsWith('video/') || file.type.startsWith('audio/')) {
+          if (!file.type.startsWith('text/') && !/\.(txt|md|csv|json|log)$/i.test(file.name)) {
             reader.readAsDataURL(file);
           } else {
             reader.readAsText(file);
@@ -68,21 +69,27 @@ export function ConversationInput() {
 
     setValue('');
     setSelectedFiles([]);
-    setAIState('thinking');
-
     const store = useJarvisStore.getState();
+    const correlationId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+      byte => byte.toString(16).padStart(2, '0')).join('');
+    store.beginCommand(correlationId);
     store.addMessage(userDisplayMessage, true);
     store.addLog({ message: `User command received${selectedFiles.length > 0 ? ` with ${selectedFiles.length} files` : ''}.` });
 
-    const result = await apiFetch<{ content: string; provider?: string; model?: string }>('/api/chat', {
+    const channel = isVoiceInteraction ? 'voice' : '__TAURI_INTERNALS__' in window ? 'desktop' :
+      'Capacitor' in window ? 'mobile' : 'web';
+    const result = await apiFetch<{ content: string; plan?: { id: string; status: string } }>('/api/chat', {
       method: 'POST',
-      body: JSON.stringify({ message: finalMessage, stream: false })
+      headers: { 'X-Correlation-ID': correlationId },
+      body: JSON.stringify({ message: finalMessage, channel, review_plan: reviewPlan })
     });
+    store.finishCommand(correlationId);
 
     if (result.ok && result.data.content) {
-      setAIState('idle');
+      if (result.data.plan) store.showWorkflow(result.data.plan.id);
+      setAIState(result.data.plan?.status === 'awaiting_approval' ? 'awaiting_approval' :
+        result.data.plan?.status === 'failed' ? 'error' : 'idle');
       store.addMessage(result.data.content, false);
-      store.addLog({ message: 'Command executed successfully.' });
       
       // Voice output strictly when the input is voice (or override enabled)
       if (isVoiceInteraction || voiceOutput) {
@@ -96,6 +103,8 @@ export function ConversationInput() {
             const format = ttsResult.data.format || 'mp3';
             const mime = (format === 'mp3' || format === 'mpeg') ? 'audio/mpeg' : `audio/${format}`;
             const audio = new Audio(`data:${mime};base64,${ttsResult.data.audio_base64}`);
+            audio.onplaying = () => setAIState('speaking');
+            audio.onended = () => setAIState(result.data.plan?.status === 'awaiting_approval' ? 'awaiting_approval' : 'idle');
             audio.play().catch(e => {
               console.warn("Audio play blocked, using SpeechSynthesis fallback:", e);
               if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -172,7 +181,7 @@ export function ConversationInput() {
         variant: 'destructive',
       });
     }
-  }, [value, selectedFiles, setAIState, voiceOutput, toast]);
+  }, [value, selectedFiles, setAIState, voiceOutput, reviewPlan, toast]);
 
   const initialTextRef = useRef('');
   const wasVoiceInputRef = useRef(false);
@@ -246,7 +255,7 @@ export function ConversationInput() {
       await startRecording();
     }
   };
-  const isGenerating = aiState === 'thinking' || aiState === 'executing' || aiState === 'listening';
+  const isGenerating = ['thinking', 'planning', 'executing', 'listening'].includes(aiState);
 
   return (
     <motion.div 
@@ -355,6 +364,11 @@ export function ConversationInput() {
             </button>
           </div>
         </div>
+        <label className="relative mt-2 ml-1 inline-flex items-center gap-2 text-xs text-zinc-300">
+          <input type="checkbox" checked={reviewPlan} onChange={e => setReviewPlan(e.target.checked)}
+            className="accent-cyan-400" />
+          Review plan before running
+        </label>
       </div>
     </motion.div>
   );

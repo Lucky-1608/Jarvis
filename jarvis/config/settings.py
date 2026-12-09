@@ -84,6 +84,45 @@ class OllamaGatewaySettings(BaseSettings):
     def is_configured(self) -> bool:
         return bool(self.normalized_base_url and self.clean_model and self.clean_api_key)
 
+class LocalOllamaSettings(BaseSettings):
+    """Self-hosted local Ollama server configuration."""
+
+    model_config = SettingsConfigDict(env_prefix="OLLAMA_LOCAL_", env_file=".env", extra="ignore")
+
+    base_url: str = "http://127.0.0.1:11434"
+    model: str = ""
+    embedding_model: str = ""
+    timeout: int = 120
+    max_retries: int = 2
+    enabled: bool = False
+
+
+class OpenRouterSettings(BaseSettings):
+    """OpenRouter OpenAI-compatible provider configuration."""
+
+    model_config = SettingsConfigDict(env_prefix="OPENROUTER_", env_file=".env", extra="ignore")
+
+    api_key: str = ""
+    api_keys: str = ""
+    base_url: str = "https://openrouter.ai/api/v1"
+    model: str = ""
+    timeout: int = 120
+    max_retries: int = 3
+
+
+class OpenAICompatibleSettings(BaseSettings):
+    """Generic OpenAI-compatible endpoint configuration."""
+
+    model_config = SettingsConfigDict(env_prefix="OPENAI_COMPAT_", env_file=".env", extra="ignore")
+
+    api_key: str = ""
+    api_keys: str = ""
+    base_url: str = ""
+    model: str = ""
+    timeout: int = 120
+    max_retries: int = 2
+
+
 class NvidiaNimSettings(BaseSettings):
     """Nvidia NIM provider configuration (high-performance fallback)."""
 
@@ -166,7 +205,7 @@ class ObsidianSettings(BaseSettings):
 class MemorySettings(BaseSettings):
     """Memory / vector-database configuration."""
 
-    model_config = SettingsConfigDict(env_prefix="")
+    model_config = SettingsConfigDict(env_prefix="", env_file=".env", extra="ignore")
 
     chroma_persist_dir: str = str(PROJECT_ROOT / "data" / "chromadb")
     embedding_model: str = "BAAI/bge-small-en-v1.5"
@@ -184,7 +223,7 @@ class MemorySettings(BaseSettings):
 class ServerSettings(BaseSettings):
     """FastAPI server configuration."""
 
-    model_config = SettingsConfigDict(env_prefix="JARVIS_")
+    model_config = SettingsConfigDict(env_prefix="JARVIS_", env_file=".env", extra="ignore")
 
     # Keep a fresh installation private.  Set JARVIS_HOST explicitly when a
     # reverse proxy or another trusted network boundary is configured.
@@ -195,6 +234,17 @@ class ServerSettings(BaseSettings):
     # closed whenever it is required (for example, for a non-loopback host).
     secret_key: str = ""
     require_auth: bool = False
+    # Supabase / PostgreSQL database URL (required for production; no silent local SQLite fallback)
+    database_url: str = ""
+    deployment_profile: Literal["local_dev", "personal_prod", "public_demo", "business"] = "local_dev"
+    jwt_secret: str = ""
+    encryption_key: str = ""
+    jwt_access_ttl_minutes: int = 60
+    jwt_refresh_ttl_days: int = 7
+    allow_self_registration: bool = False
+    rate_limit_rpm: int = 40
+    cost_ceiling_usd_daily: float = 0.0
+    local_first_privacy: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -242,6 +292,9 @@ class JarvisSettings(BaseSettings):
     opencode: OpenCodeSettings = Field(default_factory=OpenCodeSettings)
     ollama_cloud: OllamaCloudSettings = Field(default_factory=OllamaCloudSettings)
     ollama_gateway: OllamaGatewaySettings = Field(default_factory=OllamaGatewaySettings)
+    ollama_local: LocalOllamaSettings = Field(default_factory=LocalOllamaSettings)
+    openrouter: OpenRouterSettings = Field(default_factory=OpenRouterSettings)
+    openai_compat: OpenAICompatibleSettings = Field(default_factory=OpenAICompatibleSettings)
     nvidia: NvidiaNimSettings = Field(default_factory=NvidiaNimSettings)
     groq: GroqSettings = Field(default_factory=GroqSettings)
     gemini: GeminiSettings = Field(default_factory=GeminiSettings)

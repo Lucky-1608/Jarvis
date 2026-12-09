@@ -81,6 +81,7 @@ def api(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
     monkeypatch.setenv("JARVIS_DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+    monkeypatch.setenv("JARVIS_AUTO_MIGRATE", "true")
     monkeypatch.setenv("JARVIS_BIND_HOST", "0.0.0.0")
     monkeypatch.setenv("JARVIS_REQUIRE_AUTH", "false")
     monkeypatch.setenv("JARVIS_SECRET_KEY", OWNER_KEY)
@@ -92,17 +93,22 @@ def api(tmp_path, monkeypatch):
     monkeypatch.setenv("JARVIS_REMINDER_DB", str(tmp_path / "reminders.db"))
 
     app_module = importlib.import_module("jarvis.server.app")
-    chat_routes = importlib.import_module("jarvis.server.routes.chat")
+    from jarvis.brain.jarvis_brain import JarvisBrain
+    from jarvis.database import core
+
     monkeypatch.setattr(app_module, "FRONTEND_DIST", tmp_path / "no-client")
-
-    def forbidden_brain():
-        pytest.fail("The deterministic reminder path reached the brain")
-
-    monkeypatch.setattr(chat_routes, "get_brain", forbidden_brain)
 
     @asynccontextmanager
     async def fake_runtime():
-        yield
+        engine = core.configure_database(f"sqlite+aiosqlite:///{(tmp_path / 'workflow.db').as_posix()}")
+        brain = JarvisBrain()
+        await brain.initialize()
+        app_module.set_brain(brain)
+        try:
+            yield
+        finally:
+            await brain.shutdown()
+            await engine.dispose()
 
     @asynccontextmanager
     async def no_network_worker(worker):

@@ -93,7 +93,7 @@ class VoiceAssistant:
         logger.info("voice_assistant.heard", text=text)
 
         # 3. Process with brain
-        result = await self._brain.process(text)
+        result = await self._brain.process(text, channel="voice")
 
         # 4. Speak the response
         await self._tts.speak(result.content)
@@ -148,7 +148,7 @@ class VoiceAssistant:
 
         if command:
             logger.info("voice_assistant.direct_command", command=command)
-            result = await self._brain.process(command)
+            result = await self._brain.process(command, channel="voice")
             await self._tts.speak(result.content)
             return
 
