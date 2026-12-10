@@ -33,12 +33,13 @@ from jarvis.executor.executor import Executor
 from jarvis.memory.context_manager import ContextManager
 from jarvis.memory.memory_manager import MemoryManager
 from jarvis.planner.planner import MAX_PLAN_STEPS, ExecutionPlan, PlanStep, Planner, save_plan
+from jarvis.providers.base import Message, StreamChunk
+from jarvis.router.ai_router import AIRouter
+from jarvis.router.tool_selector import ToolSelector
 from jarvis.security.prompt_guard import wrap_untrusted_content
 from jarvis.server.auth import AuthPrincipal, local_owner_principal
 from jarvis.team.runtime import UnifiedOrchestrator
 from jarvis.tools.base import ToolMetadata
-from jarvis.providers.base import Message, StreamChunk
-from jarvis.router.ai_router import AIRouter
 from jarvis.tools.builtin.market_tools import get_market_tools
 from jarvis.tools.builtin.mobile_tools import get_mobile_tools
 from jarvis.tools.builtin.obsidian_tools import get_obsidian_tools
@@ -397,16 +398,23 @@ class JarvisBrain:
             return JarvisResponse(content=reply, provider="deterministic")
 
         snapshot = await self._context.snapshot(goal, rich_input, principal)
-        tool_names = {tool.name for tool in self.tools.list_all()}
-        # Route through the provider once. Its native tool call chooses direct execution or the DAG planner.
-        tools = self.tools.to_openai_tools() or []
-        tools.append(COMPOSE_WORKFLOW.to_openai_schema())
+        selector = ToolSelector(self.router, self.tools)
+        selected_tools = await selector.select_tools(goal)
+        relevant_tools = set(selected_tools)
+        if selector.needs_workflow(goal, selected_tools):
+            tools = [COMPOSE_WORKFLOW.to_openai_schema()]
+        else:
+            tools = self.tools.to_openai_tools(allowlist=relevant_tools)
+        offered_tools = {tool["function"]["name"] for tool in tools}
         routing = await self.router.chat(
-            snapshot.messages, tools=tools, user_id=principal.user_id,
+            snapshot.messages, tools=tools or None, user_id=principal.user_id,
             correlation_id=request.correlation_id, max_tokens=1800,
             capability="vision" if isinstance(rich_input, list) else None,
         )
-        calls = [(call.get("function") or {}) for call in routing.tool_calls or []]
+        calls = [
+            function for call in routing.tool_calls or []
+            if (function := call.get("function") or {}).get("name") in offered_tools
+        ]
         wants_plan = any(call.get("name") == COMPOSE_WORKFLOW.name for call in calls)
         complexity = "workflow" if wants_plan else "tool" if calls else "direct"
         await runtime.event(request, "intent.resolved", "intent", complexity=complexity, channel=channel)
@@ -430,14 +438,15 @@ class JarvisBrain:
                 plan = await self._planner.create_plan(
                     goal, user_id=principal.user_id, organization_id=principal.organization_id,
                     correlation_id=request.correlation_id, context=context, metadata=request.metadata,
-                    allowed_tools=tool_names, plan_id=request.plan_id,
+                    allowed_tools={tool.name for tool in self.tools.list_all()},
+                    relevant_tools=relevant_tools, plan_id=request.plan_id,
                 )
             else:
                 plan = request
                 fingerprints: set[str] = set()
                 for call in calls[:MAX_PLAN_STEPS]:
                     name = call.get("name")
-                    if name not in tool_names:
+                    if self.tools.get(name) is None:
                         continue
                     raw = call.get("arguments", {})
                     try:

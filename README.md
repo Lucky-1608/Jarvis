@@ -100,6 +100,11 @@ python -m venv .venv
 pip install -e ".[dev]"
 ```
 
+For a uv-managed environment, run `uv sync --locked --extra dev` from the repository root.
+Use `--all-extras` to install the optional voice and automation packages as well.
+For browser automation, download the Chromium build required by Playwright with
+`uv run --locked --extra automation playwright install chromium`.
+
 **2. Configure environment & Supabase schema**
 ```bash
 cp .env.example .env
@@ -110,7 +115,7 @@ cp .env.example .env
 **3. Build the frontend**
 ```bash
 cd jarvis/frontend
-npm ci --legacy-peer-deps
+npm ci
 npm run build
 cd ../..
 ```

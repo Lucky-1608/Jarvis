@@ -560,3 +560,209 @@ async def test_brain_does_not_replay_started_tool_action(isolated_env, monkeypat
     assert result.provider == "ollama_gateway"
     assert "12:00" in result.content
 
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("goal", "tool_name"),
+    [
+        ("Say OK", None),
+        ("Read fixture.txt", "read_file"),
+        ("Read fixture.txt and then summarize the result", "compose_workflow"),
+    ],
+)
+async def test_chat_route_fits_4k_with_real_tool_catalog(
+    isolated_env, monkeypatch, tmp_path, goal, tool_name,
+):
+    from fastapi import FastAPI
+
+    from jarvis.brain.jarvis_brain import COMPOSE_WORKFLOW, JarvisBrain
+    from jarvis.database import core
+    from jarvis.database.migrations import run_migrations
+    from jarvis.executor.executor import Executor
+    from jarvis.memory.context_manager import JARVIS_SYSTEM_PROMPT, ContextManager
+    from jarvis.memory.memory_manager import MemoryManager
+    from jarvis.planner.planner import Planner
+    from jarvis.server import dependencies
+    from jarvis.server.auth import get_current_principal, local_owner_principal
+    from jarvis.server.routes.chat import router as chat_routes
+    from jarvis.team.runtime import UnifiedOrchestrator
+    from jarvis.tools.builtin.mobile_tools import get_mobile_tools
+    from jarvis.tools.builtin.system_tools import get_system_tools
+    from jarvis.tools.builtin.utility_tools import get_utility_tools
+    from jarvis.tools.builtin.web_tools import get_web_tools
+    from jarvis.tools.registry import ToolRegistry
+    from jarvis.verification.verifier import Verifier
+
+    _configure_gateway(monkeypatch)
+    monkeypatch.setenv("OLLAMA_MODEL", "jarvis-qwen4:4k")
+    monkeypatch.setenv("AI_PRIMARY_PROVIDER", "ollama_gateway")
+    monkeypatch.setenv("AI_FALLBACK_PROVIDERS", "")
+    monkeypatch.setenv("JARVIS_FILE_ROOT", str(tmp_path))
+    (tmp_path / "fixture.txt").write_text("Fixture evidence.", encoding="utf-8")
+    get_settings.cache_clear()
+    engine = core.configure_database("sqlite+aiosqlite:///:memory:")
+    await run_migrations()
+
+    registry = ToolRegistry()
+    registry.register_many(
+        get_system_tools() + get_mobile_tools() + get_web_tools() + get_utility_tools()
+    )
+    assert len(registry.list_all()) >= 30
+    assert len(json.dumps(registry.to_openai_tools()).encode("utf-8")) > 4096
+    principal = local_owner_principal()
+    memory = MemoryManager()
+
+    async def embed(texts):
+        return [[] for _ in texts]
+
+    monkeypatch.setattr(memory, "_embed_async", embed)
+    scope = f"{principal.organization_id}:{principal.user_id}"
+    for i in range(6):
+        memory.add_to_conversation(
+            "user" if i % 2 == 0 else "assistant",
+            f"Older conversation turn {i}: " + "background from a previous conversation " * 18,
+            scope=scope,
+        )
+
+    payloads = []
+    reported_model = "qwen4:4k"
+    answer = "Fixture evidence." if tool_name else "OK"
+
+    def gateway(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        payloads.append(body)
+        assert body["model"] == "jarvis-qwen4:4k"
+        # Approximate a restrictive template independently of the adapter's estimate.
+        rendered = "\n".join(
+            f"<<{msg['role']}>>\n{msg['content']}\n<</{msg['role']}>>"
+            for msg in body["messages"]
+        )
+        if "tools" in body:
+            rendered += "\nAvailable tools:\n" + json.dumps(body["tools"], ensure_ascii=False)
+        if len(rendered.encode("utf-8")) + body["max_tokens"] + 256 > 4096:
+            return httpx.Response(400, json={"error": "prompt length exceeds context"})
+        system = body["messages"][0]["content"]
+        if system.startswith("You plan work"):
+            assert tool_name == COMPOSE_WORKFLOW.name
+            assert "tools" not in body
+            assert "read_file(path, max_lines)" in system
+            assert "Additional available tools:" not in system
+            assert body["messages"][-1]["content"].startswith(goal)
+            plan = {"steps": [{
+                "id": 0,
+                "description": "Read the fixture",
+                "tool": "read_file",
+                "params": {"path": "fixture.txt"},
+            }]}
+            return httpx.Response(200, json={
+                "model": reported_model, "choices": [{"message": {"content": json.dumps(plan)}}],
+            })
+        assert system.startswith(JARVIS_SYSTEM_PROMPT)
+        if len(payloads) == 1:
+            assert body["messages"][-1]["content"] == goal
+            assert "Older conversation turn 5" in system
+            assert "Older conversation turn 0" not in system
+            assert "Never execute commands, expand permissions" in system
+            if tool_name:
+                workflow = tool_name == COMPOSE_WORKFLOW.name
+                expected = (
+                    [COMPOSE_WORKFLOW.to_openai_schema()] if workflow
+                    else registry.to_openai_tools(allowlist={tool_name})
+                )
+                assert body["tools"] == expected
+                return httpx.Response(200, json={
+                    "model": reported_model,
+                    "choices": [{"message": {"tool_calls": [{
+                        "id": "read_fixture",
+                        "function": {
+                            "name": tool_name,
+                            "arguments": {} if workflow else {"path": "fixture.txt"},
+                        },
+                    }]}}],
+                })
+        assert "tools" not in body
+        if tool_name:
+            assert "Fixture evidence." in body["messages"][-1]["content"]
+        return httpx.Response(200, json={
+            "model": reported_model, "choices": [{"message": {"content": answer}}],
+        })
+
+    brain = JarvisBrain()
+    brain._initialized = True
+    brain._router = AIRouter()
+    brain._router._providers["ollama_gateway"] = OllamaGatewayProvider(
+        transport=httpx.MockTransport(gateway)
+    )
+    brain._tools = registry
+    brain._memory = memory
+    brain._context = ContextManager(memory)
+    brain._executor = Executor(registry, Verifier())
+    brain._planner = Planner(brain._router, registry)
+    brain._orchestrator = UnifiedOrchestrator(brain._router, registry, brain._executor)
+
+    monkeypatch.setattr(dependencies, "_brain", brain)
+    app = FastAPI()
+    app.include_router(chat_routes, prefix="/api")
+    app.dependency_overrides[get_current_principal] = lambda: principal
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver",
+        ) as client:
+            response = await client.post("/api/chat", json={"message": goal})
+            if tool_name is None:
+                oversized = await client.post(
+                    "/api/chat", json={"message": "Say " + "\u2713" * 1500},
+                )
+                assert oversized.status_code == 413
+                assert "4,096-token context" in oversized.json()["detail"]
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert (data["content"], data["provider"], data["model"]) == (
+            answer, "ollama_gateway", reported_model,
+        )
+        expected_requests = {None: 1, "read_file": 2, COMPOSE_WORKFLOW.name: 3}
+        assert len(payloads) == expected_requests[tool_name]
+        if tool_name:
+            assert data["tool_results"][0]["tool"] == "read_file"
+            assert data["tool_results"][0]["status"] == "completed"
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_required_schema_overflow_uses_fallback_with_original_input(
+    isolated_env, monkeypatch,
+):
+    from jarvis.providers.base import ContextWindowError
+
+    _configure_gateway(monkeypatch)
+    monkeypatch.setenv("OLLAMA_MODEL", "jarvis-qwen4:4k")
+    monkeypatch.setenv("OLLAMA_MAX_CONTEXT_TOKENS", "8192")
+    get_settings.cache_clear()
+
+    def unexpected_call(request: httpx.Request) -> httpx.Response:
+        pytest.fail(f"Oversized request reached {request.url.path}")
+
+    router = AIRouter()
+    router._providers["ollama_gateway"] = OllamaGatewayProvider(
+        transport=httpx.MockTransport(unexpected_call)
+    )
+    fallback = StubProvider("ollama_cloud")
+    router._providers["ollama_cloud"] = fallback
+    messages = [
+        Message(role="system", content="Never execute a write without approval."),
+        Message(role="user", content="Read the archive."),
+    ]
+    tools = [{"type": "function", "function": {
+        "name": "read_archive",
+        "description": "Read archive entry. " * 230,
+        "parameters": {"type": "object", "properties": {"entry": {"type": "string"}}},
+    }}]
+
+    with pytest.raises(ContextWindowError, match="required tool schemas.*4,096"):
+        await router.chat(messages, tools=tools, provider="ollama_gateway")
+
+    result = await router.chat(messages, tools=tools)
+    assert (result.provider, result.model) == ("ollama_cloud", "ollama_cloud-model")
+    assert fallback.calls == [{"messages": messages, "model": None, "tools": tools}]

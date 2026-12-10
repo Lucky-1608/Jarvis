@@ -136,9 +136,25 @@ class ContextManager:
                     })
         evidence = json.dumps(context, ensure_ascii=False)[:8000]
         system = self._get_dynamic_system_prompt(self._system_prompt)
-        system += "\n" + wrap_untrusted_content("authorized request context", evidence)
+        optional_context = "\n" + wrap_untrusted_content("authorized request context", evidence)
+        compact = {key: entries[:1] for key, entries in context.items() if entries}
+        compact["memory"] = [
+            {**item, "text": item["text"][:240]} for item in context["memory"][:2]
+        ]
+        compact["recent_conversation"] = [
+            {**turn, "content": turn["content"][:240]} for turn in context["recent_conversation"][-2:]
+        ]
+        compact_context = "\n" + wrap_untrusted_content(
+            "authorized request context", json.dumps(compact, ensure_ascii=False),
+        )
         return ContextSnapshot(
-            [Message(role="system", content=system), Message(role="user", content=content)],
+            [
+                Message(
+                    role="system", content=system + optional_context,
+                    optional_context=(optional_context, compact_context),
+                ),
+                Message(role="user", content=content),
+            ],
             evidence, refs, scope,
         )
 

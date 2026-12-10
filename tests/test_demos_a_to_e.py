@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import base64
 import io
+from collections.abc import AsyncIterator
+from typing import Any, cast
 
 import pytest
 from PIL import Image
@@ -23,7 +25,14 @@ from jarvis.executor.executor import Executor
 from jarvis.multimodal.pipeline import MultimodalPipeline
 from jarvis.personal.service import personal_service
 from jarvis.planner.planner import ExecutionPlan, PlanStep, StepStatus, load_plan, save_plan
-from jarvis.providers.base import AIProvider, ChatResponse, Message, ProviderCapabilities, ProviderHealth
+from jarvis.providers.base import (
+    AIProvider,
+    ChatResponse,
+    Message,
+    ProviderCapabilities,
+    ProviderHealth,
+    StreamChunk,
+)
 from jarvis.research.engine import ResearchEngine
 from jarvis.router.ai_router import AIRouter
 from jarvis.security.policy import policy_engine
@@ -200,7 +209,7 @@ async def test_demo_b_software_engineering_assistant(tmp_path):
                 provider="fixture",
             )
 
-    reviewer = ReviewerAgent(router=_ReviewRouter())
+    reviewer = ReviewerAgent(router=cast(AIRouter, _ReviewRouter()))
     review = await reviewer.review_artifact(
         goal="Fix compute_discount bug in billing.py",
         artifact=proposal["unified_diff"],
@@ -301,42 +310,64 @@ async def test_demo_d_data_analytics(tmp_path):
 # Demo E — Safety, Fallback, Retry, Injection Rejection, Cancellation & Recovery
 # ---------------------------------------------------------------------------
 class _FailingPrimaryProvider(AIProvider):
-    @property
-    def name(self) -> str:
-        return "primary_down"
+    name: str = "primary_down"
+    capabilities: ProviderCapabilities = ProviderCapabilities(tools=True, streaming=False)
 
-    @property
-    def capabilities(self) -> ProviderCapabilities:
-        return ProviderCapabilities(tools=True, streaming=False)
-
-    async def chat(self, messages, tools=None, temperature=0.7, max_tokens=None, **kwargs):
+    async def chat(
+        self,
+        messages: list[Message],
+        *,
+        model: str | None = None,
+        temperature: float = 0.7,
+        max_tokens: int = 4096,
+        tools: list[dict[str, Any]] | None = None,
+        response_format: dict[str, Any] | None = None,
+    ) -> ChatResponse:
         raise ConnectionError("Primary gateway unreachable")
 
-    async def chat_stream(self, messages, tools=None, temperature=0.7, max_tokens=None, **kwargs):
+    async def chat_stream(
+        self,
+        messages: list[Message],
+        *,
+        model: str | None = None,
+        temperature: float = 0.7,
+        max_tokens: int = 4096,
+    ) -> AsyncIterator[StreamChunk]:
         raise ConnectionError("Primary gateway unreachable")
-        yield ""
+        yield StreamChunk(content="")
 
     async def health_check(self) -> ProviderHealth:
-        return ProviderHealth(provider=self.name, available=False, error="Down")
+        return ProviderHealth(name=self.name, available=False, error="Down")
 
 
 class _HealthyFallbackProvider(AIProvider):
-    @property
-    def name(self) -> str:
-        return "healthy_fallback"
+    name: str = "healthy_fallback"
+    capabilities: ProviderCapabilities = ProviderCapabilities(tools=True, streaming=False)
 
-    @property
-    def capabilities(self) -> ProviderCapabilities:
-        return ProviderCapabilities(tools=True, streaming=False)
-
-    async def chat(self, messages, tools=None, temperature=0.7, max_tokens=None, **kwargs):
+    async def chat(
+        self,
+        messages: list[Message],
+        *,
+        model: str | None = None,
+        temperature: float = 0.7,
+        max_tokens: int = 4096,
+        tools: list[dict[str, Any]] | None = None,
+        response_format: dict[str, Any] | None = None,
+    ) -> ChatResponse:
         return ChatResponse(content="Fallback provider succeeded.", model="fb-1", provider=self.name)
 
-    async def chat_stream(self, messages, tools=None, temperature=0.7, max_tokens=None, **kwargs):
-        yield "Fallback"
+    async def chat_stream(
+        self,
+        messages: list[Message],
+        *,
+        model: str | None = None,
+        temperature: float = 0.7,
+        max_tokens: int = 4096,
+    ) -> AsyncIterator[StreamChunk]:
+        yield StreamChunk(content="Fallback")
 
     async def health_check(self) -> ProviderHealth:
-        return ProviderHealth(provider=self.name, available=True, latency_ms=1.0)
+        return ProviderHealth(name=self.name, available=True, latency_ms=1.0)
 
 
 class _FlakyOnceTool(Tool):

@@ -26,6 +26,7 @@ from jarvis.providers.base import (
     AIProvider,
     ChatResponse,
     CircuitBreaker,
+    ContextWindowError,
     Message,
     ProviderCapabilities,
     ProviderHealth,
@@ -260,6 +261,7 @@ class AIRouter:
         )
 
         last_error: Exception | None = None
+        context_error: ContextWindowError | None = None
         for prov in providers_to_try:
             if prov is None:
                 continue
@@ -319,7 +321,10 @@ class AIRouter:
             except Exception as exc:
                 last_error = exc
                 self._error_counts[prov.name] = self._error_counts.get(prov.name, 0) + 1
-                breaker.record_failure()
+                if isinstance(exc, ContextWindowError):
+                    context_error = exc
+                else:
+                    breaker.record_failure()
                 await self._persist_usage(
                     provider=prov.name,
                     model=model or "default",
@@ -333,6 +338,8 @@ class AIRouter:
                 )
                 logger.warning("ai_router.chat.failed", provider=prov.name, error=str(exc))
 
+        if context_error is not None:
+            raise context_error
         raise ConnectionError(f"All AI providers failed. Last error: {last_error}")
 
     async def chat_stream(
@@ -348,6 +355,7 @@ class AIRouter:
         providers_to_try = self._select_candidates(provider=provider, capability=capability)
 
         last_error: Exception | None = None
+        context_error: ContextWindowError | None = None
         for prov in providers_to_try:
             if prov is None:
                 continue
@@ -381,11 +389,16 @@ class AIRouter:
             except Exception as exc:
                 last_error = exc
                 self._error_counts[prov.name] = self._error_counts.get(prov.name, 0) + 1
-                breaker.record_failure()
+                if isinstance(exc, ContextWindowError):
+                    context_error = exc
+                else:
+                    breaker.record_failure()
                 logger.warning("ai_router.stream.failed", provider=prov.name, error=str(exc))
                 if yielded_any:
                     raise
 
+        if context_error is not None:
+            raise context_error
         raise ConnectionError(f"All AI providers failed for streaming. Last error: {last_error}")
 
     async def embed(self, texts: list[str], *, provider: str | None = None) -> list[list[float]]:

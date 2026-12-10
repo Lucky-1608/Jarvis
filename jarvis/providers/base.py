@@ -157,6 +157,12 @@ class Message:
     name: str | None = None
     tool_calls: list[dict[str, Any]] | None = None
     tool_call_id: str | None = None
+    # Exact rendered suffix followed by any smaller alternatives, in preference order.
+    optional_context: tuple[str, ...] = ()
+
+
+class ContextWindowError(ConnectionError):
+    """Required input and reserved output cannot fit the context window."""
 
 
 @dataclass

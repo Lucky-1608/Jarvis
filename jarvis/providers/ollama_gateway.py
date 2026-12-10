@@ -7,18 +7,23 @@ Connects to an OpenAI-compatible Ollama gateway over HTTPS using
 
 from __future__ import annotations
 
+import base64
+import io
 import json
+import math
 import re
 from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
 import structlog
+from PIL import Image
 
 from jarvis.config.settings import get_settings
 from jarvis.providers.base import (
     AIProvider,
     ChatResponse,
+    ContextWindowError,
     Message,
     ProviderHealth,
     StreamChunk,
@@ -27,6 +32,11 @@ from jarvis.providers.base import (
 logger = structlog.get_logger(__name__)
 
 _BEARER_PATTERN = re.compile(r"(?i)(Bearer\s+)[^\s\"',;]+")
+_CONTEXT_ERROR = re.compile(
+    r"context_length_exceeded|(?:prompt|input)(?: length| is too long)|"
+    r"exceed[s]?\b.{0,80}\bcontext (?:length|window)",
+    re.IGNORECASE,
+)
 
 
 def redact_secrets(text: str, secrets: list[str] | tuple[str, ...] = ()) -> str:
@@ -100,61 +110,113 @@ class OllamaGatewayProvider(AIProvider):
         return redact_secrets(text, (self._api_key,))
 
     @staticmethod
-    def _estimate_message_chars(msg: dict[str, Any]) -> int:
-        content = msg.get("content")
-        total = 0
-        if isinstance(content, str):
-            total += len(content)
-        elif isinstance(content, list):
-            for part in content:
-                if isinstance(part, dict):
-                    if part.get("type") == "text":
-                        total += len(str(part.get("text", "")))
-                    elif part.get("type") == "image_url":
-                        # Modest fixed token allowance for an image attachment so we
-                        # never strip screenshot parts while budgeting text history.
-                        total += 512
-        if msg.get("tool_calls"):
-            total += len(json.dumps(msg["tool_calls"], default=str))
-        return total
+    def _json_tokens(value: Any) -> int:
+        # One token per UTF-8 byte is conservative for Qwen's byte-level tokenizer.
+        # Count JSON punctuation and escaping in the rendered schemas too.
+        return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
 
-    def _trim_messages_for_context(
-        self, raw_messages: list[dict[str, Any]]
-    ) -> list[dict[str, Any]]:
-        """Keep prompt context modest for the CPU VM while preserving system + latest turns."""
-        char_budget = self._max_context_tokens * 4
-        if not raw_messages:
-            return raw_messages
+    @classmethod
+    def _message_tokens(cls, msg: dict[str, Any]) -> int | float:
+        content = msg["content"]
+        if not isinstance(content, list):
+            return 16 + cls._json_tokens(msg)
 
-        total_chars = sum(self._estimate_message_chars(m) for m in raw_messages)
-        if total_chars <= char_budget:
-            return raw_messages
+        # Ollama decodes data URLs into vision tokens. Reserve one token per
+        # 14x14 patch before merging, plus room for image delimiters and padding.
+        text_parts = []
+        image_tokens = 0
+        for part in content:
+            if part.get("type") != "image_url":
+                text_parts.append(part)
+                continue
+            url = part.get("image_url", {}).get("url", "")
+            prefix, separator, encoded = url.partition(";base64,")
+            if not separator or not prefix.startswith("data:image/"):
+                return math.inf
+            try:
+                with Image.open(io.BytesIO(base64.b64decode(encoded, validate=True))) as image:
+                    image_tokens += 32 + math.ceil(image.width / 14) * math.ceil(image.height / 14)
+            except (ValueError, OSError, Image.DecompressionBombError):
+                return math.inf
+        return 16 + image_tokens + cls._json_tokens({**msg, "content": text_parts})
 
-        system_msgs: list[dict[str, Any]] = []
-        other_msgs: list[dict[str, Any]] = []
-        for idx, msg in enumerate(raw_messages):
-            if idx == 0 and msg.get("role") == "system":
-                sys_copy = dict(msg)
-                max_sys_chars = int(char_budget * 0.6)
-                sys_content = sys_copy.get("content")
-                if isinstance(sys_content, str) and len(sys_content) > max_sys_chars:
-                    sys_copy["content"] = sys_content[:max_sys_chars]
-                system_msgs.append(sys_copy)
-            else:
-                other_msgs.append(msg)
+    def _prepare_chat_payload(
+        self,
+        messages: list[Message],
+        *,
+        model: str,
+        temperature: float,
+        max_tokens: int,
+        tools: list[dict[str, Any]] | None = None,
+        response_format: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        limit = self._max_context_tokens
+        if model.lower().endswith(":4k"):
+            limit = min(limit, 4096)
+        output_tokens = min(max(1, max_tokens), self._max_tokens, limit // 4)
+        # Reserve the chat template, assistant prefill, and extra tool template.
+        overhead = max(96, limit // 16)
+        if tools:
+            overhead += 128 + self._json_tokens(tools)
+        if response_format:
+            overhead += self._json_tokens(response_format)
+        budget = limit - output_tokens - overhead
+        rendered = self._messages_to_dicts(messages)
+        costs = [self._message_tokens(msg) for msg in rendered]
 
-        used = sum(self._estimate_message_chars(m) for m in system_msgs)
-        kept_rev: list[dict[str, Any]] = []
-        for msg in reversed(other_msgs):
-            msg_chars = self._estimate_message_chars(msg)
-            if not kept_rev or (used + msg_chars) <= char_budget:
-                kept_rev.append(msg)
-                used += msg_chars
-            else:
-                break
+        if sum(costs) > budget:
+            user_turns = [i for i, msg in enumerate(messages) if msg.role == "user"]
+            latest_user = user_turns[-1] if user_turns else max(0, len(messages) - 1)
+            required = {
+                i for i, msg in enumerate(messages)
+                if i >= latest_user or msg.role in ("system", "developer")
+            }
+            used = sum(costs[i] for i in required)
+            for i in sorted(required, key=costs.__getitem__, reverse=True):
+                if used <= budget:
+                    break
+                optional = messages[i].optional_context
+                content = rendered[i]["content"]
+                if not (
+                    optional and isinstance(content, str) and content.endswith(optional[0])
+                ):
+                    continue
+                base = content.removesuffix(optional[0])
+                for suffix in (*optional[1:], ""):
+                    rendered[i]["content"] = base + suffix
+                    cost = self._message_tokens(rendered[i])
+                    if used - costs[i] + cost <= budget or not suffix:
+                        used += cost - costs[i]
+                        costs[i] = cost
+                        break
+            if used > budget:
+                needed = " and the required tool schemas" if tools else ""
+                raise ContextWindowError(
+                    f"The request{needed} cannot fit the Ollama Gateway's "
+                    f"{limit:,}-token context with room for a reply."
+                )
 
-        kept_rev.reverse()
-        return system_msgs + kept_rev
+            # Preserve recent turns together with their replies and tool results.
+            for start, end in reversed(list(zip(user_turns, user_turns[1:]))):
+                turn = set(range(start, end)) - required
+                turn_cost = sum(costs[i] for i in turn)
+                if used + turn_cost > budget:
+                    break
+                required.update(turn)
+                used += turn_cost
+            rendered = [msg for i, msg in enumerate(rendered) if i in required]
+
+        payload = {
+            "model": model,
+            "messages": rendered,
+            "temperature": temperature,
+            "max_tokens": output_tokens,
+        }
+        if tools:
+            payload["tools"] = tools
+        if response_format:
+            payload["response_format"] = response_format
+        return payload
 
     @staticmethod
     def _normalize_tool_calls(raw_tool_calls: Any) -> list[dict[str, Any]] | None:
@@ -209,20 +271,11 @@ class OllamaGatewayProvider(AIProvider):
             )
 
         model = model or self._default_model
-        effective_max_tokens = min(max_tokens, self._max_tokens)
         start = self._timer()
-
-        msg_dicts = self._trim_messages_for_context(self._messages_to_dicts(messages))
-        payload: dict[str, Any] = {
-            "model": model,
-            "messages": msg_dicts,
-            "temperature": temperature,
-            "max_tokens": effective_max_tokens,
-        }
-        if tools:
-            payload["tools"] = tools
-        if response_format:
-            payload["response_format"] = response_format
+        payload = self._prepare_chat_payload(
+            messages, model=model, temperature=temperature, max_tokens=max_tokens,
+            tools=tools, response_format=response_format,
+        )
 
         last_error: str = ""
         for attempt in range(1, self._max_retries + 1):
@@ -252,7 +305,7 @@ class OllamaGatewayProvider(AIProvider):
                 elapsed = self._timer() - start
                 return ChatResponse(
                     content=content,
-                    model=data.get("model", model),
+                    model=data.get("model") or model,
                     provider=self.name,
                     usage=data.get("usage") or {},
                     finish_reason=choice.get("finish_reason", "stop"),
@@ -282,6 +335,11 @@ class OllamaGatewayProvider(AIProvider):
                         cooldown_seconds=cooldown,
                     )
                     break
+                if status == 400 and _CONTEXT_ERROR.search(body_snippet):
+                    raise ContextWindowError(
+                        "The Ollama Gateway rejected the request because the prompt exceeds "
+                        "the model's context window."
+                    ) from None
                 if status in (400, 404, 413, 415, 422, 501):
                     last_error = f"Ollama Gateway rejected request (HTTP {status}): {body_snippet}"
                     logger.warning(
@@ -328,16 +386,10 @@ class OllamaGatewayProvider(AIProvider):
             )
 
         model = model or self._default_model
-        effective_max_tokens = min(max_tokens, self._max_tokens)
-        msg_dicts = self._trim_messages_for_context(self._messages_to_dicts(messages))
-
-        payload: dict[str, Any] = {
-            "model": model,
-            "messages": msg_dicts,
-            "temperature": temperature,
-            "max_tokens": effective_max_tokens,
-            "stream": True,
-        }
+        payload = self._prepare_chat_payload(
+            messages, model=model, temperature=temperature, max_tokens=max_tokens,
+        )
+        payload["stream"] = True
 
         try:
             async with self._client() as client:
@@ -361,12 +413,13 @@ class OllamaGatewayProvider(AIProvider):
                         except json.JSONDecodeError:
                             continue
 
+                        model = data.get("model") or model
                         delta = (data.get("choices") or [{}])[0].get("delta") or {}
                         content = delta.get("content") or ""
                         if content:
                             yield StreamChunk(
                                 content=content,
-                                model=data.get("model", model),
+                                model=model,
                                 provider=self.name,
                             )
         except httpx.HTTPStatusError as exc:

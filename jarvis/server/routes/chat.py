@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+
 import structlog
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
+from jarvis.providers.base import ContextWindowError
 from jarvis.server.auth import AuthPrincipal, authenticate_websocket, get_current_principal
 from jarvis.server.dependencies import get_brain
 from jarvis.server.routes.reminders import reminder_chat_reply
@@ -64,6 +66,8 @@ async def chat(request: ChatRequest, connection: Request,
             plan=result.plan,
             tool_results=result.tool_results,
         )
+    except ContextWindowError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except ConnectionError as e:
         # All AI providers failed (rate-limit, timeout, network)
         error_str = str(e).lower()
@@ -150,6 +154,8 @@ async def chat_stream(ws: WebSocket):
         pass
     except asyncio.CancelledError:
         pass
+    except ContextWindowError as exc:
+        await ws.send_json({"error": str(exc)})
     except Exception as exc:
         logger.error("chat.socket_failed", error_type=type(exc).__name__)
         try:

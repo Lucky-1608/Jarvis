@@ -25,8 +25,9 @@ from sqlalchemy import delete, desc, select
 from jarvis.database import core as db_core
 from jarvis.database.models import ExecutionPlanRecord, ExecutionStepRecord
 from jarvis.events.bus import Event, EventTypes, get_event_bus
-from jarvis.providers.base import Message
+from jarvis.providers.base import ContextWindowError, Message
 from jarvis.router.ai_router import AIRouter
+from jarvis.security.prompt_guard import wrap_untrusted_content
 from jarvis.tools.registry import ToolRegistry
 
 logger = structlog.get_logger(__name__)
@@ -453,25 +454,42 @@ class Planner:
         context: str = "",
         metadata: dict[str, Any] | None = None,
         allowed_tools: set[str] | None = None,
+        relevant_tools: set[str] | None = None,
         plan_id: str | None = None,
     ) -> ExecutionPlan:
         """Decompose *user_goal* into a validated DAG ExecutionPlan."""
         from jarvis.team.registry import team_registry
 
-        tools_desc = "\n".join(
-            f"{tool.name}({', '.join(p.name for p in tool.parameters)}): {tool.description}"
+        descriptions = {
+            tool.name: (
+                f"{tool.name}({', '.join(p.name for p in tool.parameters)}): {tool.description}"
+            )
             for tool in self._tools.list_all()
             if allowed_tools is None or tool.name in allowed_tools
-        ) or "(No tools registered)"
+        }
+        required = descriptions.keys() if relevant_tools is None else relevant_tools
+        tools_desc = "\n".join(desc for name, desc in descriptions.items() if name in required)
         agents = ", ".join(team_registry.list_agents())
-        prompt = PLANNING_PROMPT.format(tools_description=tools_desc, agents=agents)
-
+        prompt = PLANNING_PROMPT.format(
+            tools_description=tools_desc or "(No directly matched tools)", agents=agents,
+        )
+        additional = "\n".join(desc for name, desc in descriptions.items() if name not in required)
+        optional_catalog = "\nAdditional available tools:\n" + additional if additional else ""
+        optional_context = (
+            "\n\n" + wrap_untrusted_content("planning context", context) if context else ""
+        )
         plan: ExecutionPlan
         try:
             response = await self._router.chat(
                 [
-                    Message(role="system", content=prompt),
-                    Message(role="user", content=f"{user_goal}\n\nRelevant context:\n{context}" if context else user_goal),
+                    Message(
+                        role="system", content=prompt + optional_catalog,
+                        optional_context=(optional_catalog,) if optional_catalog else (),
+                    ),
+                    Message(
+                        role="user", content=user_goal + optional_context,
+                        optional_context=(optional_context,) if optional_context else (),
+                    ),
                 ],
                 temperature=0.1,
                 max_tokens=1500,
@@ -489,6 +507,8 @@ class Planner:
             if metadata and any(not s.tool_name and s.agent_id != "master_orchestrator"
                                 and not team_registry.get_agent(s.agent_id) for s in plan.steps):
                 raise ValueError("Planner requested an unknown capability")
+        except ContextWindowError:
+            raise
         except Exception as exc:
             logger.warning("planner.llm_fallback", error=str(exc))
             plan = ExecutionPlan(

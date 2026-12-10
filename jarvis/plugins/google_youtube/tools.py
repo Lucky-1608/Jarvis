@@ -2,9 +2,10 @@
 Jarvis OS — YouTube Tools.
 
 Provides 4 tools for YouTube Data API v3 interaction.
-Transcript extraction uses the youtube-transcript-api library (fallback to captions API).
+Transcript extraction uses the youtube-transcript-api library.
 """
 
+import asyncio
 import re
 
 from jarvis.database.core import AsyncSessionLocal
@@ -208,16 +209,17 @@ class YouTubeGetTranscriptTool(Tool):
         try:
             from youtube_transcript_api import YouTubeTranscriptApi
 
-            transcript_list = YouTubeTranscriptApi.get_transcript(video_id, languages=[language])
+            transcript = await asyncio.to_thread(
+                YouTubeTranscriptApi().fetch, video_id, languages=[language],
+            )
 
             # Format transcript
             full_text = ""
-            for entry in transcript_list:
-                timestamp = int(entry.get("start", 0))
+            for entry in transcript:
+                timestamp = int(entry.start)
                 minutes = timestamp // 60
                 seconds = timestamp % 60
-                text = entry.get("text", "")
-                full_text += f"[{minutes:02d}:{seconds:02d}] {text}\n"
+                full_text += f"[{minutes:02d}:{seconds:02d}] {entry.text}\n"
 
             if len(full_text) > 15000:
                 full_text = full_text[:15000] + "\n\n... (transcript truncated)"
@@ -225,7 +227,7 @@ class YouTubeGetTranscriptTool(Tool):
             return ToolResult(
                 success=True,
                 output=f"📝 **Transcript for video {video_id}:**\n\n{full_text}",
-                metadata={"video_id": video_id, "segments": len(transcript_list)},
+                metadata={"video_id": video_id, "segments": len(transcript)},
             )
 
         except ImportError:
