@@ -3,15 +3,21 @@ import { motion } from 'framer-motion';
 import { useJarvisStore } from '../../store/jarvisStore';
 
 const STATE_COLORS: Record<string, { primary: string; secondary: string; glow: string }> = {
-  idle:      { primary: '#00d4ff', secondary: '#0055ff', glow: 'rgba(0,212,255,0.4)' },
-  listening: { primary: '#00ffff', secondary: '#0088ff', glow: 'rgba(0,255,255,0.5)' },
-  thinking:  { primary: '#7c3aed', secondary: '#d946ef', glow: 'rgba(124,58,237,0.5)' },
-  planning:  { primary: '#9a70ff', secondary: '#00d4ff', glow: 'rgba(124,58,237,0.5)' },
-  awaiting_approval: { primary: '#f59e0b', secondary: '#fcd34d', glow: 'rgba(245,158,11,0.45)' },
-  executing: { primary: '#ffffff', secondary: '#00d4ff', glow: 'rgba(255,255,255,0.6)' },
-  speaking:  { primary: '#00d4ff', secondary: '#00aaff', glow: 'rgba(0,212,255,0.5)' },
-  error:     { primary: '#ff3333', secondary: '#ff8800', glow: 'rgba(255,50,50,0.6)' },
-  success:   { primary: '#00ffaa', secondary: '#f59e0b', glow: 'rgba(0,255,170,0.5)' },
+  idle: { primary: '#5ed0f5', secondary: '#81b4e8', glow: 'rgba(94,208,245,0.35)' },
+  listening: { primary: '#7be7ff', secondary: '#5ed0f5', glow: 'rgba(123,231,255,0.45)' },
+  transcribing: { primary: '#81b4e8', secondary: '#9b8afb', glow: 'rgba(129,180,232,0.45)' },
+  thinking: { primary: '#9b8afb', secondary: '#6c5ce7', glow: 'rgba(155,138,251,0.45)' },
+  planning: { primary: '#a89afc', secondary: '#5ed0f5', glow: 'rgba(168,154,252,0.45)' },
+  researching: { primary: '#69c9d0', secondary: '#81b4e8', glow: 'rgba(105,201,208,0.45)' },
+  coding: { primary: '#5ed0f5', secondary: '#68c998', glow: 'rgba(104,201,152,0.45)' },
+  executing: { primary: '#81b4e8', secondary: '#5ed0f5', glow: 'rgba(129,180,232,0.5)' },
+  desktop_typing: { primary: '#68c998', secondary: '#5ed0f5', glow: 'rgba(104,201,152,0.5)' },
+  speaking: { primary: '#5ed0f5', secondary: '#9b8afb', glow: 'rgba(94,208,245,0.45)' },
+  awaiting_approval: { primary: '#e2b568', secondary: '#d97706', glow: 'rgba(226,181,104,0.45)' },
+  paused: { primary: '#9ea5b3', secondary: '#666d7d', glow: 'rgba(158,165,179,0.25)' },
+  success: { primary: '#68c998', secondary: '#5ed0f5', glow: 'rgba(104,201,152,0.45)' },
+  error: { primary: '#e47b83', secondary: '#ef4444', glow: 'rgba(228,123,131,0.5)' },
+  offline: { primary: '#525866', secondary: '#343949', glow: 'rgba(82,88,102,0.2)' },
 };
 
 export function WebGLFallbackBlob() {

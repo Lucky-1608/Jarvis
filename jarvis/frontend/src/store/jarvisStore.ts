@@ -1,7 +1,22 @@
 import { create } from 'zustand';
-import { getBaseUrl, getWebSocketTicket } from '../lib/api';
+import { apiFetch, getBaseUrl, getWebSocketTicket } from '../lib/api';
 
-export type AIState = 'idle' | 'listening' | 'thinking' | 'planning' | 'executing' | 'awaiting_approval' | 'speaking' | 'error' | 'success';
+export type AIState =
+  | 'idle'
+  | 'listening'
+  | 'transcribing'
+  | 'thinking'
+  | 'planning'
+  | 'researching'
+  | 'coding'
+  | 'executing'
+  | 'desktop_typing'
+  | 'speaking'
+  | 'awaiting_approval'
+  | 'paused'
+  | 'success'
+  | 'error'
+  | 'offline';
 
 interface TaskStep {
   id: string;
@@ -37,11 +52,14 @@ interface MemoryFragment {
   relevance: number;
 }
 
-interface ChatMessage {
+export interface ChatMessage {
   id: string;
   role: 'user' | 'jarvis';
   text: string;
   timestamp: string;
+  provider?: string;
+  model?: string;
+  planId?: string;
 }
 
 export interface LogEntry {
@@ -58,13 +76,33 @@ export interface ExecutionEvent {
   timestamp: string;
 }
 
-function initialReducedMotion(): boolean {
+export interface AudioFrequencies {
+  bass: number;
+  mid: number;
+  high: number;
+}
+
+export interface DesktopTypingProgress {
+  session_id: string;
+  state: string;
+  chars_queued: number;
+  chars_typed: number;
+  progress_pct: number;
+  wpm_actual: number;
+  target_title: string;
+  target_process: string;
+}
+
+function initialBoolPref(key: string, fallback: boolean): boolean {
   try {
-    const saved = localStorage.getItem('JARVIS_REDUCED_MOTION');
+    const saved = localStorage.getItem(key);
     if (saved !== null) return saved === 'true';
-    return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (key === 'JARVIS_REDUCED_MOTION' && typeof window !== 'undefined') {
+      return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    }
+    return fallback;
   } catch {
-    return false;
+    return fallback;
   }
 }
 
@@ -80,6 +118,27 @@ interface JarvisStore {
 
   reducedMotion: boolean;
   setReducedMotion: (v: boolean) => void;
+  lowPowerMode: boolean;
+  setLowPowerMode: (v: boolean) => void;
+
+  sidebarCollapsed: boolean;
+  toggleSidebar: () => void;
+  inspectorOpen: boolean;
+  toggleInspector: () => void;
+  commandPaletteOpen: boolean;
+  setCommandPaletteOpen: (open: boolean) => void;
+
+  selectedModel: string;
+  setSelectedModel: (model: string) => void;
+  selectedAgent: string;
+  setSelectedAgent: (agent: string) => void;
+
+  pendingApprovalsCount: number;
+  setPendingApprovalsCount: (n: number) => void;
+  emergencyStopped: boolean;
+  setEmergencyStopped: (v: boolean) => void;
+  desktopTyping: DesktopTypingProgress | null;
+  setDesktopTyping: (p: DesktopTypingProgress | null) => void;
 
   currentTask: CurrentTask | null;
   setCurrentTask: (task: CurrentTask | null) => void;
@@ -96,10 +155,14 @@ interface JarvisStore {
   memories: MemoryFragment[];
 
   messages: ChatMessage[];
-  addMessage: (text: string, isUser: boolean) => void;
+  addMessage: (text: string, isUser: boolean, meta?: { provider?: string; model?: string; planId?: string }) => void;
+  updateLastJarvisMessage: (text: string, meta?: { provider?: string; model?: string; planId?: string }) => void;
+  clearMessages: () => void;
 
   audioAmplitude: number;
   setAudioAmplitude: (amp: number) => void;
+  audioFrequencies: AudioFrequencies;
+  setAudioFrequencies: (freq: AudioFrequencies) => void;
 
   logs: LogEntry[];
   addLog: (log: Omit<LogEntry, 'id' | 'timestamp'>) => void;
@@ -116,6 +179,7 @@ interface JarvisStore {
   setBackendConnected: (connected: boolean) => void;
 
   connectWebSocket: () => void;
+  triggerEmergencyStop: () => Promise<void>;
 }
 
 let wsInstance: WebSocket | null = null;
@@ -131,9 +195,9 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
   finishCommand: (correlationId) => {
     if (get().activeCorrelationId === correlationId) set({ activeCorrelationId: null });
   },
-  showWorkflow: (workflowId) => set(state => ({ workflowId, workflowRevision: state.workflowRevision + 1 })),
+  showWorkflow: (workflowId) => set((state) => ({ workflowId, workflowRevision: state.workflowRevision + 1 })),
 
-  reducedMotion: initialReducedMotion(),
+  reducedMotion: initialBoolPref('JARVIS_REDUCED_MOTION', false),
   setReducedMotion: (v) => {
     try {
       localStorage.setItem('JARVIS_REDUCED_MOTION', String(v));
@@ -143,6 +207,55 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
     set({ reducedMotion: v });
   },
 
+  lowPowerMode: initialBoolPref('JARVIS_LOW_POWER_MODE', false),
+  setLowPowerMode: (v) => {
+    try {
+      localStorage.setItem('JARVIS_LOW_POWER_MODE', String(v));
+    } catch {
+      // ignore
+    }
+    set({ lowPowerMode: v });
+  },
+
+  sidebarCollapsed: initialBoolPref('JARVIS_SIDEBAR_COLLAPSED', false),
+  toggleSidebar: () =>
+    set((s) => {
+      const next = !s.sidebarCollapsed;
+      try {
+        localStorage.setItem('JARVIS_SIDEBAR_COLLAPSED', String(next));
+      } catch {
+        // ignore
+      }
+      return { sidebarCollapsed: next };
+    }),
+
+  inspectorOpen: initialBoolPref('JARVIS_INSPECTOR_OPEN', true),
+  toggleInspector: () =>
+    set((s) => {
+      const next = !s.inspectorOpen;
+      try {
+        localStorage.setItem('JARVIS_INSPECTOR_OPEN', String(next));
+      } catch {
+        // ignore
+      }
+      return { inspectorOpen: next };
+    }),
+
+  commandPaletteOpen: false,
+  setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
+
+  selectedModel: 'auto',
+  setSelectedModel: (selectedModel) => set({ selectedModel }),
+  selectedAgent: 'Jarvis Orchestrator',
+  setSelectedAgent: (selectedAgent) => set({ selectedAgent }),
+
+  pendingApprovalsCount: 0,
+  setPendingApprovalsCount: (pendingApprovalsCount) => set({ pendingApprovalsCount }),
+  emergencyStopped: false,
+  setEmergencyStopped: (emergencyStopped) => set({ emergencyStopped }),
+  desktopTyping: null,
+  setDesktopTyping: (desktopTyping) => set({ desktopTyping }),
+
   currentTask: null,
   setCurrentTask: (task) => set({ currentTask: task }),
 
@@ -150,7 +263,7 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
   setAgents: (agents) => set({ agents }),
 
   recentTools: [],
-  addToolCall: (call) => set((state) => ({ recentTools: [call, ...state.recentTools].slice(0, 15) })),
+  addToolCall: (call) => set((state) => ({ recentTools: [call, ...state.recentTools].slice(0, 20) })),
 
   executionEvents: [],
   addExecutionEvent: (evt) =>
@@ -162,36 +275,62 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
           timestamp: new Date().toLocaleTimeString('en-US', { hour12: false }),
         },
         ...state.executionEvents,
-      ].slice(0, 30),
+      ].slice(0, 40),
     })),
 
   memories: [],
 
   messages: [],
-  addMessage: (text, isUser) =>
+  addMessage: (text, isUser, meta) =>
+    set((state) => ({
+      messages: [
+        ...state.messages,
+        {
+          id: Math.random().toString(36).substring(2, 9),
+          role: isUser ? 'user' : 'jarvis',
+          text,
+          timestamp: new Date().toLocaleTimeString('en-US', { hour12: false }),
+          ...meta,
+        },
+      ],
+    })),
+  updateLastJarvisMessage: (text, meta) =>
     set((state) => {
-      const newMessage: ChatMessage = {
-        id: Math.random().toString(36).substring(7),
-        role: isUser ? 'user' : 'jarvis',
+      const copy = [...state.messages];
+      for (let i = copy.length - 1; i >= 0; i--) {
+        if (copy[i].role === 'jarvis') {
+          copy[i] = { ...copy[i], text, ...meta };
+          return { messages: copy };
+        }
+      }
+      copy.push({
+        id: Math.random().toString(36).substring(2, 9),
+        role: 'jarvis',
         text,
         timestamp: new Date().toLocaleTimeString('en-US', { hour12: false }),
-      };
-      return { messages: [...state.messages, newMessage] };
+        ...meta,
+      });
+      return { messages: copy };
     }),
+  clearMessages: () => set({ messages: [] }),
 
   audioAmplitude: 0,
   setAudioAmplitude: (amp) => set({ audioAmplitude: amp }),
+  audioFrequencies: { bass: 0, mid: 0, high: 0 },
+  setAudioFrequencies: (audioFrequencies) => set({ audioFrequencies }),
 
   logs: [],
   addLog: (log) =>
-    set((state) => {
-      const newLog: LogEntry = {
-        ...log,
-        id: Math.random().toString(36).substring(7),
-        timestamp: new Date().toLocaleTimeString('en-US', { hour12: false }),
-      };
-      return { logs: [...state.logs, newLog].slice(-50) };
-    }),
+    set((state) => ({
+      logs: [
+        ...state.logs,
+        {
+          ...log,
+          id: Math.random().toString(36).substring(2, 9),
+          timestamp: new Date().toLocaleTimeString('en-US', { hour12: false }),
+        },
+      ].slice(-80),
+    })),
 
   alertActive: false,
   alertMessage: null,
@@ -202,11 +341,20 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
   telegramStatus: 'disconnected',
 
   backendConnected: false,
-  setBackendConnected: (connected: boolean) => set({ backendConnected: connected }),
+  setBackendConnected: (connected: boolean) =>
+    set((s) => ({
+      backendConnected: connected,
+      aiState: !connected ? 'offline' : s.aiState === 'offline' ? 'idle' : s.aiState,
+    })),
+
+  triggerEmergencyStop: async () => {
+    await apiFetch('/api/desktop/emergency-stop', { method: 'POST' });
+    set({ emergencyStopped: true, aiState: 'paused' });
+    get().addLog({ message: 'EMERGENCY STOP triggered: autonomous & desktop actions halted.', type: 'warning' });
+  },
 
   connectWebSocket: async () => {
     if (wsInstance) return;
-
     get().addLog({ message: 'Establishing real-time telemetry link to Core...' });
 
     const base = await getBaseUrl();
@@ -224,19 +372,39 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
       const current = get();
       const matchesCommand = current.activeCorrelationId && msg.data?.correlation_id === current.activeCorrelationId;
       const matchesWorkflow = workflowId && workflowId === current.workflowId;
+
       if (workflowId && !current.activeCorrelationId && msg.type === 'planner.plan_created') {
         get().showWorkflow(workflowId);
       }
       if (workflowId && (matchesCommand || matchesWorkflow)) {
         if (msg.type === 'intent.resolved' && msg.data.complexity === 'workflow') set({ aiState: 'planning' });
         if (msg.type === 'planner.plan_created' || matchesWorkflow) get().showWorkflow(workflowId);
-        if (msg.type === 'agent.started' || msg.type === 'executor.tool_started') set({ aiState: 'executing' });
+        if (msg.type === 'agent.started' || msg.type === 'executor.tool_started') {
+          const aid = String(msg.data?.agent_id || '').toLowerCase();
+          if (aid.includes('research')) set({ aiState: 'researching' });
+          else if (aid.includes('coding') || aid.includes('backend') || aid.includes('frontend')) set({ aiState: 'coding' });
+          else set({ aiState: 'executing' });
+        }
         if (msg.type === 'approval.required') set({ aiState: 'awaiting_approval' });
+        if (msg.type === 'workflow.paused') set({ aiState: 'paused' });
         if (msg.type === 'workflow.completed') set({ aiState: 'success' });
         if (msg.type === 'workflow.failed') set({ aiState: 'error' });
         if (msg.type === 'workflow.cancelled') set({ aiState: 'idle' });
       }
-      if (msg.type === 'system.ready') {
+
+      if (msg.type === 'voice.state_changed') {
+        const vs = msg.data?.state as AIState | undefined;
+        if (vs) set({ aiState: vs });
+      } else if (msg.type.startsWith('desktop.typing_')) {
+        set({ desktopTyping: msg.data as DesktopTypingProgress });
+        if (msg.type === 'desktop.typing_started' || msg.type === 'desktop.typing_progress') {
+          set({ aiState: 'desktop_typing' });
+        } else if (msg.type === 'desktop.typing_completed') {
+          set({ aiState: 'success' });
+        } else if (msg.type === 'desktop.typing_error') {
+          set({ aiState: 'error' });
+        }
+      } else if (msg.type === 'system.ready') {
         get().addLog({ message: `Core system ready. Tools loaded: ${msg.data?.tools_registered || 0}` });
       } else if (msg.type === 'whatsapp.qr') {
         set({ whatsappStatus: 'waiting_qr', whatsappQr: msg.data.payload });
@@ -260,7 +428,7 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
           status: msg.type === 'executor.tool_failed' ? 'error' : msg.type === 'executor.tool_completed' ? 'success' : 'running',
         });
         get().addExecutionEvent({ type: msg.type, summary: `${toolName}: ${msg.type.split('.')[1]}` });
-      } else if (msg.type.startsWith('planner.') || msg.type.startsWith('agent.') || msg.type.startsWith('approval.')) {
+      } else if (msg.type.startsWith('planner.') || msg.type.startsWith('agent.') || msg.type.startsWith('approval.') || msg.type.startsWith('watcher.')) {
         get().addExecutionEvent({
           type: msg.type,
           summary: msg.data?.description || msg.data?.goal || msg.data?.agent_id || msg.type,
@@ -279,7 +447,10 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
     };
 
     wsInstance.onopen = () => {
-      set({ backendConnected: true });
+      set((s) => ({
+        backendConnected: true,
+        aiState: s.aiState === 'offline' ? 'idle' : s.aiState,
+      }));
       get().addLog({ message: 'WebSocket connected. Live execution telemetry active.' });
     };
 
@@ -294,7 +465,6 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
     wsInstance.onclose = async () => {
       set({ backendConnected: false });
       wsInstance = null;
-      // Attempt SSE fallback once if WS drops
       if (!sseInstance && typeof EventSource !== 'undefined') {
         try {
           const sseTicket = await getWebSocketTicket('/api/hud/events/stream');
@@ -314,7 +484,7 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
             };
           }
         } catch {
-          // ignore SSE setup failure
+          // ignore
         }
       }
       setTimeout(() => {

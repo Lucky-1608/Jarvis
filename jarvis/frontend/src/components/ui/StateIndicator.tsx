@@ -1,28 +1,40 @@
 import { motion, AnimatePresence } from 'framer-motion';
-import { useJarvisStore } from '../../store/jarvisStore';
+import { AIState, useJarvisStore } from '../../store/jarvisStore';
 
-const stateLabels = {
+const stateLabels: Record<AIState, string> = {
   idle: 'SYSTEM STANDBY',
   listening: 'LISTENING',
+  transcribing: 'TRANSCRIBING',
   thinking: 'ANALYZING',
   planning: 'PLANNING',
+  researching: 'RESEARCHING',
+  coding: 'CODING',
   executing: 'EXECUTING',
+  desktop_typing: 'DESKTOP TYPING',
   awaiting_approval: 'AWAITING APPROVAL',
+  paused: 'PAUSED',
   speaking: 'SYNTHESIZING',
   error: 'SYSTEM FAULT',
-  success: 'TASK COMPLETE'
+  success: 'TASK COMPLETE',
+  offline: 'OFFLINE',
 };
 
-const stateColors = {
+const stateColors: Record<AIState, string> = {
   idle: 'text-zinc-400 bg-zinc-900/50 border-zinc-800',
-  listening: 'text-[var(--accent-cyan)] bg-[rgba(0,212,255,0.1)] border-[rgba(0,212,255,0.3)] shadow-[0_0_15px_rgba(0,212,255,0.2)]',
-  thinking: 'text-[var(--accent-violet)] bg-[rgba(124,58,237,0.1)] border-[rgba(124,58,237,0.3)] shadow-[0_0_15px_rgba(124,58,237,0.2)]',
+  listening: 'text-[var(--accent-cyan)] bg-[rgba(94,208,245,0.1)] border-[rgba(94,208,245,0.3)]',
+  transcribing: 'text-[#81b4e8] bg-[#81b4e8]/10 border-[#81b4e8]/30',
+  thinking: 'text-[var(--accent-violet)] bg-[rgba(155,138,251,0.1)] border-[rgba(155,138,251,0.3)]',
   planning: 'text-[var(--accent-violet)] bg-violet-500/10 border-violet-500/30',
-  executing: 'text-white bg-white/10 border-white/30 shadow-[0_0_20px_rgba(255,255,255,0.3)]',
+  researching: 'text-teal-300 bg-teal-500/10 border-teal-500/30',
+  coding: 'text-emerald-300 bg-emerald-500/10 border-emerald-500/30',
+  executing: 'text-white bg-white/10 border-white/30',
+  desktop_typing: 'text-emerald-300 bg-emerald-500/10 border-emerald-500/30',
   awaiting_approval: 'text-[var(--accent-gold)] bg-amber-500/10 border-amber-500/30',
-  speaking: 'text-[var(--accent-cyan)] bg-[rgba(0,212,255,0.1)] border-[rgba(0,212,255,0.3)] shadow-[0_0_15px_rgba(0,212,255,0.2)]',
-  error: 'text-red-400 bg-red-500/10 border-red-500/30 shadow-[0_0_15px_rgba(239,68,68,0.2)]',
-  success: 'text-[var(--accent-gold)] bg-[rgba(245,158,11,0.1)] border-[rgba(245,158,11,0.3)] shadow-[0_0_15px_rgba(245,158,11,0.2)]'
+  paused: 'text-zinc-400 bg-zinc-800/40 border-zinc-700',
+  speaking: 'text-[var(--accent-cyan)] bg-[rgba(94,208,245,0.1)] border-[rgba(94,208,245,0.3)]',
+  error: 'text-red-400 bg-red-500/10 border-red-500/30',
+  success: 'text-emerald-300 bg-emerald-500/10 border-emerald-500/30',
+  offline: 'text-zinc-500 bg-zinc-900/60 border-zinc-800',
 };
 
 export function StateIndicator() {

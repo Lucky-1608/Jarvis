@@ -16,7 +16,7 @@ export function ResearchPage() {
   const [markdown, setMarkdown] = useState<string>('');
 
   const loadHistory = async () => {
-    const res = await api.get<{ sessions?: any[] }>('/api/research/history');
+    const res = await api.get<{ sessions?: any[] }>('/api/research/sessions');
     if (res.ok) setHistory(res.data.sessions || []);
   };
 
@@ -32,10 +32,10 @@ export function ResearchPage() {
       const documents = docContent.trim()
         ? [{ title: docTitle.trim() || 'Uploaded Document', content: docContent.trim() }]
         : [];
-      const res = await api.post('/api/research/query', {
+      const res = await api.post('/api/research/run', {
         query: query.trim(),
         documents,
-        include_web: useWeb,
+        enable_web: useWeb,
       });
       if (res.ok) {
         setReport(res.data);
@@ -49,9 +49,9 @@ export function ResearchPage() {
   };
 
   const handleExportMarkdown = async (sessionId: string) => {
-    const res = await api.get<{ markdown: string }>(`/api/research/${sessionId}/export`);
+    const res = await api.get<string>(`/api/research/sessions/${sessionId}/export.md`);
     if (res.ok) {
-      setMarkdown(res.data.markdown || '');
+      setMarkdown(typeof res.data === 'string' ? res.data : JSON.stringify(res.data));
       toast({ title: 'Exported', description: 'Grounded Markdown report generated.' });
     }
   };

@@ -9,7 +9,9 @@ export function AgentsPage() {
   const [definitions, setDefinitions] = useState<any[]>([]);
   const [roles, setRoles] = useState<any[]>([]);
   const [handoffs, setHandoffs] = useState<any[]>([]);
-  const [tab, setTab] = useState<'roster' | 'roles' | 'collaborate'>('roster');
+  const [tab, setTab] = useState<'roster' | 'roles' | 'collaborate'>(() =>
+    window.location.hash.includes('tab=inspector') ? 'collaborate' : 'roster'
+  );
   const [plans, setPlans] = useState<Array<{ id: string; goal: string }>>([]);
   const [planId, setPlanId] = useState('');
 
@@ -46,17 +48,17 @@ export function AgentsPage() {
     <PageShell>
       <PageHeader
         title="Agent Studio"
-        description="Typed specialist definitions, 48-role capability catalog, persisted handoffs, and bounded Planner → Specialist → Reviewer → Verifier collaboration"
+        description="Typed specialist definitions, 56-role capability catalog + Desktop Agent, persisted handoffs, and bounded collaboration"
         actions={
           <div className="flex gap-1 bg-white/5 p-1 rounded-lg text-xs">
             <button onClick={() => setTab('roster')} className={`px-3 py-1.5 rounded flex items-center gap-1.5 ${tab === 'roster' ? 'bg-[var(--accent-cyan)]/20 text-[var(--accent-cyan)]' : 'text-zinc-400'}`}>
               <Users size={13} /> Agents ({definitions.length || agents.length})
             </button>
             <button onClick={() => setTab('roles')} className={`px-3 py-1.5 rounded flex items-center gap-1.5 ${tab === 'roles' ? 'bg-[var(--accent-cyan)]/20 text-[var(--accent-cyan)]' : 'text-zinc-400'}`}>
-              <Layers size={13} /> 48 Logical Roles ({roles.length})
+              <Layers size={13} /> 56+ Roles ({roles.length})
             </button>
             <button onClick={() => setTab('collaborate')} className={`px-3 py-1.5 rounded flex items-center gap-1.5 ${tab === 'collaborate' ? 'bg-[var(--accent-cyan)]/20 text-[var(--accent-cyan)]' : 'text-zinc-400'}`}>
-              <GitCompareArrows size={13} /> Collaboration ({handoffs.length})
+              <GitCompareArrows size={13} /> Execution Inspector ({handoffs.length})
             </button>
           </div>
         }

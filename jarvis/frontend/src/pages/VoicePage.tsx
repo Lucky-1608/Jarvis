@@ -24,6 +24,9 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useVoiceRecorder } from '../hooks/useVoiceRecorder';
+import { useAudioAnalyzer } from '../hooks/useAudioAnalyzer';
+import { useJarvisStore } from '../store/jarvisStore';
+import { LivingCoreViewport } from '../components/core/LivingCoreViewport';
 
 interface TranscriptEntry {
   id: string;
@@ -83,6 +86,21 @@ export function VoicePage() {
     },
   });
 
+  const { attachAudioElement, stop: stopAudioAnalyzer } = useAudioAnalyzer();
+  const setAudioAmplitude = useJarvisStore((s) => s.setAudioAmplitude);
+  const setAIState = useJarvisStore((s) => s.setAIState);
+
+  useEffect(() => {
+    setAudioAmplitude(Math.min(1, audioLevel || 0));
+  }, [audioLevel, setAudioAmplitude]);
+
+  useEffect(() => {
+    if (isRecording) setAIState('listening');
+    else if (isJarvisThinking) setAIState('thinking');
+    else if (isJarvisSpeaking) setAIState('speaking');
+    else setAIState('idle');
+  }, [isRecording, isJarvisThinking, isJarvisSpeaking, setAIState]);
+
   // Check backend and load voices on mount
   useEffect(() => {
     api.get<any>('/api/voice/voices').then(res => {
@@ -121,6 +139,7 @@ export function VoicePage() {
 
   // Stop speaking
   const stopJarvisSpeech = useCallback(() => {
+    stopAudioAnalyzer();
     if (currentAudioRef.current) {
       currentAudioRef.current.pause();
       currentAudioRef.current = null;
@@ -128,8 +147,9 @@ export function VoicePage() {
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
+    void api.post('/api/voice/interrupt', {});
     setIsJarvisSpeaking(false);
-  }, []);
+  }, [stopAudioAnalyzer]);
 
   // Speak text using backend TTS with SpeechSynthesis fallback
   const speakText = useCallback(async (text: string): Promise<string | undefined> => {
@@ -148,6 +168,11 @@ export function VoicePage() {
         const mime = res.data.format === 'wav' ? 'audio/wav' : 'audio/mpeg';
         const audio = new Audio(`data:${mime};base64,${res.data.audio_base64}`);
         currentAudioRef.current = audio;
+        try {
+          attachAudioElement(audio);
+        } catch {
+          // ignore if WebAudio source already attached
+        }
 
         audio.onended = () => {
           setIsJarvisSpeaking(false);
@@ -433,10 +458,15 @@ export function VoicePage() {
                 />
               )}
 
+              {/* Audio-reactive Living 3D Core backdrop */}
+              <div className="w-56 h-56 mb-2">
+                <LivingCoreViewport scale={0.95} cameraZ={4.6} showBadge={false} />
+              </div>
+
               {/* Main Core Button */}
               <button
                 onClick={handleToggleRecord}
-                className={`w-32 h-32 rounded-full flex flex-col items-center justify-center relative z-10 transition-all duration-300 shadow-2xl cursor-pointer ${
+                className={`w-28 h-28 rounded-full flex flex-col items-center justify-center relative z-10 transition-all duration-300 shadow-2xl cursor-pointer ${
                   isRecording
                     ? 'bg-red-500/20 border-2 border-red-500 text-red-400 shadow-[0_0_40px_rgba(239,68,68,0.4)] scale-105'
                     : isJarvisSpeaking

@@ -36,7 +36,7 @@ export function PersonalPage() {
     const res = await api.post('/api/personal/goals', {
       title: title.trim(),
       priority,
-      deadline: deadline || undefined,
+      due_at: deadline || undefined,
     });
     if (res.ok) {
       setTitle('');
@@ -50,8 +50,8 @@ export function PersonalPage() {
 
   const updateProgress = async (goalId: string, progress: number) => {
     const res = await api.patch(`/api/personal/goals/${goalId}`, {
-      progress,
-      status: progress >= 100 ? 'completed' : 'active',
+      progress_pct: progress,
+      status: progress >= 100 ? 'completed' : 'in_progress',
     });
     if (res.ok) loadAll().catch(() => {});
   };

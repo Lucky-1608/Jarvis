@@ -20,6 +20,8 @@ import { UpdateService } from './services/UpdateService';
 import { MandatoryUpdateModal } from './components/ui/MandatoryUpdateModal';
 
 // Code-split workspaces for fast initial load
+const ChatPage = lazy(() => import('./pages/ChatPage').then((m) => ({ default: m.ChatPage })));
+const DesktopControlPage = lazy(() => import('./pages/DesktopControlPage').then((m) => ({ default: m.DesktopControlPage })));
 const MemoryPage = lazy(() => import('./pages/MemoryPage').then((m) => ({ default: m.MemoryPage })));
 const VisionPage = lazy(() => import('./pages/VisionPage').then((m) => ({ default: m.VisionPage })));
 const VoicePage = lazy(() => import('./pages/VoicePage').then((m) => ({ default: m.VoicePage })));
@@ -72,6 +74,8 @@ function Router() {
     <Suspense fallback={<WorkspaceFallback />}>
       <Switch>
         <Route path="/" component={Home} />
+        <Route path="/chat" component={ChatPage} />
+        <Route path="/desktop" component={DesktopControlPage} />
         <Route path="/agents" component={AgentsPage} />
         <Route path="/tools" component={ToolsPage} />
         <Route path="/workflows" component={WorkflowsPage} />
