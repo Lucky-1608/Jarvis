@@ -13,10 +13,10 @@ import base64
 import tempfile
 from pathlib import Path
 
-from fastapi import APIRouter, File, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, File, UploadFile, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
-from jarvis.server.auth import authenticate_websocket
+from jarvis.server.auth import AuthPrincipal, authenticate_websocket, get_current_principal
 
 router = APIRouter()
 
@@ -39,7 +39,10 @@ class TranscriptionResponse(BaseModel):
 # Endpoints
 # ---------------------------------------------------------------------------
 @router.post("/voice/transcribe", response_model=TranscriptionResponse)
-async def transcribe_audio(file: UploadFile = File(...)):
+async def transcribe_audio(
+    file: UploadFile = File(...),
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
     """
     Upload an audio file and receive a text transcription.
 
@@ -67,7 +70,10 @@ async def transcribe_audio(file: UploadFile = File(...)):
 
 
 @router.post("/voice/speak")
-async def speak_text(request: SpeakRequest):
+async def speak_text(
+    request: SpeakRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
     """
     Synthesize text to speech and return the audio as base64 MP3.
     """
@@ -108,15 +114,64 @@ async def speak_text(request: SpeakRequest):
 
 
 @router.get("/voice/capabilities")
-async def voice_capabilities():
-    """Report real offline and cloud STT/TTS/wake-word capabilities."""
+async def voice_capabilities(principal: AuthPrincipal = Depends(get_current_principal)):
+    """Report real offline and cloud STT/TTS/wake-word capabilities and privacy mode."""
     from jarvis.voice.offline import get_offline_speech_capabilities
 
-    return get_offline_speech_capabilities()
+    caps = get_offline_speech_capabilities()
+    caps["cloud_fallback_disclosed"] = True
+    return caps
+
+
+@router.get("/voice/state")
+async def voice_state(principal: AuthPrincipal = Depends(get_current_principal)):
+    from jarvis.voice.assistant import voice_assistant
+
+    return voice_assistant.state_machine.to_dict()
+
+
+@router.post("/voice/interrupt")
+async def interrupt_voice(principal: AuthPrincipal = Depends(get_current_principal)):
+    """Interrupt active TTS playback (barge-in) and transition voice state to IDLE."""
+    from jarvis.voice.assistant import voice_assistant
+
+    return voice_assistant.interrupt()
+
+
+@router.get("/voice/devices")
+async def voice_devices(principal: AuthPrincipal = Depends(get_current_principal)):
+    from jarvis.voice.assistant import list_audio_devices, voice_assistant
+
+    devices = list_audio_devices()
+    devices["selected_input_device"] = voice_assistant.state_machine.selected_input_device
+    devices["selected_output_device"] = voice_assistant.state_machine.selected_output_device
+    return devices
+
+
+class SelectAudioDeviceRequest(BaseModel):
+    input_device: int | None = None
+    output_device: int | None = None
+
+
+@router.post("/voice/devices/select")
+async def select_voice_device(
+    body: SelectAudioDeviceRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    from jarvis.voice.assistant import voice_assistant
+
+    if body.input_device is not None:
+        voice_assistant.state_machine.selected_input_device = body.input_device
+    if body.output_device is not None:
+        voice_assistant.state_machine.selected_output_device = body.output_device
+    return voice_assistant.state_machine.to_dict()
 
 
 @router.get("/voice/voices")
-async def list_voices(language: str = "en"):
+async def list_voices(
+    language: str = "en",
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
     """List available TTS voices for a language."""
     from jarvis.voice.tts import TextToSpeech
 

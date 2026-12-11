@@ -20,10 +20,13 @@ from typing import Any
 
 import structlog
 
+from datetime import UTC, datetime
+
 from jarvis.config.settings import get_settings
 from jarvis.events.bus import Event, EventTypes, get_event_bus
 from jarvis.providers.base import (
     AIProvider,
+    BudgetExceededError,
     ChatResponse,
     CircuitBreaker,
     ContextWindowError,
@@ -60,15 +63,15 @@ PROVIDER_REGISTRY: dict[str, type[AIProvider]] = {
 }
 
 PROVIDER_CAPABILITIES: dict[str, ProviderCapabilities] = {
-    "ollama_gateway": ProviderCapabilities(reasoning=True, fast=False, vision=True, local=False, max_concurrency=2, rpm_limit=40),
-    "ollama_local": ProviderCapabilities(reasoning=True, fast=True, vision=True, embeddings=True, local=True, max_concurrency=2, rpm_limit=120),
-    "ollama_cloud": ProviderCapabilities(reasoning=True, fast=True, vision=True, local=False, max_concurrency=4, rpm_limit=40),
-    "opencode": ProviderCapabilities(reasoning=True, fast=True, vision=False, local=False, max_concurrency=4, rpm_limit=40),
-    "openrouter": ProviderCapabilities(reasoning=True, fast=True, vision=True, local=False, max_concurrency=4, rpm_limit=40),
-    "groq": ProviderCapabilities(reasoning=False, fast=True, vision=False, local=False, max_concurrency=4, rpm_limit=40),
-    "nvidia": ProviderCapabilities(reasoning=True, fast=True, vision=True, local=False, max_concurrency=4, rpm_limit=40),
-    "gemini": ProviderCapabilities(reasoning=True, fast=True, vision=True, local=False, max_concurrency=4, rpm_limit=40),
-    "openai_compat": ProviderCapabilities(reasoning=True, fast=True, vision=True, embeddings=True, local=False, max_concurrency=4, rpm_limit=40),
+    "ollama_gateway": ProviderCapabilities(reasoning=True, coding=True, fast=False, vision=True, local=False, max_concurrency=2, rpm_limit=40),
+    "ollama_local": ProviderCapabilities(reasoning=True, coding=True, fast=True, vision=True, embeddings=True, local=True, max_concurrency=2, rpm_limit=120),
+    "ollama_cloud": ProviderCapabilities(reasoning=True, coding=True, fast=True, vision=True, local=False, max_concurrency=4, rpm_limit=40),
+    "opencode": ProviderCapabilities(reasoning=True, coding=True, fast=True, vision=False, local=False, max_concurrency=4, rpm_limit=40),
+    "openrouter": ProviderCapabilities(reasoning=True, coding=True, fast=True, vision=True, local=False, max_concurrency=4, rpm_limit=40),
+    "groq": ProviderCapabilities(reasoning=False, coding=True, fast=True, vision=False, local=False, max_concurrency=4, rpm_limit=40),
+    "nvidia": ProviderCapabilities(reasoning=True, coding=True, fast=True, vision=True, local=False, max_concurrency=4, rpm_limit=40),
+    "gemini": ProviderCapabilities(reasoning=True, coding=True, fast=True, vision=True, local=False, max_concurrency=4, rpm_limit=40),
+    "openai_compat": ProviderCapabilities(reasoning=True, coding=True, fast=True, vision=True, embeddings=True, local=False, max_concurrency=4, rpm_limit=40),
 }
 
 
@@ -91,6 +94,10 @@ class AIRouter:
         self._rate_limiters: dict[str, SlidingWindowRateLimiter] = {}
         self._semaphores: dict[str, asyncio.Semaphore] = {}
         self._bus = get_event_bus()
+        self._budget_day: str = datetime.now(UTC).strftime("%Y-%m-%d")
+        self._daily_tokens: int = 0
+        self._daily_cost_usd: float = 0.0
+        self._daily_cost_ceiling_usd: float = float(settings.server.cost_ceiling_usd_daily or 0.0)
 
         names_to_load = set([self._primary_name] + self._fallback_names)
         if settings.ollama_local.enabled:
@@ -194,10 +201,53 @@ class AIRouter:
             non_matching = [p for p in ordered if p not in matching]
             if cap_key in ("vision", "embeddings"):
                 ordered = matching or ordered
-            elif cap_key == "fast":
-                # Prefer fast providers while keeping primary respected if fast
+            elif cap_key == "coding":
+                # Prefer coding-capable providers (e.g. opencode / reasoning models)
+                opencode_first = [p for p in matching if p.name == "opencode"]
+                others = [p for p in matching if p.name != "opencode"]
+                ordered = opencode_first + others + non_matching
+            elif cap_key in ("fast", "reasoning"):
+                # Prefer capability-matched providers while preserving configured primary first if matched
                 ordered = matching + non_matching
         return ordered
+
+    def _roll_budget_day(self) -> None:
+        today = datetime.now(UTC).strftime("%Y-%m-%d")
+        if today != self._budget_day:
+            self._budget_day = today
+            self._daily_tokens = 0
+            self._daily_cost_usd = 0.0
+
+    def _check_budget(self, provider: AIProvider) -> None:
+        self._roll_budget_day()
+        caps = PROVIDER_CAPABILITIES.get(provider.name, ProviderCapabilities())
+        if caps.local:
+            return
+        if self._daily_cost_ceiling_usd > 0.0 and self._daily_cost_usd >= self._daily_cost_ceiling_usd:
+            raise BudgetExceededError(
+                f"Daily model cost ceiling (${self._daily_cost_ceiling_usd:.4f}) exceeded"
+            )
+
+    def _record_budget_usage(self, provider_name: str, usage: dict[str, int]) -> float:
+        self._roll_budget_day()
+        caps = PROVIDER_CAPABILITIES.get(provider_name, ProviderCapabilities())
+        prompt_t = int(usage.get("prompt_tokens", 0) or 0)
+        comp_t = int(usage.get("completion_tokens", 0) or 0)
+        total_t = int(usage.get("total_tokens", prompt_t + comp_t) or (prompt_t + comp_t))
+        self._daily_tokens += total_t
+        est_cost = 0.0 if caps.local else round((prompt_t * 0.000001) + (comp_t * 0.000003), 6)
+        self._daily_cost_usd = round(self._daily_cost_usd + est_cost, 6)
+        return est_cost
+
+    def get_budget_status(self) -> dict[str, Any]:
+        self._roll_budget_day()
+        return {
+            "date": self._budget_day,
+            "daily_tokens": self._daily_tokens,
+            "daily_cost_usd": self._daily_cost_usd,
+            "daily_cost_ceiling_usd": self._daily_cost_ceiling_usd,
+            "budget_enforced": self._daily_cost_ceiling_usd > 0.0,
+        }
 
     async def _persist_usage(
         self,
@@ -279,6 +329,7 @@ class AIRouter:
                 logger.warning("ai_router.chat.rpm_limit_reached", provider=prov.name)
                 last_error = ConnectionError(f"Provider '{prov.name}' reached local RPM cap")
                 continue
+            self._check_budget(prov)
 
             self._request_counts[prov.name] = self._request_counts.get(prov.name, 0) + 1
             try:
@@ -306,6 +357,7 @@ class AIRouter:
                     or (response.usage.get("prompt_tokens", 0) + response.usage.get("completion_tokens", 0))
                 )
                 self._token_totals[prov.name] = self._token_totals.get(prov.name, 0) + total_tok
+                self._record_budget_usage(prov.name, response.usage)
 
                 await self._persist_usage(
                     provider=prov.name,
@@ -435,6 +487,64 @@ class AIRouter:
             results[name] = res
         return results
 
+    async def discover_models(self) -> dict[str, list[dict[str, Any]]]:
+        """Discover live available models from configured providers without fabricating."""
+        import httpx
+
+        settings = get_settings()
+        discovered: dict[str, list[dict[str, Any]]] = {}
+
+        async def _probe_provider(name: str, prov: AIProvider) -> list[dict[str, Any]]:
+            caps = PROVIDER_CAPABILITIES.get(name, ProviderCapabilities())
+            configured_model = getattr(prov, "_default_model", "") or getattr(prov, "_model", "")
+            models: list[dict[str, Any]] = []
+            if configured_model:
+                models.append(
+                    {
+                        "id": configured_model,
+                        "source": "configured",
+                        "capabilities": {
+                            "reasoning": caps.reasoning,
+                            "coding": caps.coding,
+                            "vision": caps.vision,
+                            "embeddings": caps.embeddings,
+                            "local": caps.local,
+                        },
+                    }
+                )
+            base_url = getattr(prov, "_base_url", "")
+            if name == "ollama_local" and settings.ollama_local.enabled:
+                url = f"{settings.ollama_local.base_url.rstrip('/')}/api/tags"
+                try:
+                    async with httpx.AsyncClient(timeout=2.5) as client:
+                        resp = await client.get(url)
+                        if resp.status_code == 200:
+                            for m in resp.json().get("models", []):
+                                mid = m.get("name")
+                                if mid and not any(x["id"] == mid for x in models):
+                                    models.append({"id": mid, "source": "ollama_api", "size": m.get("size")})
+                except Exception:
+                    pass
+            elif base_url and hasattr(prov, "_headers"):
+                try:
+                    async with httpx.AsyncClient(timeout=2.5) as client:
+                        resp = await client.get(f"{base_url.rstrip('/')}/models", headers=prov._headers())
+                        if resp.status_code == 200:
+                            for m in resp.json().get("data", [])[:25]:
+                                mid = m.get("id")
+                                if mid and not any(x["id"] == mid for x in models):
+                                    models.append({"id": mid, "source": "provider_api"})
+                except Exception:
+                    pass
+            return models
+
+        tasks = [_probe_provider(n, p) for n, p in self._providers.items()]
+        names = list(self._providers.keys())
+        results = await asyncio.gather(*tasks)
+        for name, mods in zip(names, results):
+            discovered[name] = mods
+        return discovered
+
     def get_metrics(self) -> dict[str, dict[str, Any]]:
         out: dict[str, dict[str, Any]] = {}
         for name in self._providers:
@@ -454,6 +564,7 @@ class AIRouter:
                 "rpm_limit": limiter.max_rpm if limiter else None,
                 "capabilities": {
                     "reasoning": caps.reasoning,
+                    "coding": caps.coding,
                     "fast": caps.fast,
                     "vision": caps.vision,
                     "embeddings": caps.embeddings,

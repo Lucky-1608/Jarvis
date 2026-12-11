@@ -157,6 +157,33 @@ class UnifiedOrchestrator:
         if changed.rowcount == 1:
             await self.event(plan, "workflow.cancelled", "cancelled")
 
+    async def pause(self, plan: ExecutionPlan) -> ExecutionPlan:
+        """Pause a running or pending plan cleanly at the next wave boundary."""
+        plan = await load_plan(plan.plan_id) or plan
+        plan.metadata["paused"] = True
+        if plan.status in ("pending", "running", "awaiting_approval"):
+            plan.status = "paused"
+            await save_plan(plan)
+            await self.event(plan, "workflow.paused", f"paused:{plan.version}")
+        return plan
+
+    async def resume(
+        self,
+        plan: ExecutionPlan,
+        principal: AuthPrincipal,
+        context: str = "",
+        context_references: list[str] | None = None,
+        finalize=None,
+    ) -> ExecutionPlan:
+        """Clear paused marker and resume checkpointed workflow execution."""
+        plan = await load_plan(plan.plan_id) or plan
+        plan.metadata.pop("paused", None)
+        if plan.status == "paused":
+            plan.status = "pending"
+            await save_plan(plan)
+            await self.event(plan, "workflow.resumed", f"resumed:{plan.version}")
+        return await self.execute(plan, principal, context, context_references, finalize)
+
     async def claim(self, plan: ExecutionPlan) -> str:
         now = datetime.now(UTC)
         token = uuid4().hex
@@ -227,6 +254,10 @@ class UnifiedOrchestrator:
 
     async def _schedule(self, plan, principal, context, context_references) -> None:
         if plan.status in ("completed", "failed", "cancelled"):
+            return
+        if plan.metadata.get("paused"):
+            plan.status = "paused"
+            await save_plan(plan)
             return
         if not 1 <= len(plan.steps) <= MAX_PLAN_STEPS:
             raise ValueError("Invalid workflow size")
@@ -376,6 +407,11 @@ class UnifiedOrchestrator:
                 for step in plan.steps:
                     if step.status in active:
                         step.status, step.error = StepStatus.CANCELLED, "Workflow cancelled."
+                break
+            fresh_plan = await load_plan(plan.plan_id)
+            if fresh_plan and fresh_plan.metadata.get("paused"):
+                plan.metadata["paused"] = True
+                plan.status = "paused"
                 break
             if plan.has_awaiting_approval:
                 break

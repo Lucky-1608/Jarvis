@@ -90,3 +90,22 @@ async def providers_usage(
             for r in rows
         ]
     }
+
+
+@router.get("/discover")
+async def discover_models(principal: AuthPrincipal = Depends(get_current_principal)):
+    """Discover configured and live-queried models across providers."""
+    brain = get_brain()
+    if not brain._router:
+        return {"models": {}}
+    models = await brain._router.discover_models()
+    return {"models": models}
+
+
+@router.get("/budget")
+async def model_budget(principal: AuthPrincipal = Depends(get_current_principal)):
+    """Return daily token/cost budget status."""
+    brain = get_brain()
+    if not brain._router:
+        return {"budget_enforced": False}
+    return brain._router.get_budget_status()

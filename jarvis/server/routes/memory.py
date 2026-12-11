@@ -173,3 +173,216 @@ async def set_retention_preference(
     user.memory_retention_enabled = body.memory_retention_enabled
     await db.commit()
     return {"user_id": user.id, "memory_retention_enabled": user.memory_retention_enabled}
+
+
+@router.get("/memory/export")
+async def export_memories_route(
+    format: str = Query(default="json", pattern="^(json|markdown)$"),
+    project_id: str | None = None,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    mm = _get_memory()
+    return await mm.export_memories(
+        user_id=principal.user_id,
+        organization_id=principal.organization_id,
+        project_id=project_id,
+        fmt=format,
+        is_admin=principal.is_admin,
+    )
+
+
+class ConsolidateRequest(BaseModel):
+    category: str = Field(default="episodic")
+    project_id: str | None = None
+
+
+@router.post("/memory/consolidate")
+async def consolidate_memories_route(
+    body: ConsolidateRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    if principal.user_id is None:
+        raise HTTPException(status_code=400, detail="Authenticated user required")
+    mm = _get_memory()
+    return await mm.consolidate_memories(
+        user_id=principal.user_id,
+        organization_id=principal.organization_id,
+        category=body.category,
+        project_id=body.project_id,
+    )
+
+
+class ContradictionRequest(BaseModel):
+    statement: str = Field(..., min_length=3, max_length=4000)
+    category: str | None = None
+    project_id: str | None = None
+
+
+@router.post("/memory/contradictions")
+async def check_contradictions_route(
+    body: ContradictionRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    mm = _get_memory()
+    hits = await mm.detect_contradictions(
+        body.statement,
+        user_id=principal.user_id,
+        organization_id=principal.organization_id,
+        category=body.category,
+        project_id=body.project_id,
+    )
+    return {"count": len(hits), "contradictions": hits}
+
+
+class ExperienceCreateRequest(BaseModel):
+    kind: str = Field(default="correction", pattern="^(outcome|correction|decision|error_pattern|convention)$")
+    subject: str = Field(..., min_length=2, max_length=240)
+    summary: str = Field(..., min_length=2, max_length=4000)
+    outcome: str = Field(default="corrected")
+    project_id: str | None = None
+
+
+@router.get("/memory/experience")
+async def list_experience_route(
+    kind: str | None = None,
+    project_id: str | None = None,
+    limit: int = Query(default=40, ge=1, le=200),
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    from jarvis.memory.experience import experience_engine
+
+    items = await experience_engine.list_experiences(
+        user_id=principal.user_id,
+        organization_id=principal.organization_id,
+        project_id=project_id,
+        kind=kind,
+        limit=limit,
+    )
+    summary = await experience_engine.summarize_performance(
+        user_id=principal.user_id,
+        organization_id=principal.organization_id,
+    )
+    return {"count": len(items), "experiences": items, "summary": summary}
+
+
+@router.post("/memory/experience")
+async def record_experience_route(
+    body: ExperienceCreateRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    from jarvis.memory.experience import experience_engine
+
+    return await experience_engine.record(
+        kind=body.kind,
+        subject=body.subject,
+        summary=body.summary,
+        outcome=body.outcome,
+        user_id=principal.user_id,
+        organization_id=principal.organization_id,
+        project_id=body.project_id,
+    )
+
+
+class SnapshotCreateRequest(BaseModel):
+    label: str = Field(default="Manual Checkpoint", min_length=1, max_length=200)
+    project_id: str | None = None
+
+
+@router.get("/memory/snapshots")
+async def list_snapshots_route(
+    project_id: str | None = None,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    from jarvis.memory.time_travel import time_travel_memory
+
+    if principal.user_id is None:
+        raise HTTPException(status_code=400, detail="Authenticated user required")
+    items = await time_travel_memory.list_snapshots(
+        user_id=principal.user_id,
+        organization_id=principal.organization_id,
+        project_id=project_id,
+    )
+    return {"count": len(items), "snapshots": items}
+
+
+@router.post("/memory/snapshots")
+async def create_snapshot_route(
+    body: SnapshotCreateRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    from jarvis.memory.time_travel import time_travel_memory
+
+    if principal.user_id is None:
+        raise HTTPException(status_code=400, detail="Authenticated user required")
+    return await time_travel_memory.create_snapshot(
+        user_id=principal.user_id,
+        organization_id=principal.organization_id,
+        project_id=body.project_id,
+        label=body.label,
+    )
+
+
+@router.post("/memory/snapshots/{snapshot_id}/restore")
+async def restore_snapshot_route(
+    snapshot_id: str,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    from jarvis.memory.time_travel import time_travel_memory
+
+    if principal.user_id is None:
+        raise HTTPException(status_code=400, detail="Authenticated user required")
+    try:
+        return await time_travel_memory.restore_snapshot(
+            snapshot_id, user_id=principal.user_id, memory_manager=_get_memory()
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+class DigitalTwinUpdateRequest(BaseModel):
+    opt_in_enabled: bool | None = None
+    display_name: str | None = None
+    working_hours: dict | None = None
+    communication_preferences: dict | None = None
+    coding_conventions: dict | None = None
+    routines: list[dict] | None = None
+
+
+@router.get("/memory/digital-twin")
+async def get_digital_twin_route(principal: AuthPrincipal = Depends(get_current_principal)):
+    from jarvis.memory.digital_twin import digital_twin_service
+
+    if principal.user_id is None:
+        raise HTTPException(status_code=400, detail="Authenticated user required")
+    return await digital_twin_service.get_profile(user_id=principal.user_id)
+
+
+@router.put("/memory/digital-twin")
+async def update_digital_twin_route(
+    body: DigitalTwinUpdateRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    from jarvis.memory.digital_twin import digital_twin_service
+
+    if principal.user_id is None:
+        raise HTTPException(status_code=400, detail="Authenticated user required")
+    return await digital_twin_service.upsert_profile(
+        user_id=principal.user_id,
+        organization_id=principal.organization_id,
+        opt_in_enabled=body.opt_in_enabled,
+        display_name=body.display_name,
+        working_hours=body.working_hours,
+        communication_preferences=body.communication_preferences,
+        coding_conventions=body.coding_conventions,
+        routines=body.routines,
+    )
+
+
+@router.delete("/memory/digital-twin")
+async def delete_digital_twin_route(principal: AuthPrincipal = Depends(get_current_principal)):
+    from jarvis.memory.digital_twin import digital_twin_service
+
+    if principal.user_id is None:
+        raise HTTPException(status_code=400, detail="Authenticated user required")
+    deleted = await digital_twin_service.delete_profile(user_id=principal.user_id)
+    return {"deleted": deleted}

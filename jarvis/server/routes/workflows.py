@@ -155,9 +155,20 @@ async def execute_plan_route(
     ):
         raise HTTPException(409, "Approval does not match the saved workflow task")
     try:
+        if plan.status == "paused" or plan.metadata.get("paused"):
+            plan.metadata.pop("paused", None)
+            plan.status = "pending"
+            await save_plan(plan)
         return (await get_brain().execute_workflow(plan, principal)).plan
     except WorkflowBusy as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/plans/{plan_id}/pause")
+async def pause_plan_route(plan_id: str, principal: AuthPrincipal = Depends(get_current_principal)):
+    plan = await authorized_plan(plan_id, principal)
+    paused = await get_brain()._orchestrator.pause(plan)
+    return paused.to_dict()
 
 
 @router.post("/workflows/{plan_id}/cancel")

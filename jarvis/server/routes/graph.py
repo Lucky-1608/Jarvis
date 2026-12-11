@@ -1,24 +1,21 @@
-"""Jarvis OS — Knowledge Graph API routes."""
+"""Jarvis OS — Authenticated Knowledge Graph API routes."""
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-router = APIRouter(prefix="/api/graph", tags=["graph"])
+from jarvis.server.auth import AuthPrincipal, get_current_principal
+from jarvis.server.dependencies import get_brain
 
-# Reference to brain — set during app startup
-_brain = None
-
-
-def set_brain(brain):
-    global _brain
-    _brain = brain
+router = APIRouter(prefix="/graph", tags=["Knowledge Graph"])
 
 
 def _get_graph(project_name: str):
-    if not _brain or not hasattr(_brain, '_graph_registry') or not _brain._graph_registry:
+    brain = get_brain()
+    registry = getattr(brain, "_graph_registry", None)
+    if not registry:
         raise HTTPException(status_code=503, detail="Knowledge graph registry not available")
-    graph = _brain._graph_registry.get_graph(project_name)
+    graph = registry.get_graph(project_name)
     if not graph:
         raise HTTPException(status_code=404, detail=f"Project '{project_name}' not found")
     return graph
@@ -30,21 +27,30 @@ class BuildRequest(BaseModel):
 
 
 @router.post("/build")
-async def build_graph(req: BuildRequest):
+async def build_graph(req: BuildRequest, principal: AuthPrincipal = Depends(get_current_principal)):
     graph = _get_graph(req.project_name)
     result = await graph.build(req.directory)
     return {"status": "ok", **result}
 
 
 @router.get("/query")
-async def query_graph(project_name: str = Query(...), q: str = Query(...), limit: int = Query(10)):
+async def query_graph(
+    project_name: str = Query(...),
+    q: str = Query(...),
+    limit: int = Query(10, ge=1, le=100),
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
     graph = _get_graph(project_name)
     results = graph.search_entities(q, limit=limit)
     return {"query": q, "results": results}
 
 
 @router.get("/explain/{entity}")
-async def explain_entity(entity: str, project_name: str = Query(...)):
+async def explain_entity(
+    entity: str,
+    project_name: str = Query(...),
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
     graph = _get_graph(project_name)
     result = graph.explain(entity)
     if not result:
@@ -53,7 +59,12 @@ async def explain_entity(entity: str, project_name: str = Query(...)):
 
 
 @router.get("/path")
-async def find_path(project_name: str = Query(...), source: str = Query(...), target: str = Query(...)):
+async def find_path(
+    project_name: str = Query(...),
+    source: str = Query(...),
+    target: str = Query(...),
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
     graph = _get_graph(project_name)
     result = graph.find_path(source, target)
     if not result:
@@ -62,7 +73,10 @@ async def find_path(project_name: str = Query(...), source: str = Query(...), ta
 
 
 @router.get("/stats")
-async def graph_stats(project_name: str = Query(...)):
+async def graph_stats(
+    project_name: str = Query(...),
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
     graph = _get_graph(project_name)
     return graph.get_stats()
 
@@ -73,27 +87,25 @@ class AddProjectRequest(BaseModel):
 
 
 @router.post("/project")
-async def add_project(req: AddProjectRequest):
-    if not _brain or not hasattr(_brain, '_graph_registry') or not _brain._graph_registry:
+async def add_project(req: AddProjectRequest, principal: AuthPrincipal = Depends(get_current_principal)):
+    brain = get_brain()
+    registry = getattr(brain, "_graph_registry", None)
+    if not registry:
         raise HTTPException(status_code=503, detail="Knowledge graph registry not available")
-    await _brain._graph_registry.add_project(req.project_name, req.directory)
+    await registry.add_project(req.project_name, req.directory)
     return {"status": "ok", "project_name": req.project_name}
 
 
 @router.get("/projects")
-async def list_projects():
-    if not _brain or not hasattr(_brain, '_graph_registry') or not _brain._graph_registry:
-        raise HTTPException(status_code=503, detail="Knowledge graph registry not available")
-
-    # Try multiple ways to get projects depending on registry implementation
-    registry = _brain._graph_registry
-    if hasattr(registry, 'list_projects'):
+async def list_projects(principal: AuthPrincipal = Depends(get_current_principal)):
+    brain = get_brain()
+    registry = getattr(brain, "_graph_registry", None)
+    if not registry:
+        return {"projects": []}
+    if hasattr(registry, "list_projects"):
         projects = registry.list_projects()
-    elif hasattr(registry, 'projects'):
+    elif hasattr(registry, "projects"):
         projects = list(registry.projects.keys())
-    elif hasattr(registry, '_projects'):
-        projects = list(registry._projects.keys())
     else:
         projects = []
-
     return {"projects": projects}

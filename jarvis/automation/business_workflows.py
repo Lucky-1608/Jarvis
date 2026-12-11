@@ -126,6 +126,68 @@ class BusinessWorkflowEngine:
             res = await db.execute(stmt)
             return [self._wf_dict(w) for w in res.scalars().all()]
 
+    async def update_workflow_version(
+        self,
+        workflow_id: str,
+        *,
+        definition: dict[str, Any],
+        description: str | None = None,
+        principal: AuthPrincipal,
+    ) -> dict[str, Any]:
+        """Increment workflow version while retaining previous definition snapshot in history."""
+        async with db_core.AsyncSessionLocal() as db:
+            wf = await db.get(BusinessWorkflow, workflow_id)
+            if wf is None:
+                raise KeyError(f"Business workflow '{workflow_id}' not found")
+            if not principal.is_admin and wf.organization_id not in (None, principal.organization_id):
+                raise PermissionError("Workflow belongs to a different organization")
+            current_def = dict(wf.definition or {})
+            history = list(current_def.get("_history") or [])
+            history.append(
+                {
+                    "version": wf.version,
+                    "steps": current_def.get("steps", []),
+                    "archived_at": datetime.now(UTC).isoformat(),
+                }
+            )
+            new_def = {**definition, "_history": history[-10:]}
+            wf.definition = new_def
+            wf.version = int(wf.version or 1) + 1
+            if description is not None:
+                wf.description = description
+            await db.commit()
+            return self._wf_dict(wf)
+
+    async def rollback_workflow(
+        self,
+        workflow_id: str,
+        *,
+        target_version: int | None = None,
+        principal: AuthPrincipal,
+    ) -> dict[str, Any]:
+        """Roll back workflow definition to the previous or target archived version."""
+        async with db_core.AsyncSessionLocal() as db:
+            wf = await db.get(BusinessWorkflow, workflow_id)
+            if wf is None:
+                raise KeyError(f"Business workflow '{workflow_id}' not found")
+            if not principal.is_admin and wf.organization_id not in (None, principal.organization_id):
+                raise PermissionError("Workflow belongs to a different organization")
+            current_def = dict(wf.definition or {})
+            history = list(current_def.get("_history") or [])
+            if not history:
+                raise ValueError("No previous workflow version available for rollback")
+            chosen = (
+                next((h for h in history if h.get("version") == target_version), None)
+                if target_version is not None
+                else history[-1]
+            )
+            if chosen is None:
+                raise KeyError(f"Version {target_version} not found in workflow history")
+            wf.definition = {"steps": chosen.get("steps", []), "_history": history}
+            wf.version = int(wf.version or 1) + 1
+            await db.commit()
+            return self._wf_dict(wf)
+
     async def run_workflow(
         self,
         workflow_id: str,

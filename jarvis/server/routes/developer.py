@@ -141,3 +141,64 @@ async def inspect_github_pr(
         return await engine.inspect_github_pr(body.repo, body.pr_number)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"GitHub PR inspection failed: {exc}") from exc
+
+
+class WorktreeCreateRequest(BaseModel):
+    name: str | None = None
+
+
+class RunTestsRequest(BaseModel):
+    test_target: str = "tests"
+
+
+class PreparePRRequest(BaseModel):
+    title: str = Field(..., min_length=3, max_length=200)
+    base_branch: str = "main"
+
+
+@router.get("/worktrees")
+async def list_worktrees(principal: AuthPrincipal = Depends(get_current_principal)):
+    from jarvis.engineering.worktree import worktree_manager
+
+    trees = worktree_manager.list_worktrees()
+    return {"count": len(trees), "worktrees": trees}
+
+
+@router.post("/worktrees")
+async def create_worktree(
+    body: WorktreeCreateRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    from jarvis.engineering.worktree import worktree_manager
+
+    if not principal.is_admin:
+        raise HTTPException(status_code=403, detail="Admin role required to create git worktrees")
+    try:
+        return worktree_manager.create_worktree(body.name)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/test-run")
+async def run_tests_route(
+    body: RunTestsRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    from jarvis.engineering.worktree import worktree_manager
+
+    if not principal.is_admin:
+        raise HTTPException(status_code=403, detail="Admin role required to execute tests")
+    try:
+        return worktree_manager.run_tests(body.test_target)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/pr/prepare")
+async def prepare_pr_route(
+    body: PreparePRRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    from jarvis.engineering.worktree import worktree_manager
+
+    return worktree_manager.prepare_pr_summary(title=body.title, base_branch=body.base_branch)

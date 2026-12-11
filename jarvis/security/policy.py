@@ -45,8 +45,15 @@ PUBLIC_DEMO_PROHIBITED_TOOLS: frozenset[str] = frozenset(
         "desktop_mouse_move",
         "desktop_mouse_click",
         "desktop_keyboard_type",
+        "desktop_type_stream",
         "desktop_keyboard_hotkey",
         "desktop_window_manager",
+        "desktop_launch_app",
+        "desktop_close_app",
+        "desktop_scroll",
+        "desktop_drag_drop",
+        "desktop_screen_capture",
+        "desktop_uia_inspect",
         "desktop_show_notification",
         "mobile_tap",
         "mobile_type",
@@ -104,8 +111,15 @@ DETERMINISTIC_RISK_OVERRIDES: dict[str, RiskLevel] = {
     "desktop_mouse_move": RiskLevel.MEDIUM,
     "desktop_mouse_click": RiskLevel.MEDIUM,
     "desktop_keyboard_type": RiskLevel.MEDIUM,
+    "desktop_type_stream": RiskLevel.MEDIUM,
     "desktop_keyboard_hotkey": RiskLevel.MEDIUM,
     "desktop_window_manager": RiskLevel.MEDIUM,
+    "desktop_launch_app": RiskLevel.MEDIUM,
+    "desktop_close_app": RiskLevel.HIGH,
+    "desktop_scroll": RiskLevel.MEDIUM,
+    "desktop_drag_drop": RiskLevel.MEDIUM,
+    "desktop_screen_capture": RiskLevel.MEDIUM,
+    "desktop_uia_inspect": RiskLevel.LOW,
     "browser_navigate": RiskLevel.MEDIUM,
     "browser_click": RiskLevel.MEDIUM,
     "browser_fill": RiskLevel.MEDIUM,
@@ -150,14 +164,62 @@ class PolicyEngine:
         self._global_autonomous_paused: bool = False
         self._revoked_tools: set[str] = set()
         self._cancelled_plans: set[str] = set()
+        self._emergency_hooks: list[Any] = []
+        self._load_emergency_state()
+
+    def _state_file(self):
+        from pathlib import Path
+        from jarvis.config.settings import PROJECT_ROOT
+        return Path(PROJECT_ROOT) / "data" / "emergency_state.json"
+
+    def _load_emergency_state(self) -> None:
+        import json
+        try:
+            path = self._state_file()
+            if path.is_file():
+                data = json.loads(path.read_text(encoding="utf-8"))
+                self._global_autonomous_paused = bool(data.get("global_autonomous_paused", False))
+                self._revoked_tools = set(data.get("revoked_tools") or [])
+        except Exception:
+            pass
+
+    def _persist_emergency_state(self) -> None:
+        import json
+        try:
+            path = self._state_file()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                json.dumps(
+                    {
+                        "global_autonomous_paused": self._global_autonomous_paused,
+                        "revoked_tools": sorted(self._revoked_tools),
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+
+    def register_emergency_stop_hook(self, callback: Any) -> None:
+        """Register a synchronous hook called immediately when global emergency stop triggers."""
+        if callback not in self._emergency_hooks:
+            self._emergency_hooks.append(callback)
 
     # -- Emergency Controls -------------------------------------------------
 
     def pause_autonomous_execution(self) -> None:
         self._global_autonomous_paused = True
+        self._persist_emergency_state()
+        for hook in list(self._emergency_hooks):
+            try:
+                hook()
+            except Exception as exc:
+                logger.warning("policy.emergency_hook_failed", error=str(exc))
 
     def resume_autonomous_execution(self) -> None:
         self._global_autonomous_paused = False
+        self._persist_emergency_state()
 
     @property
     def is_paused(self) -> bool:
@@ -165,9 +227,11 @@ class PolicyEngine:
 
     def revoke_tool(self, tool_name: str) -> None:
         self._revoked_tools.add(tool_name)
+        self._persist_emergency_state()
 
     def restore_tool(self, tool_name: str) -> None:
         self._revoked_tools.discard(tool_name)
+        self._persist_emergency_state()
 
     def cancel_plan(self, plan_id: str) -> None:
         self._cancelled_plans.add(plan_id)

@@ -187,6 +187,8 @@ class ExecutionPlan:
     def compute_status(self) -> str:
         if self.has_cancelled or self.metadata.get("cancelled"):
             return "cancelled"
+        if self.metadata.get("paused"):
+            return "paused"
         if self.has_awaiting_approval:
             return "awaiting_approval"
         if self.has_failures:

@@ -168,3 +168,83 @@ async def get_personal_briefing(principal: AuthPrincipal = Depends(get_current_p
         user_id=principal.user_id,
         is_admin=principal.is_admin,
     )
+
+
+class HabitCreateRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=160)
+    cadence: str = Field(default="daily", pattern="^(daily|weekly|monthly)$")
+
+
+class SubscriptionCreateRequest(BaseModel):
+    vendor: str = Field(..., min_length=1, max_length=120)
+    monthly_cost_usd: float = Field(..., ge=0.0)
+    renewal_date: str = ""
+    category: str = "software"
+
+
+class InvoiceCreateRequest(BaseModel):
+    vendor: str = Field(..., min_length=1, max_length=120)
+    amount_usd: float = Field(..., ge=0.0)
+    due_date: str = ""
+    status: str = Field(default="pending", pattern="^(pending|paid|overdue)$")
+
+
+class MeetingExtractRequest(BaseModel):
+    transcript: str = Field(..., min_length=5, max_length=50_000)
+
+
+@router.get("/trackers")
+async def get_personal_trackers(principal: AuthPrincipal = Depends(get_current_principal)):
+    from jarvis.personal.trackers import personal_trackers
+
+    return personal_trackers.get_dashboard(user_id=principal.user_id or 1)
+
+
+@router.post("/habits")
+async def create_habit(body: HabitCreateRequest, principal: AuthPrincipal = Depends(get_current_principal)):
+    from jarvis.personal.trackers import personal_trackers
+
+    return personal_trackers.add_habit(user_id=principal.user_id or 1, name=body.name, cadence=body.cadence)
+
+
+@router.post("/habits/{habit_id}/complete")
+async def complete_habit(habit_id: str, principal: AuthPrincipal = Depends(get_current_principal)):
+    from jarvis.personal.trackers import personal_trackers
+
+    try:
+        return personal_trackers.complete_habit(user_id=principal.user_id or 1, habit_id=habit_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/subscriptions")
+async def add_subscription(body: SubscriptionCreateRequest, principal: AuthPrincipal = Depends(get_current_principal)):
+    from jarvis.personal.trackers import personal_trackers
+
+    return personal_trackers.add_subscription(
+        user_id=principal.user_id or 1,
+        vendor=body.vendor,
+        monthly_cost_usd=body.monthly_cost_usd,
+        renewal_date=body.renewal_date,
+        category=body.category,
+    )
+
+
+@router.post("/invoices")
+async def add_invoice(body: InvoiceCreateRequest, principal: AuthPrincipal = Depends(get_current_principal)):
+    from jarvis.personal.trackers import personal_trackers
+
+    return personal_trackers.add_invoice(
+        user_id=principal.user_id or 1,
+        vendor=body.vendor,
+        amount_usd=body.amount_usd,
+        due_date=body.due_date,
+        status=body.status,
+    )
+
+
+@router.post("/meetings/extract")
+async def extract_meeting_actions(body: MeetingExtractRequest, principal: AuthPrincipal = Depends(get_current_principal)):
+    from jarvis.personal.trackers import personal_trackers
+
+    return personal_trackers.extract_meeting_actions(body.transcript)

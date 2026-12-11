@@ -80,3 +80,105 @@ async def automation_dashboard(
     principal: AuthPrincipal = Depends(require_roles("employee", "manager", "admin", "user")),
 ):
     return await business_workflow_engine.dashboard_summary(principal=principal)
+
+
+class UpdateWorkflowRequest(BaseModel):
+    definition: dict[str, Any]
+    description: str | None = None
+
+
+class RollbackWorkflowRequest(BaseModel):
+    target_version: int | None = None
+
+
+@router.put("/workflows/{workflow_id}")
+async def update_business_workflow(
+    workflow_id: str,
+    body: UpdateWorkflowRequest,
+    principal: AuthPrincipal = Depends(require_roles("manager", "admin")),
+):
+    try:
+        return await business_workflow_engine.update_workflow_version(
+            workflow_id,
+            definition=body.definition,
+            description=body.description,
+            principal=principal,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+@router.post("/workflows/{workflow_id}/rollback")
+async def rollback_business_workflow(
+    workflow_id: str,
+    body: RollbackWorkflowRequest | None = None,
+    principal: AuthPrincipal = Depends(require_roles("manager", "admin")),
+):
+    try:
+        return await business_workflow_engine.rollback_workflow(
+            workflow_id,
+            target_version=body.target_version if body else None,
+            principal=principal,
+        )
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+class CreateWatcherRequest(BaseModel):
+    kind: str = Field(..., pattern="^(file|repo|website|api|cert)$")
+    target: str = Field(..., min_length=1, max_length=512)
+    label: str = ""
+    interval_seconds: int = Field(default=300, ge=15, le=86400)
+
+
+@router.get("/watchers")
+async def list_watchers(principal: AuthPrincipal = Depends(get_current_principal)):
+    from jarvis.automation.watchers import watchers_service
+
+    items = watchers_service.list_watchers()
+    return {"count": len(items), "watchers": items}
+
+
+@router.post("/watchers")
+async def create_watcher(
+    body: CreateWatcherRequest,
+    principal: AuthPrincipal = Depends(require_roles("manager", "admin", "user")),
+):
+    from jarvis.automation.watchers import watchers_service
+
+    try:
+        return watchers_service.register(
+            kind=body.kind,
+            target=body.target,
+            label=body.label,
+            interval_seconds=body.interval_seconds,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/watchers/{watcher_id}/check")
+async def check_watcher(
+    watcher_id: str,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    from jarvis.automation.watchers import watchers_service
+
+    try:
+        return await watchers_service.check_watcher(watcher_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.delete("/watchers/{watcher_id}")
+async def delete_watcher(
+    watcher_id: str,
+    principal: AuthPrincipal = Depends(require_roles("manager", "admin", "user")),
+):
+    from jarvis.automation.watchers import watchers_service
+
+    return {"deleted": watchers_service.delete_watcher(watcher_id)}

@@ -47,13 +47,16 @@ from jarvis.server.routes import (
     automation as automation_routes,
     chat,
     developer,
+    graph,
     health,
     hud,
     memory,
     models as model_routes,
     multimodal,
     oauth,
+    observability,
     personal,
+    plugins,
     reminders,
     research,
     settings,
@@ -66,6 +69,7 @@ from jarvis.server.routes import (
     whatsapp,
     workflows,
     companion,
+    desktop,
     updates,
 )
 
@@ -349,6 +353,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_routes.router, prefix="/api", tags=["Auth"])
     app.include_router(chat.router, prefix="/api", tags=["Chat"])
     app.include_router(memory.router, prefix="/api", tags=["Memory"])
+    app.include_router(graph.router, prefix="/api", tags=["Knowledge Graph"])
     app.include_router(model_routes.router, prefix="/api", tags=["Models"])
     app.include_router(personal.router, prefix="/api", tags=["Personal Assistant"])
     app.include_router(research.router, prefix="/api", tags=["Research Lab"])
@@ -369,9 +374,12 @@ def create_app() -> FastAPI:
     app.include_router(telegram.router, prefix="/api", tags=["Telegram"])
     app.include_router(reminders.router, prefix="/api", tags=["Reminders"])
     app.include_router(companion.router, prefix="/api", tags=["Companion"])
+    app.include_router(desktop.router, prefix="/api", tags=["Desktop Control"])
     app.include_router(oauth.router, prefix="/api/oauth", tags=["OAuth"])
     app.include_router(settings.router, prefix="/api/settings", tags=["Settings"])
     app.include_router(updates.router, prefix="/api", tags=["Updates"])
+    app.include_router(plugins.router, prefix="/api", tags=["Plugins & Integrations"])
+    app.include_router(observability.router, prefix="/api", tags=["Observability"])
 
     @app.get("/", tags=["Root"])
     async def root():

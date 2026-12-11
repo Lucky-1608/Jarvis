@@ -62,6 +62,12 @@ class AgentDefinition:
     max_iterations: int = 4
     memory_scope: str = "user"  # user | project | org | session | none
     error_policy: str = "fail_closed"  # fail_closed | retry_once | escalate
+    retry_policy: dict[str, Any] = field(
+        default_factory=lambda: {"max_retries": 1, "backoff_base_s": 0.4, "retryable_errors": ["TimeoutError", "ConnectionError"]}
+    )
+    supports_cancellation: bool = True
+    verification_strategy: str = "evidence_and_schema_check"
+    safety_notice: str = ""
     evaluation_criteria: list[str] = field(
         default_factory=lambda: ["grounded_in_evidence", "respects_policy", "answers_task"]
     )
@@ -82,6 +88,10 @@ class AgentDefinition:
             "max_iterations": self.max_iterations,
             "memory_scope": self.memory_scope,
             "error_policy": self.error_policy,
+            "retry_policy": dict(self.retry_policy),
+            "supports_cancellation": self.supports_cancellation,
+            "verification_strategy": self.verification_strategy,
+            "safety_notice": self.safety_notice,
             "evaluation_criteria": list(self.evaluation_criteria),
             "logical_roles": list(self.logical_roles),
             "input_schema": self.input_schema,
@@ -117,6 +127,9 @@ class SubAgent:
     token_budget: int = 4096
     memory_scope: str = "user"
     logical_roles: list[str] = []
+    required_permissions: list[str] = []
+    verification_strategy: str = "evidence_and_schema_check"
+    safety_notice: str = ""
 
     def __init__(
         self,
@@ -143,11 +156,14 @@ class SubAgent:
             system_instructions=self.persona,
             capabilities=list(self.capabilities) or [make_agent_id(self.name).replace("spec_", "")],
             allowed_tools=[t.name for t in self._tools],
+            required_permissions=list(self.required_permissions),
             model_tier=self.model_tier,
             timeout_s=self.timeout_s,
             token_budget=self.token_budget,
             max_iterations=self.max_iterations,
             memory_scope=self.memory_scope,
+            verification_strategy=self.verification_strategy,
+            safety_notice=self.safety_notice,
             logical_roles=list(self.logical_roles),
         )
 

@@ -14,13 +14,96 @@ that manages the entire conversational voice loop.
 from __future__ import annotations
 
 import asyncio
+from enum import Enum
 from typing import Any
 
 import structlog
 
-from jarvis.events.bus import get_event_bus
+from jarvis.events.bus import Event, get_event_bus
 
 logger = structlog.get_logger(__name__)
+
+
+class VoiceState(str, Enum):
+    IDLE = "idle"
+    LISTENING = "listening"
+    TRANSCRIBING = "transcribing"
+    PROCESSING = "processing"
+    EXECUTING = "executing"
+    SPEAKING = "speaking"
+    ERROR = "error"
+
+
+class VoiceStateMachine:
+    """Explicit state machine managing voice session transitions, barge-in, and recovery."""
+
+    _VALID_TRANSITIONS: dict[VoiceState, set[VoiceState]] = {
+        VoiceState.IDLE: {VoiceState.LISTENING, VoiceState.PROCESSING, VoiceState.SPEAKING, VoiceState.ERROR},
+        VoiceState.LISTENING: {VoiceState.TRANSCRIBING, VoiceState.IDLE, VoiceState.ERROR},
+        VoiceState.TRANSCRIBING: {VoiceState.PROCESSING, VoiceState.IDLE, VoiceState.ERROR},
+        VoiceState.PROCESSING: {VoiceState.EXECUTING, VoiceState.SPEAKING, VoiceState.IDLE, VoiceState.ERROR},
+        VoiceState.EXECUTING: {VoiceState.SPEAKING, VoiceState.IDLE, VoiceState.ERROR},
+        VoiceState.SPEAKING: {VoiceState.IDLE, VoiceState.LISTENING, VoiceState.ERROR},
+        VoiceState.ERROR: {VoiceState.IDLE},
+    }
+
+    def __init__(self) -> None:
+        self.state: VoiceState = VoiceState.IDLE
+        self.last_error: str | None = None
+        self.selected_input_device: int | None = None
+        self.selected_output_device: int | None = None
+        self.interrupted: bool = False
+
+    def transition(self, target: VoiceState, *, error: str | None = None) -> VoiceState:
+        if target != self.state and target not in self._VALID_TRANSITIONS.get(self.state, set()):
+            # Always allow recovery back to IDLE or ERROR
+            if target not in (VoiceState.IDLE, VoiceState.ERROR):
+                raise ValueError(f"Invalid voice transition: {self.state.value} -> {target.value}")
+        self.state = target
+        self.last_error = error if target == VoiceState.ERROR else None
+        if target != VoiceState.SPEAKING:
+            self.interrupted = False
+        return self.state
+
+    def cancel_to_idle(self) -> VoiceState:
+        self.interrupted = True
+        self.state = VoiceState.IDLE
+        self.last_error = None
+        return self.state
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "state": self.state.value,
+            "last_error": self.last_error,
+            "selected_input_device": self.selected_input_device,
+            "selected_output_device": self.selected_output_device,
+            "interrupted": self.interrupted,
+        }
+
+
+def list_audio_devices() -> dict[str, Any]:
+    """Enumerate local audio input/output devices cleanly without crashing if sounddevice is absent."""
+    try:
+        import sounddevice as sd
+
+        devices = sd.query_devices()
+        inputs = []
+        outputs = []
+        for idx, d in enumerate(devices):
+            entry = {
+                "index": idx,
+                "name": str(d.get("name", f"Device {idx}")),
+                "max_input_channels": int(d.get("max_input_channels", 0)),
+                "max_output_channels": int(d.get("max_output_channels", 0)),
+                "default_samplerate": float(d.get("default_samplerate", 16000.0)),
+            }
+            if entry["max_input_channels"] > 0:
+                inputs.append(entry)
+            if entry["max_output_channels"] > 0:
+                outputs.append(entry)
+        return {"available": True, "inputs": inputs, "outputs": outputs}
+    except Exception as exc:
+        return {"available": False, "inputs": [], "outputs": [], "error": str(exc)}
 
 
 class VoiceAssistant:
@@ -37,6 +120,8 @@ class VoiceAssistant:
         self._bus = get_event_bus()
         self._active = False
         self._mode = "push_to_talk"  # Default mode
+        self.state_machine = VoiceStateMachine()
+        self._speak_task: asyncio.Task | None = None
 
         # Lazy-loaded components
         self._brain = None
@@ -44,6 +129,16 @@ class VoiceAssistant:
         self._tts = None
         self._recorder = None
         self._wake_word = None
+
+    async def _set_state(self, target: VoiceState, *, error: str | None = None) -> None:
+        self.state_machine.transition(target, error=error)
+        await self._bus.publish(
+            Event(
+                type="voice.state_changed",
+                data=self.state_machine.to_dict(),
+                source="voice_assistant",
+            )
+        )
 
     async def _ensure_components(self) -> None:
         """Lazily initialize all voice components."""
@@ -68,43 +163,58 @@ class VoiceAssistant:
 
     async def listen_and_respond(self) -> dict[str, Any]:
         """
-        Single interaction cycle: record → transcribe → process → speak.
-
-        Returns a dict with the transcribed text and Jarvis's response.
+        Single interaction cycle: Idle -> Listening -> Transcribing -> Processing -> Speaking -> Idle.
         """
         await self._ensure_components()
 
-        # 1. Record audio
-        logger.info("voice_assistant.listening")
-        audio = await self._recorder.record_until_silence(
-            silence_threshold=0.01,
-            silence_duration=1.5,
-            max_duration=30.0,
-        )
+        try:
+            await self._set_state(VoiceState.LISTENING)
+            logger.info("voice_assistant.listening")
+            audio = await self._recorder.record_until_silence(
+                silence_threshold=0.01,
+                silence_duration=1.5,
+                max_duration=30.0,
+            )
 
-        if not audio or len(audio) < 16000:  # Less than 1 second
-            return {"text": "", "response": "", "error": "No speech detected"}
+            if not audio or len(audio) < 16000:  # Less than 1 second
+                await self._set_state(VoiceState.IDLE)
+                return {"text": "", "response": "", "error": "No speech detected"}
 
-        # 2. Transcribe
-        text = await self._stt.transcribe_bytes(audio)
-        if not text or not text.strip():
-            return {"text": "", "response": "", "error": "Could not understand audio"}
+            await self._set_state(VoiceState.TRANSCRIBING)
+            text = await self._stt.transcribe_bytes(audio)
+            if not text or not text.strip():
+                await self._set_state(VoiceState.IDLE)
+                return {"text": "", "response": "", "error": "Could not understand audio"}
 
-        logger.info("voice_assistant.heard", text=text)
+            logger.info("voice_assistant.heard", text=text)
 
-        # 3. Process with brain
-        result = await self._brain.process(text, channel="voice")
+            await self._set_state(VoiceState.PROCESSING)
+            result = await self._brain.process(text, channel="voice")
+            if result.plan:
+                await self._set_state(VoiceState.EXECUTING)
 
-        # 4. Speak the response
-        await self._tts.speak(result.content)
+            await self._set_state(VoiceState.SPEAKING)
+            self._speak_task = asyncio.create_task(self._tts.speak(result.content))
+            try:
+                await self._speak_task
+            except asyncio.CancelledError:
+                logger.info("voice_assistant.speech_interrupted")
+            finally:
+                self._speak_task = None
 
-        return {
-            "text": text,
-            "response": result.content,
-            "provider": result.provider,
-            "model": result.model,
-            "latency_ms": round(result.latency_ms, 1),
-        }
+            await self._set_state(VoiceState.IDLE)
+            return {
+                "text": text,
+                "response": result.content,
+                "provider": result.provider,
+                "model": result.model,
+                "latency_ms": round(result.latency_ms, 1),
+                "voice_state": self.state_machine.state.value,
+            }
+        except Exception as exc:
+            await self._set_state(VoiceState.ERROR, error=str(exc))
+            await self._set_state(VoiceState.IDLE)
+            return {"text": "", "response": "", "error": str(exc)}
 
     # -- Wake Word Mode -----------------------------------------------------
 
@@ -207,10 +317,14 @@ class VoiceAssistant:
             self._tts.stop()
         logger.info("voice_assistant.stopped")
 
-    def interrupt(self) -> None:
-        """Interrupt current speech (barge-in)."""
+    def interrupt(self) -> dict[str, Any]:
+        """Interrupt current speech (barge-in) and reset state cleanly to IDLE."""
+        if self._speak_task and not self._speak_task.done():
+            self._speak_task.cancel()
         if self._tts:
             self._tts.stop()
+        self.state_machine.cancel_to_idle()
+        return self.state_machine.to_dict()
 
     @property
     def is_active(self) -> bool:
@@ -226,3 +340,6 @@ class VoiceAssistant:
         if self._brain:
             await self._brain.shutdown()
         logger.info("voice_assistant.shutdown_complete")
+
+
+voice_assistant = VoiceAssistant()

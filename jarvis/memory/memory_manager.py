@@ -21,6 +21,7 @@ import json
 import math
 import time
 import uuid
+from datetime import UTC, datetime, timedelta
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -233,6 +234,8 @@ class MemoryManager:
         organization_id: int | None = None,
         category: str | None = None,
         source_trust: str = "trusted_user",
+        ttl_seconds: int | None = None,
+        supersedes_id: str | None = None,
     ) -> list[str]:
         """Store user-scoped memory with dedup, retention check, and prompt-injection guard."""
         if not content or not content.strip():
@@ -286,9 +289,21 @@ class MemoryManager:
                     continue
 
                 entry_id = uuid.uuid4().hex[:16]
-                db_meta = {**meta, "chunk_index": idx, "total_chunks": len(texts)}
+                db_meta = {
+                    **meta,
+                    "chunk_index": idx,
+                    "total_chunks": len(texts),
+                    "version": int(meta.get("version", 1)),
+                }
+                if supersedes_id:
+                    db_meta["supersedes_id"] = supersedes_id
                 if proj_str is not None:
                     db_meta["project_id"] = proj_str
+                expires_at = (
+                    datetime.now(UTC) + timedelta(seconds=max(1, ttl_seconds))
+                    if ttl_seconds is not None
+                    else None
+                )
 
                 node = MemoryNode(
                     id=entry_id,
@@ -303,6 +318,7 @@ class MemoryManager:
                     metadata_=db_meta,
                     timestamp=time.time(),
                     importance=importance,
+                    expires_at=expires_at,
                     embedding=emb,
                 )
                 session.add(node)
@@ -374,7 +390,14 @@ class MemoryManager:
             rows = res.scalars().all()
 
         scored: list[SearchResult] = []
+        now_dt = datetime.now(UTC)
+        now_ts = time.time()
+        q_lower = query.lower().strip()
         for row in rows:
+            if row.expires_at is not None:
+                exp = row.expires_at.replace(tzinfo=UTC) if row.expires_at.tzinfo is None else row.expires_at
+                if exp <= now_dt:
+                    continue
             emb = row.embedding
             if isinstance(emb, str):
                 try:
@@ -383,8 +406,18 @@ class MemoryManager:
                     emb = None
             vec_sim = self._cosine_similarity(query_vec, list(emb)) if emb is not None else 0.0
             kw_sim = self._keyword_score(query, row.content)
-            # Hybrid score combining semantic vector similarity, lexical overlap & importance
-            combined = 0.65 * vec_sim + 0.30 * kw_sim + 0.05 * float(row.importance or 0.5)
+            phrase_bonus = 0.08 if q_lower and q_lower in row.content.lower() else 0.0
+            age_days = max(0.0, (now_ts - float(row.timestamp or now_ts)) / 86400.0)
+            recency_score = math.exp(-0.03 * age_days)
+            # Hybrid reranked score combining vector similarity, lexical overlap, recency & importance
+            combined = (
+                0.55 * vec_sim
+                + 0.25 * kw_sim
+                + 0.10 * recency_score
+                + 0.10 * float(row.importance or 0.5)
+                + phrase_bonus
+            )
+            combined = min(1.0, combined)
             if combined < min_relevance:
                 continue
             entry = MemoryEntry(
@@ -468,7 +501,10 @@ class MemoryManager:
             if scan.suspicious and scan.severity == "high":
                 raise PermissionError("Memory correction contains instruction-override content")
             node.content = new_content
-            node.metadata_ = {**(node.metadata_ or {}), "corrected_by": user_id}
+            meta = dict(node.metadata_ or {})
+            meta["corrected_by"] = user_id
+            meta["version"] = int(meta.get("version", 1)) + 1
+            node.metadata_ = meta
             node.source_trust = "trusted_user"
             if category and category.lower() in VALID_MEMORY_CATEGORIES:
                 node.category = category.lower()
@@ -515,3 +551,124 @@ class MemoryManager:
             "working_memory_keys": len(self._working_memory),
             "conversation_buffer": len(self._conversation_buffer),
         }
+
+    async def purge_expired(self, *, user_id: int | None = None) -> int:
+        """Delete expired memories whose TTL has elapsed."""
+        now_dt = datetime.now(UTC)
+        async with db_core.AsyncSessionLocal() as session:
+            stmt = select(MemoryNode).where(MemoryNode.expires_at.is_not(None))
+            if user_id is not None:
+                stmt = stmt.where(MemoryNode.user_id == user_id)
+            rows = (await session.scalars(stmt)).all()
+            removed = 0
+            for r in rows:
+                exp = r.expires_at.replace(tzinfo=UTC) if r.expires_at.tzinfo is None else r.expires_at
+                if exp <= now_dt:
+                    await session.delete(r)
+                    removed += 1
+            if removed:
+                await session.commit()
+            return removed
+
+    async def detect_contradictions(
+        self,
+        statement: str,
+        *,
+        user_id: int | None,
+        organization_id: int | None = None,
+        category: str | None = None,
+        project_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Detect existing memories on the same topic that contain conflicting polarity or values."""
+        candidates = await self.search(
+            statement,
+            user_id=user_id,
+            organization_id=organization_id,
+            category=category,
+            project_id=project_id,
+            limit=10,
+            min_relevance=0.25,
+            strict_scope=True,
+        )
+        neg_words = {"not", "never", "no", "dont", "don't", "disabled", "disable", "avoid", "stop"}
+        stmt_tokens = {w.strip(".,!?").lower() for w in statement.split()}
+        stmt_has_neg = bool(stmt_tokens & neg_words)
+        contradictions: list[dict[str, Any]] = []
+        for cand in candidates:
+            if cand.entry.content.strip().lower() == statement.strip().lower():
+                continue
+            cand_tokens = {w.strip(".,!?").lower() for w in cand.entry.content.split()}
+            cand_has_neg = bool(cand_tokens & neg_words)
+            overlap = len((stmt_tokens - neg_words) & (cand_tokens - neg_words))
+            if overlap >= 2 and (stmt_has_neg != cand_has_neg or cand.score >= 0.55):
+                contradictions.append(
+                    {
+                        "memory_id": cand.entry.id,
+                        "existing_content": cand.entry.content,
+                        "category": cand.entry.category,
+                        "similarity": cand.score,
+                        "reason": "Polarity conflict" if stmt_has_neg != cand_has_neg else "Potential conflicting statement on same topic",
+                    }
+                )
+        return contradictions
+
+    async def consolidate_memories(
+        self,
+        *,
+        user_id: int,
+        organization_id: int | None = None,
+        category: str = "episodic",
+        project_id: str | None = None,
+        max_items: int = 20,
+    ) -> dict[str, Any]:
+        """Consolidate older redundant memories in a category into a compressed summary with provenance."""
+        entries = await self.get_recent(
+            limit=max_items,
+            category=category,
+            project_id=project_id,
+            user_id=user_id,
+            organization_id=organization_id,
+        )
+        if len(entries) < 3:
+            return {"consolidated": False, "reason": "Fewer than 3 memories in scope", "count": len(entries)}
+
+        source_ids = [e.id for e in entries]
+        bullets = [f"- {e.content.strip()[:200]}" for e in entries[:12]]
+        summary = f"Consolidated {category} summary ({len(entries)} items):\n" + "\n".join(bullets)
+        new_ids = await self.store(
+            summary,
+            memory_type=MemoryType.SEMANTIC,
+            category=category,
+            importance=0.8,
+            project_id=project_id,
+            user_id=user_id,
+            organization_id=organization_id,
+            metadata={"consolidated_from": source_ids, "compression_ratio": round(len(summary) / max(1, sum(len(e.content) for e in entries)), 3)},
+            chunk=False,
+        )
+        return {"consolidated": True, "summary_ids": new_ids, "source_count": len(source_ids), "source_ids": source_ids}
+
+    async def export_memories(
+        self,
+        *,
+        user_id: int | None,
+        organization_id: int | None = None,
+        project_id: str | None = None,
+        fmt: str = "json",
+        is_admin: bool = False,
+    ) -> dict[str, Any]:
+        """Export scoped user/project memories in JSON or Markdown."""
+        entries = await self.get_recent(
+            limit=200,
+            project_id=project_id,
+            user_id=user_id,
+            organization_id=organization_id,
+            is_admin=is_admin,
+        )
+        items = [e.to_dict() for e in entries]
+        if fmt.lower() == "markdown":
+            lines = ["# Jarvis Scoped Memory Export", ""]
+            for it in items:
+                lines.append(f"- **[{it['category']}]** (`{it['id']}`): {it['content']}")
+            return {"format": "markdown", "count": len(items), "content": "\n".join(lines)}
+        return {"format": "json", "count": len(items), "items": items}

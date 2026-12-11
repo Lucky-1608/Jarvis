@@ -51,6 +51,7 @@ class ProviderCapabilities:
 
     chat: bool = True
     reasoning: bool = True
+    coding: bool = True
     fast: bool = False
     tools: bool = True
     json_mode: bool = True
@@ -163,6 +164,10 @@ class Message:
 
 class ContextWindowError(ConnectionError):
     """Required input and reserved output cannot fit the context window."""
+
+
+class BudgetExceededError(RuntimeError):
+    """Configured daily request cost or token budget ceiling has been reached."""
 
 
 @dataclass

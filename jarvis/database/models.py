@@ -653,3 +653,53 @@ class ProviderUsageRecord(Base):
     success = Column(Boolean, default=True, nullable=False)
     error_code = Column(String(64), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+# ---------------------------------------------------------------------------
+# Experience Engine, Time-Travel Snapshots & Personal Digital Twin
+# ---------------------------------------------------------------------------
+class ExperienceRecord(Base):
+    __tablename__ = "experience_records"
+
+    id = Column(String(64), primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    organization_id = Column(Integer, ForeignKey("organizations.id"), nullable=True, index=True)
+    project_id = Column(String(80), nullable=True, index=True)
+    kind = Column(String(48), nullable=False, index=True)  # outcome|correction|decision|error_pattern|convention
+    subject = Column(String(240), nullable=False)
+    summary = Column(Text, nullable=False)
+    outcome = Column(String(32), default="success", index=True)  # success|failed|partial|corrected
+    agent_id = Column(String(80), nullable=True, index=True)
+    tool_name = Column(String(120), nullable=True, index=True)
+    duration_ms = Column(Float, default=0.0)
+    metadata_ = Column("metadata", JSON, default=dict)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+class MemorySnapshotRecord(Base):
+    __tablename__ = "memory_snapshots"
+
+    id = Column(String(64), primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    organization_id = Column(Integer, ForeignKey("organizations.id"), nullable=True, index=True)
+    project_id = Column(String(80), nullable=True, index=True)
+    label = Column(String(200), nullable=False)
+    version = Column(Integer, default=1, nullable=False)
+    node_count = Column(Integer, default=0, nullable=False)
+    state_payload = Column(JSON, default=dict)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+class DigitalTwinProfile(Base):
+    __tablename__ = "digital_twin_profiles"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), unique=True, nullable=False, index=True)
+    organization_id = Column(Integer, ForeignKey("organizations.id"), nullable=True, index=True)
+    opt_in_enabled = Column(Boolean, default=False, nullable=False)
+    display_name = Column(String(120), default="")
+    working_hours = Column(JSON, default=dict)
+    communication_preferences = Column(JSON, default=dict)
+    coding_conventions = Column(JSON, default=dict)
+    routines = Column(JSON, default=list)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

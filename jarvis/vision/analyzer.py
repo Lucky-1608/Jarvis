@@ -116,6 +116,50 @@ class VisionAnalyzer:
         )
         self._fallback_model = getattr(settings, "vision_model", "gemma4:cloud").strip() or "gemma4:cloud"
 
+    async def inspect_uia_and_ocr(
+        self,
+        *,
+        hwnd: int = 0,
+        image_b64: str | None = None,
+    ) -> dict[str, Any]:
+        """Deterministic accessibility-tree (UIA) + optional local OCR inspection before Vision LLM."""
+        import asyncio
+        from jarvis.automation.desktop.native_engine import native_desktop_engine
+
+        uia_data: dict[str, Any] = {"available": False, "foreground": {}, "focused": {}, "elements": []}
+        if native_desktop_engine.is_available:
+            try:
+                fg = await asyncio.to_thread(native_desktop_engine.get_foreground_info)
+                focused = await asyncio.to_thread(native_desktop_engine.get_focused_element)
+                elems = await asyncio.to_thread(native_desktop_engine.inspect_uia_tree, hwnd, 3)
+                uia_data = {"available": True, "foreground": fg, "focused": focused, "elements": elems}
+            except Exception as exc:
+                uia_data["error"] = str(exc)
+
+        ocr_text = ""
+        ocr_backend = None
+        if image_b64:
+            try:
+                import importlib.util
+                if importlib.util.find_spec("pytesseract") is not None:
+                    import io
+                    import pytesseract
+                    from PIL import Image
+
+                    raw = base64.b64decode(image_b64)
+                    img = Image.open(io.BytesIO(raw))
+                    ocr_text = await asyncio.to_thread(pytesseract.image_to_string, img)
+                    ocr_backend = "pytesseract"
+            except Exception:
+                pass
+
+        return {
+            "uia": uia_data,
+            "ocr_text": ocr_text.strip(),
+            "ocr_backend": ocr_backend,
+            "vision_llm_avoided": bool(uia_data.get("available") and uia_data.get("elements")),
+        }
+
     def _ensure_router(self) -> AIRouter:
         if self._router is None:
             self._router = AIRouter()

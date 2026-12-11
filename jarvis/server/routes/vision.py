@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import base64
 
-from fastapi import APIRouter, File, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Query, UploadFile
 from pydantic import BaseModel, Field
 import structlog
+
+from jarvis.server.auth import AuthPrincipal, get_current_principal
 
 logger = structlog.get_logger(__name__)
 
@@ -57,7 +59,7 @@ class VisionResponse(BaseModel):
 # Endpoints
 # ---------------------------------------------------------------------------
 try:
-    import multipart  # noqa: F401
+    import python_multipart  # noqa: F401
     HAS_MULTIPART = True
 except ImportError:
     HAS_MULTIPART = False
@@ -68,6 +70,7 @@ if HAS_MULTIPART:
     async def analyze_image(
         query: str = Query("Describe what's in this image.", max_length=2_000),
         file: UploadFile = File(...),
+        principal: AuthPrincipal = Depends(get_current_principal),
     ):
         """Upload an image file and analyze it with AI vision."""
         from jarvis.vision.analyzer import VisionAnalyzer
@@ -90,7 +93,10 @@ if HAS_MULTIPART:
             )
 else:
     @router.post("/vision/analyze", response_model=VisionResponse)
-    async def analyze_image(request: AnalyzeImageRequest):
+    async def analyze_image(
+        request: AnalyzeImageRequest,
+        principal: AuthPrincipal = Depends(get_current_principal),
+    ):
         """Analyze base64 image data with AI vision."""
         from jarvis.vision.analyzer import VisionAnalyzer
 
@@ -109,7 +115,10 @@ else:
 
 
 @router.post("/vision/screenshot", response_model=VisionResponse)
-async def analyze_screen(request: AnalyzeRequest | None = None):
+async def analyze_screen(
+    request: AnalyzeRequest | None = None,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
     """Capture the current screen and analyze it."""
     from jarvis.vision.analyzer import VisionAnalyzer
 
@@ -127,8 +136,23 @@ async def analyze_screen(request: AnalyzeRequest | None = None):
         )
 
 
+@router.get("/vision/uia-inspect")
+async def vision_uia_inspect(
+    hwnd: int = 0,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    """Prefer deterministic Win32 UI Automation & local OCR before expensive vision-model calls."""
+    from jarvis.vision.analyzer import VisionAnalyzer
+
+    analyzer = VisionAnalyzer()
+    return await analyzer.inspect_uia_and_ocr(hwnd=hwnd)
+
+
 @router.post("/vision/find", response_model=VisionResponse)
-async def find_element(request: FindElementRequest | None = None):
+async def find_element(
+    request: FindElementRequest | None = None,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
     """Find a specific UI element on screen."""
     from jarvis.vision.analyzer import VisionAnalyzer
 
@@ -147,7 +171,7 @@ async def find_element(request: FindElementRequest | None = None):
 
 
 @router.post("/vision/errors", response_model=VisionResponse)
-async def check_errors():
+async def check_errors(principal: AuthPrincipal = Depends(get_current_principal)):
     """Capture screen and check for error messages."""
     from jarvis.vision.analyzer import VisionAnalyzer
 
@@ -174,7 +198,10 @@ class CompareScenesRequest(BaseModel):
 
 
 @router.post("/vision/track", response_model=VisionResponse)
-async def track_object(request: TrackObjectRequest | None = None):
+async def track_object(
+    request: TrackObjectRequest | None = None,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
     """Continuous background visual tracking is disabled without explicit camera/frame opt-in."""
     from fastapi import HTTPException
 
@@ -190,7 +217,10 @@ async def track_object(request: TrackObjectRequest | None = None):
 
 
 @router.post("/vision/compare", response_model=VisionResponse)
-async def compare_scenes(request: CompareScenesRequest | None = None):
+async def compare_scenes(
+    request: CompareScenesRequest | None = None,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
     """Compare two base64-encoded images using real pixel-level structural diff."""
     import io
     from fastapi import HTTPException

@@ -1,0 +1,200 @@
+"""
+Jarvis OS — Experience Engine.
+
+Persists and analyzes task outcomes, workflow successes/failures, user corrections,
+architectural decisions, recurring errors, tool/agent reliability metrics, and
+project conventions without modifying production code or model weights.
+"""
+
+from __future__ import annotations
+
+import secrets
+from typing import Any
+
+import structlog
+from sqlalchemy import desc, select
+
+from jarvis.database import core as db_core
+from jarvis.database.models import ExperienceRecord
+
+logger = structlog.get_logger(__name__)
+
+
+class ExperienceEngine:
+    """Persistent operational experience repository and planning advisor."""
+
+    async def record(
+        self,
+        *,
+        kind: str,
+        subject: str,
+        summary: str,
+        outcome: str = "success",
+        user_id: int | None = None,
+        organization_id: int | None = None,
+        project_id: str | None = None,
+        agent_id: str | None = None,
+        tool_name: str | None = None,
+        duration_ms: float = 0.0,
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        exp_id = f"exp_{secrets.token_hex(8)}"
+        rec = ExperienceRecord(
+            id=exp_id,
+            user_id=user_id,
+            organization_id=organization_id,
+            project_id=project_id,
+            kind=kind[:48],
+            subject=subject[:240],
+            summary=summary[:4000],
+            outcome=outcome[:32],
+            agent_id=agent_id,
+            tool_name=tool_name,
+            duration_ms=float(duration_ms or 0.0),
+            metadata_=dict(metadata or {}),
+        )
+        async with db_core.AsyncSessionLocal() as db:
+            db.add(rec)
+            await db.commit()
+        return {
+            "id": exp_id,
+            "kind": rec.kind,
+            "subject": rec.subject,
+            "summary": rec.summary,
+            "outcome": rec.outcome,
+            "agent_id": rec.agent_id,
+            "tool_name": rec.tool_name,
+            "project_id": rec.project_id,
+        }
+
+    async def list_experiences(
+        self,
+        *,
+        user_id: int | None = None,
+        organization_id: int | None = None,
+        project_id: str | None = None,
+        kind: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        async with db_core.AsyncSessionLocal() as db:
+            stmt = (
+                select(ExperienceRecord)
+                .order_by(desc(ExperienceRecord.created_at))
+                .limit(min(200, max(1, limit)))
+            )
+            if user_id is not None:
+                stmt = stmt.where(ExperienceRecord.user_id == user_id)
+            if organization_id is not None:
+                stmt = stmt.where(ExperienceRecord.organization_id == organization_id)
+            if project_id is not None:
+                stmt = stmt.where(ExperienceRecord.project_id == project_id)
+            if kind:
+                stmt = stmt.where(ExperienceRecord.kind == kind)
+            rows = (await db.scalars(stmt)).all()
+        return [
+            {
+                "id": r.id,
+                "kind": r.kind,
+                "subject": r.subject,
+                "summary": r.summary,
+                "outcome": r.outcome,
+                "agent_id": r.agent_id,
+                "tool_name": r.tool_name,
+                "project_id": r.project_id,
+                "duration_ms": r.duration_ms,
+                "metadata": r.metadata_ or {},
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in rows
+        ]
+
+    async def summarize_performance(
+        self,
+        *,
+        user_id: int | None = None,
+        organization_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Compute empirical reliability and recurring failure metrics across agents & tools."""
+        async with db_core.AsyncSessionLocal() as db:
+            stmt = select(ExperienceRecord)
+            if user_id is not None:
+                stmt = stmt.where(ExperienceRecord.user_id == user_id)
+            if organization_id is not None:
+                stmt = stmt.where(ExperienceRecord.organization_id == organization_id)
+            rows = (
+                await db.scalars(stmt.order_by(desc(ExperienceRecord.created_at)).limit(500))
+            ).all()
+
+        total = len(rows)
+        successes = sum(1 for r in rows if r.outcome == "success")
+        failures = sum(1 for r in rows if r.outcome == "failed")
+        corrections = sum(1 for r in rows if r.kind == "correction")
+
+        by_tool: dict[str, dict[str, int]] = {}
+        by_agent: dict[str, dict[str, int]] = {}
+        error_counts: dict[str, int] = {}
+
+        for r in rows:
+            if r.tool_name:
+                t = by_tool.setdefault(r.tool_name, {"total": 0, "success": 0, "failed": 0})
+                t["total"] += 1
+                if r.outcome == "success":
+                    t["success"] += 1
+                elif r.outcome == "failed":
+                    t["failed"] += 1
+            if r.agent_id:
+                a = by_agent.setdefault(r.agent_id, {"total": 0, "success": 0, "failed": 0})
+                a["total"] += 1
+                if r.outcome == "success":
+                    a["success"] += 1
+                elif r.outcome == "failed":
+                    a["failed"] += 1
+            if r.outcome == "failed" or r.kind == "error_pattern":
+                error_counts[r.subject] = error_counts.get(r.subject, 0) + 1
+
+        recurring_errors = sorted(
+            [{"pattern": k, "count": v} for k, v in error_counts.items()],
+            key=lambda x: x["count"],
+            reverse=True,
+        )[:10]
+
+        return {
+            "total_records": total,
+            "success_rate": round(successes / total, 4) if total else 0.0,
+            "failures": failures,
+            "user_corrections": corrections,
+            "tool_performance": by_tool,
+            "agent_performance": by_agent,
+            "recurring_errors": recurring_errors,
+        }
+
+    async def get_planning_guidance(
+        self,
+        goal: str,
+        *,
+        user_id: int | None = None,
+        organization_id: int | None = None,
+        project_id: str | None = None,
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
+        """Retrieve relevant historical experiences for planning guidance."""
+        items = await self.list_experiences(
+            user_id=user_id,
+            organization_id=organization_id,
+            project_id=project_id,
+            limit=100,
+        )
+        terms = {w.strip(".,!?").lower() for w in goal.split() if len(w) > 3}
+        scored: list[tuple[int, dict[str, Any]]] = []
+        for item in items:
+            hay = f"{item['subject']} {item['summary']}".lower()
+            overlap = sum(1 for t in terms if t in hay)
+            if item["kind"] in ("correction", "convention"):
+                overlap += 1
+            if overlap > 0:
+                scored.append((overlap, item))
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        return [item for _, item in scored[:limit]]
+
+
+experience_engine = ExperienceEngine()

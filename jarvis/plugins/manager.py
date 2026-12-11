@@ -41,12 +41,18 @@ class PluginManager:
             if ispkg:
                 self.load_plugin(modname)
 
+        from jarvis.plugins.sdk import sync_plugin_manifests_from_package
+
+        sync_plugin_manifests_from_package(self._registry)
         logger.info("plugin_manager.loaded_all", count=len(self._loaded_plugins))
 
     def load_plugin(self, module_name: str) -> None:
         """
         Load a specific plugin by its full module name.
         """
+        from jarvis.plugins.sdk import plugin_sdk
+
+        short_id = module_name.rsplit(".", 1)[-1]
         try:
             module = importlib.import_module(module_name)
 
@@ -55,9 +61,12 @@ class PluginManager:
                 # Call the setup function, passing the registry and bus
                 module.setup(self._registry, self._bus)
                 self._loaded_plugins.append(module_name)
+                plugin_sdk.record_execution(short_id, "load", "success")
                 logger.info("plugin_manager.plugin_loaded", plugin=module_name)
             else:
+                plugin_sdk.record_execution(short_id, "load", "skipped", "No setup() entrypoint")
                 logger.warning("plugin_manager.no_setup_found", plugin=module_name)
 
         except Exception as e:
+            plugin_sdk.record_execution(short_id, "load", "failed", str(e))
             logger.error("plugin_manager.load_failed", plugin=module_name, error=str(e))

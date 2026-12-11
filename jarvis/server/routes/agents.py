@@ -107,7 +107,19 @@ async def list_agent_definitions(principal: AuthPrincipal = Depends(get_current_
 @router.get("/agents/roles")
 async def list_logical_roles(principal: AuthPrincipal = Depends(get_current_principal)):
     roles = team_registry.list_logical_roles()
-    return {"count": len(roles), "roles": roles}
+    return {
+        "count": len(roles),
+        "historical_target_count": sum(1 for r in roles if str(r.get("code", "")).startswith("A")),
+        "roles": roles,
+    }
+
+
+@router.get("/agents/roles/{role_ref}")
+async def resolve_logical_role(role_ref: str, principal: AuthPrincipal = Depends(get_current_principal)):
+    entry = team_registry.resolve_role(role_ref)
+    if entry is None:
+        raise HTTPException(status_code=404, detail=f"Role '{role_ref}' not found")
+    return entry
 
 
 @router.get("/agents/handoffs")

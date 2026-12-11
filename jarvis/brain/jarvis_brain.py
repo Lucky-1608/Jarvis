@@ -66,6 +66,16 @@ COMPOSE_WORKFLOW = ToolMetadata(
 
 
 @dataclass
+class IntentClassification:
+    """Structured intent metadata resolved before planning or direct response."""
+
+    complexity: str  # direct | tool | workflow
+    domain: str = "general"
+    capability: str | None = None
+    requires_tools: bool = False
+
+
+@dataclass
 class JarvisResponse:
     """Complete response from Jarvis for a user request."""
 
@@ -76,6 +86,7 @@ class JarvisResponse:
     model: str = ""
     latency_ms: float = 0.0
     memories_used: int = 0
+    intent: dict[str, Any] | None = None
 
 
 class JarvisBrain:
@@ -400,6 +411,7 @@ class JarvisBrain:
         snapshot = await self._context.snapshot(goal, rich_input, principal)
         selector = ToolSelector(self.router, self.tools)
         selected_tools = await selector.select_tools(goal)
+        intent = self._classify_intent(goal, rich_input, selected_tools)
         relevant_tools = set(selected_tools)
         if selector.needs_workflow(goal, selected_tools):
             tools = [COMPOSE_WORKFLOW.to_openai_schema()]
@@ -409,7 +421,7 @@ class JarvisBrain:
         routing = await self.router.chat(
             snapshot.messages, tools=tools or None, user_id=principal.user_id,
             correlation_id=request.correlation_id, max_tokens=1800,
-            capability="vision" if isinstance(rich_input, list) else None,
+            capability="vision" if isinstance(rich_input, list) else intent.capability,
         )
         calls = [
             function for call in routing.tool_calls or []
@@ -476,6 +488,12 @@ class JarvisBrain:
         self._memory.add_to_conversation("assistant", result.content, scope=snapshot.scope)
         result.latency_ms = (time.perf_counter() - start) * 1000
         result.memories_used = sum(ref.startswith("memory:") for ref in snapshot.references)
+        result.intent = {
+            "complexity": complexity,
+            "domain": intent.domain,
+            "capability": intent.capability,
+            "requires_tools": intent.requires_tools,
+        }
         return result
 
     async def execute_workflow(self, plan: ExecutionPlan, principal: AuthPrincipal, *, snapshot=None,
@@ -556,10 +574,87 @@ class JarvisBrain:
         lines = [f"{step.description} ? {step.status.value}" for step in plan.steps]
         return JarvisResponse(content=f"Workflow {plan.status}.\n" + "\n".join(lines), provider="deterministic")
 
+    @staticmethod
+    def _classify_intent(goal: str, rich_input: str | list[dict[str, Any]], selected_tools: list[str]) -> IntentClassification:
+        lowered = (goal or "").lower()
+        capability: str | None = None
+        domain = "general"
+        if isinstance(rich_input, list):
+            capability = "vision"
+            domain = "vision"
+        elif any(k in lowered for k in ("code", "bug", "refactor", "pytest", "function", "typescript", "python", "git")):
+            capability = "coding"
+            domain = "engineering"
+        elif any(k in lowered for k in ("research", "paper", "report", "compare", "sources", "citation")):
+            capability = "reasoning"
+            domain = "research"
+        elif any(k in lowered for k in ("notepad", "window", "type ", "click", "desktop", "screen")):
+            domain = "desktop"
+        return IntentClassification(
+            complexity="tool" if selected_tools else "direct",
+            domain=domain,
+            capability=capability,
+            requires_tools=bool(selected_tools),
+        )
+
     async def process_stream(self, user_input: str, **kwargs) -> AsyncIterator[StreamChunk]:
+        """Stream direct answers token-by-token when no tools are needed; otherwise run full orchestration."""
+        if not self._initialized:
+            await self.initialize()
+        principal = kwargs.get("principal") or local_owner_principal()
+        if principal.user_id is None:
+            raise PermissionError("An authenticated user is required.")
+        channel = kwargs.get("channel", "local")
+        deterministic_reply = kwargs.get("deterministic_reply")
+        if deterministic_reply and (reply := await deterministic_reply()) is not None:
+            yield StreamChunk(content=reply, done=True, provider="deterministic")
+            return
+
+        rich_input, goal = await asyncio.to_thread(self._preprocess_multimodal_input, user_input)
+        goal = goal[:50000]
+        snapshot = await self._context.snapshot(goal, rich_input, principal)
+        selector = ToolSelector(self.router, self.tools)
+        selected_tools = await selector.select_tools(goal)
+        intent = self._classify_intent(goal, rich_input, selected_tools)
+
+        # True token-by-token streaming for direct conversational queries without tools
+        if not selected_tools and not kwargs.get("review_plan") and not isinstance(rich_input, list):
+            accumulated: list[str] = []
+            last_provider = ""
+            last_model = ""
+            try:
+                async for chunk in self.router.chat_stream(
+                    snapshot.messages,
+                    capability=intent.capability,
+                    max_tokens=1800,
+                ):
+                    if chunk.provider:
+                        last_provider = chunk.provider
+                    if chunk.model:
+                        last_model = chunk.model
+                    if chunk.content:
+                        accumulated.append(chunk.content)
+                    if not chunk.done:
+                        yield chunk
+                final_text = convert_tables_to_readable_format("".join(accumulated) or "I could not produce an answer.")
+                self._memory.add_to_conversation("user", goal[:2500], scope=snapshot.scope)
+                self._memory.add_to_conversation("assistant", final_text, scope=snapshot.scope)
+                yield StreamChunk(content="", done=True, provider=last_provider, model=last_model)
+                return
+            except Exception as exc:
+                logger.warning("brain.stream_fallback_to_process", error=str(exc), channel=channel)
+                if accumulated:
+                    yield StreamChunk(content="", done=True, provider=last_provider, model=last_model)
+                    return
+
         result = await self.process(user_input, **kwargs)
-        yield StreamChunk(content=result.content, done=True, provider=result.provider, model=result.model,
-                          plan=result.plan)
+        yield StreamChunk(
+            content=result.content,
+            done=True,
+            provider=result.provider,
+            model=result.model,
+            plan=result.plan,
+        )
 
     @property
     def memory(self) -> MemoryManager:
