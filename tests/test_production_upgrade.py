@@ -261,3 +261,41 @@ async def test_watchers_trackers_observability_and_plan_pause(isolated_db):
     plan = ExecutionPlan(goal="Pause test", steps=[PlanStep(0, "Step 0")])
     plan.metadata["paused"] = True
     assert plan.compute_status() == "paused"
+
+
+@pytest.mark.asyncio
+async def test_vnexus_lifeos_wiring_selector_policy_and_connector(monkeypatch):
+    from jarvis.plugins.v_nexus.plugin import VNEXUS_RESOURCES, VNexusApiCallTool
+    from jarvis.router.tool_selector import ToolSelector
+    from jarvis.tools.base import RiskLevel
+    from jarvis.tools.registry import ToolRegistry
+
+    # 1. Verify ToolSelector routes both 'LifeOS' and 'V-Nexus' prompts to v_nexus_api_call
+    registry = ToolRegistry()
+    tool = VNexusApiCallTool()
+    registry.register(tool)
+    selector = ToolSelector(AIRouter(), registry)
+    assert "v_nexus_api_call" in await selector.select_tools("fetch my tasks from LifeOS")
+    assert "v_nexus_api_call" in await selector.select_tools("show my V-Nexus goals")
+
+    # 2. Verify PolicyEngine classifies GET as LOW and POST/DELETE as HIGH
+    assert (
+        policy_engine.classify_risk(tool, {"resource_type": "tasks", "method": "GET"})
+        == RiskLevel.LOW
+    )
+    assert (
+        policy_engine.classify_risk(tool, {"resource_type": "tasks", "method": "POST"})
+        == RiskLevel.HIGH
+    )
+    assert (
+        policy_engine.classify_risk(tool, {"resource_type": "tasks", "method": "DELETE"})
+        == RiskLevel.HIGH
+    )
+
+    # 3. Verify Connector status reflects VNEXUS_PAT cleanly and lists full resource set
+    expected_res = {"tasks", "notes", "goals", "habits", "finances", "teams", "ideas"}
+    assert expected_res.issubset(set(VNEXUS_RESOURCES))
+    monkeypatch.setenv("VNEXUS_PAT", "vnexus_sk_test_dummy")
+    connectors = plugin_sdk.get_connector_statuses()
+    vn = next((c for c in connectors if c["id"] == "v_nexus"), None)
+    assert vn is not None and vn["configured"] is True

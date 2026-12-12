@@ -318,6 +318,12 @@ class PluginSDKRegistry:
                 bool(os.getenv("CLOUDFLARE_API_TOKEN")),
                 "CLOUDFLARE_API_TOKEN",
             ),
+            (
+                "v_nexus",
+                "V-Nexus / LifeOS",
+                bool(os.getenv("VNEXUS_PAT") or os.getenv("LIFEOS_PAT")),
+                "VNEXUS_PAT (+ VNEXUS_BASE_URL)",
+            ),
         ]
         return [
             {

@@ -256,7 +256,10 @@ class PolicyEngine:
         if profile == "public_demo" and name in PUBLIC_DEMO_PROHIBITED_TOOLS:
             return RiskLevel.PROHIBITED
 
-        if name in DETERMINISTIC_RISK_OVERRIDES:
+        if name == "v_nexus_api_call":
+            http_method = str(validated_args.get("method", "GET")).upper()
+            level = RiskLevel.LOW if http_method == "GET" else RiskLevel.HIGH
+        elif name in DETERMINISTIC_RISK_OVERRIDES:
             level = DETERMINISTIC_RISK_OVERRIDES[name]
         else:
             level = tool.risk_level

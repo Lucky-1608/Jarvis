@@ -45,6 +45,7 @@ TOOL_ALIASES = {
         r"\b(?:analy[sz]e|extract|summarize)\b.+"
         r"\b(?:from|in|using) (?:the |a )?(?:report|document)\b"
     ),
+    "v_nexus_api_call": r"\b(?:life\s*os|v[-_\s]?nexus|vnexus)\b",
 }
 
 _TEXT_ONLY = re.compile(
