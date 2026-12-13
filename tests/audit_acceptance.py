@@ -10,11 +10,12 @@ import json
 import os
 import secrets
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -93,6 +94,7 @@ def running(area: Path, key: str) -> Iterator[tuple[httpx.Client, psutil.Process
     env.update(
         JARVIS_SECRET_KEY=key,
         JARVIS_REQUIRE_AUTH="true",
+        JARVIS_APPROVAL_TTL_SECONDS="30",
         JARVIS_AUTO_MIGRATE="true",
         JARVIS_DEPLOYMENT_PROFILE="personal_prod",
         JARVIS_START_BRIDGES="false",
@@ -272,6 +274,20 @@ def browser_walk(api: httpx.Client, area: Path, key: str) -> None:
                 )
                 assert result["success"] and result["output"]["count"] > 0
                 print("browser AST, plugin and graph path passed", flush=True)
+            if route == "/monitor?tab=logs":
+                logs = api.get("/api/observability/logs").raise_for_status().json()
+                write = next(
+                    row
+                    for row in logs["tool_calls"]
+                    if row["tool_id"] == "write_file" and row["trace_id"]
+                )
+                field = page.get_by_label("Filter execution logs")
+                field.fill(write["trace_id"])
+                page.get_by_text("write_file", exact=True).first.wait_for(timeout=8000)
+                page.get_by_text("trace=" + write["trace_id"], exact=True).first.wait_for()
+                field.fill("no-logged-event-" + secrets.token_hex(6))
+                page.get_by_text("No tool logs matched.", exact=True).wait_for()
+                print("browser execution trace and empty filter passed", flush=True)
             if route == "/monitor":
                 page.get_by_text("CPU / Memory", exact=True).first.wait_for()
                 page.screenshot(path=str(area / "monitor.png"))
@@ -325,6 +341,88 @@ async def check_mcp(base: str, key: str, *, online: bool) -> None:
     print("MCP online" if online else "MCP disconnect", "passed", flush=True)
 
 
+def check_isolated_edit(api: httpx.Client, root: Path) -> None:
+    """Use a real Git worktree, policy-approved edits and an unchanged test contract."""
+    from jarvis.engineering.worktree import WorktreeManager
+
+    repo = root / "fixture"
+    repo.mkdir()
+
+    def git(*args: str) -> None:
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=Acceptance",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgSign=false",
+                *args,
+            ],
+            cwd=repo,
+            timeout=15,
+            check=True,
+            capture_output=True,
+        )
+
+    git("init")
+    contract = "from calc import add\n\ndef test_sum():\n    assert add(2, 3) == 5\n"
+    original = "def add(a, b):\n    return a - b\n"
+    (repo / "test_sum.py").write_text(contract, encoding="utf8")
+    (repo / "calc.py").write_text(original, encoding="utf8")
+    git("add", "test_sum.py", "calc.py")
+    git("commit", "-m", "fixture")
+    trees = WorktreeManager(repo)
+    tree = Path(trees.create_worktree("edit")["path"])
+    assert tree.is_relative_to(root) and tree != repo
+    manager = WorktreeManager(tree)
+    before = manager.run_tests("test_sum.py")
+    assert before["exit_code"] == 1 and "assert -1 == 5" in before["stdout"], before
+    target = tree / "calc.py"
+    edited = "def add(a, b):\n    return (a + b)\n"
+    payload = {
+        "tool_name": "write_file",
+        "params": {"file_path": target.relative_to(root).as_posix(), "content": edited},
+    }
+    action = "/api/tools/execute"
+    pending = api.post(action, json=payload).raise_for_status().json()
+    assert pending["status"] == "awaiting_approval"
+    token = pending["approval_id"]
+    api.post(f"/api/trust/approvals/{token}/approve").raise_for_status()
+    altered = dict(payload, approval_id=token, params=dict(payload["params"], content="changed"))
+    assert api.post(action, json=altered).status_code == 403
+    assert target.read_text("utf8") == original
+    assert (
+        api.post(action, json=dict(payload, approval_id=token)).raise_for_status().json()["success"]
+    )
+    assert target.read_text("utf8") == edited
+    assert (tree / "test_sum.py").read_text("utf8") == contract
+    assert (repo / "calc.py").read_text("utf8") == original
+    assert manager.run_tests("test_sum.py")["passed"]
+    assert not trees.cleanup_worktree("edit") and target.exists()
+    print(
+        "approved Git worktree edit passed, test failed then passed, fixture supplied fix",
+        flush=True,
+    )
+
+
+def backup_and_restore(area: Path) -> Path:
+    """Use the online backup API twice and retain the original and backup unmodified."""
+    restored = area / "restore"
+    restored.mkdir()
+    (restored / "files").mkdir()
+    backup = area / "copy.db"
+    for source, dest in ((area / "run.db", backup), (backup, restored / "run.db")):
+        assert source.is_file() and not dest.exists()
+        with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as conn:
+            with closing(sqlite3.connect(dest)) as copy:
+                conn.backup(copy)
+                assert copy.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+                assert copy.execute("PRAGMA foreign_key_check").fetchall() == []
+    return restored
+
+
 def main() -> None:
     sys.path.insert(0, str(ROOT))
     (ROOT / "build").mkdir(exist_ok=True)
@@ -343,6 +441,7 @@ def main() -> None:
         data = {"content": "orbital canary", "project_id": "audit"}
         ids = api.post("/api/memory", json=data).raise_for_status().json()["ids"]
         assert len(ids) == 1
+        restored = backup_and_restore(area)
         due = datetime.now(UTC) + timedelta(seconds=3)
         job = (
             api.post(
@@ -442,6 +541,16 @@ def main() -> None:
         api.post(toggle + "enable").raise_for_status()
         assert api.post(action, json=request).status_code == 403
         print("plugin revocation and restore passed", flush=True)
+        stale = {
+            "tool_name": "write_file",
+            "params": {"file_path": "expired.txt", "content": "must not be written"},
+        }
+        p = api.post(action, json=stale).raise_for_status().json()
+        assert p["status"] == "awaiting_approval"
+        stale_id = p["approval_id"]
+        api.post(f"/api/trust/approvals/{stale_id}/approve").raise_for_status()
+        deadline = time.monotonic() + 31
+        check_isolated_edit(api, area / "files")
         source = area / "files" / "sample"
         source.mkdir()
         (source / "orbit.py").write_text(
@@ -452,7 +561,33 @@ def main() -> None:
         print("metrics", list(metrics), "cpu", metrics["cpu_percent"], flush=True)
         if "--browser" in sys.argv:
             browser_walk(api, area, key)
+        time.sleep(max(0, deadline - time.monotonic()))
+        denied = api.post(action, json=dict(stale, approval_id=stale_id))
+        assert denied.status_code == 403 and "expired" in denied.text.lower(), denied.status_code
+        expired = api.get("/api/trust/approvals?status=expired").raise_for_status().json()
+        assert stale_id in {r["id"] for r in expired["approvals"]}
+        assert not (area / "files" / "expired.txt").exists()
+        print("elapsed approval rejected and persisted as expired", flush=True)
     asyncio.run(check_mcp(base, key, online=False))
+    with running(restored, key) as (api, _):
+        recovered = api.get(query + "audit").raise_for_status().json()["results"]
+        assert [item["id"] for item in recovered] == ids
+        assert not api.get(query + "other").raise_for_status().json()["results"]
+        print("SQLite backup, integrity and restored API read passed", flush=True)
+        credentials = {"username": "fixture", "password": secrets.token_urlsafe(24)}
+        session = api.post("/api/auth/register", json=credentials).raise_for_status().json()
+        assert session["user"]["id"] == 1 and session["user"]["role"] == "admin"
+        with httpx.Client(
+            base_url=api.base_url,
+            trust_env=False,
+            headers={"Authorization": "Bearer " + session["access_token"]},
+        ) as account:
+            assert account.get("/api/auth/me").raise_for_status().json()["user_id"] == 1
+            own = account.get(query + "audit").raise_for_status().json()["results"]
+            assert [item["id"] for item in own] == ids
+            account.post("/api/auth/logout").raise_for_status()
+            assert account.get("/api/auth/me").status_code == 403
+        print("restored owner registration, memory continuity and JWT logout passed", flush=True)
 
 
 if __name__ == "__main__":
