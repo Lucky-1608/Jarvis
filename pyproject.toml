@@ -106,7 +106,7 @@ exclude = [
     "**/*.id", "**/*.log", "**/*.db", "**/*.sqlite*", "**/*.pem", "**/*.key",
     "**/*.jks", "**/*.keystore", "**/key.properties", "**/local.properties",
     "**/credentials.json", "**/token.json", "**/creds.json", "**/creds.json.bak",
-    "/jarvis/frontend/src-tauri/resources", "/jarvis/frontend/android/app/src/main/assets/public",
+    "/jarvis/frontend/src-tauri/resources", "/jarvis/frontend/android",
 ]
 artifacts = ["jarvis/frontend/dist/**", "jarvis/automation/desktop/native/bin/jarvis_desktop.dll"]
 
