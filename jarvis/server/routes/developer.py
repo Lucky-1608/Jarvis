@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
 from pathlib import Path
 from typing import Any
@@ -9,7 +10,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from jarvis.config.settings import PROJECT_ROOT
+from jarvis.config.settings import PROJECT_ROOT, get_settings
 from jarvis.engineering.coding_engine import CodingEngine
 from jarvis.engineering.devops_engine import DevOpsEngine
 from jarvis.security.files import allowed_file_path
@@ -17,7 +18,20 @@ from jarvis.server.auth import AuthPrincipal, get_current_principal, require_rol
 from jarvis.server.dependencies import get_brain
 from jarvis.team.core.reviewer_agent import ReviewerAgent
 
-router = APIRouter(prefix="/developer", tags=["Developer Studio"])
+
+async def workspace_owner(principal: AuthPrincipal = Depends(get_current_principal)) -> None:
+    if (
+        principal.user_id != 1
+        or not principal.is_admin
+        or principal.device_id
+        or get_settings().server.deployment_profile == "public_demo"
+    ):
+        raise HTTPException(403, "Local development requires an owner session")
+
+
+router = APIRouter(
+    prefix="/developer", tags=["Developer Studio"], dependencies=[Depends(workspace_owner)]
+)
 
 
 class SearchCodeRequest(BaseModel):
@@ -194,8 +208,8 @@ async def create_worktree(
     if not principal.is_admin:
         raise HTTPException(status_code=403, detail="Admin role required to create git worktrees")
     try:
-        return worktree_manager.create_worktree(body.name)
-    except RuntimeError as exc:
+        return await asyncio.to_thread(worktree_manager.create_worktree, body.name)
+    except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
@@ -209,7 +223,7 @@ async def run_tests_route(
     if not principal.is_admin:
         raise HTTPException(status_code=403, detail="Admin role required to execute tests")
     try:
-        return worktree_manager.run_tests(body.test_target)
+        return await asyncio.to_thread(worktree_manager.run_tests, body.test_target)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -235,7 +249,7 @@ async def coding_agent_status(principal: AuthPrincipal = Depends(get_current_pri
         "available": bool(resolved),
         "command": cfg.command,
         "resolved_command": resolved,
-        "args": cfg.args,
+        "argument_count": len(cfg.argv()) - 1 if resolved else 0,
         "timeout_s": cfg.timeout_s,
         "max_output_bytes": cfg.max_output_bytes,
         "note": (
@@ -267,7 +281,8 @@ async def coding_agent_run(
             (
                 t
                 for t in worktree_manager.list_worktrees()
-                if body.worktree in {t.get("worktree"), t.get("path")}
+                if body.worktree in {t.get("name"), t.get("worktree"), t.get("path")}
+                and Path(t["path"]).resolve().parent == worktree_manager.worktree_base
             ),
             None,
         )
@@ -286,20 +301,18 @@ async def coding_agent_run(
         cfg.timeout_s = body.timeout_s
     if body.test_target:
         try:
-            allowed_file_path(body.test_target, root_override=PROJECT_ROOT)
+            test_path = allowed_file_path(body.test_target, root_override=workdir)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     test_command = (
-        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", body.test_target]
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", "--", str(test_path)]
         if body.test_target
         else None
     )
 
     runner = CodingAgentRunner(cfg)
     try:
-        result = await runner.run(
-            body.task, cwd=workdir, test_command=test_command
-        )
+        result = await runner.run(body.task, cwd=workdir, test_command=test_command)
     except CodingAgentUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except CodingAgentError as exc:

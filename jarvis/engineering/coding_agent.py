@@ -17,13 +17,16 @@ unavailable instead of pretending to run.
 from __future__ import annotations
 
 import asyncio
+import codecs
+import json
 import os
+import shlex
 import shutil
 import subprocess
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from collections.abc import Awaitable, Callable
 from typing import Any
 
 import structlog
@@ -73,7 +76,7 @@ class CodingAgentError(RuntimeError):
 @dataclass
 class CodingAgentConfig:
     command: str = ""
-    args: str = "run"
+    args: str | list[str] = "run"
     timeout_s: int = 300
     max_output_bytes: int = 200_000
     repo_root: Path | None = None
@@ -106,7 +109,28 @@ class CodingAgentConfig:
                 "No coding-agent executable configured or found on PATH "
                 "(set JARVIS_CODING_AGENT_COMMAND or install 'opencode')"
             )
-        extra = [part for part in str(self.args or "").split() if part]
+        if isinstance(self.args, list):
+            extra = self.args
+        elif self.args.strip().startswith("["):
+            try:
+                extra = json.loads(self.args)
+            except ValueError as exc:
+                raise CodingAgentError("Invalid JSON argument list") from exc
+        elif self.args and Path(self.args).is_file():
+            extra = [self.args]
+        else:
+            try:
+                if os.name == "nt":
+                    extra = [
+                        part[1:-1] if part.startswith(('"', "'")) else part
+                        for part in shlex.split(self.args, posix=False)
+                    ]
+                else:
+                    extra = shlex.split(self.args)
+            except ValueError as exc:
+                raise CodingAgentError("Invalid command arguments") from exc
+        if not isinstance(extra, list) or not all(isinstance(arg, str) for arg in extra):
+            raise CodingAgentError("Expected a list of string arguments")
         return [command, *extra]
 
 
@@ -171,7 +195,7 @@ class CodingAgentRunner:
         files = [
             {"path": line[3:].strip(), "status": line[:2].strip()}
             for line in status_out.splitlines()
-            if len(line) > 3
+            if status_code == 0 and len(line) > 3
         ]
         return {
             "changed_files": files,
@@ -226,34 +250,40 @@ class CodingAgentRunner:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=self._env(),
-            creationflags=(
-                subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
-            ),
+            creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0),
         )
-        if proc.stdin is not None:
+
+        async def feed() -> None:
+            if proc.stdin is None:
+                return
             try:
                 proc.stdin.write(task.encode("utf-8"))
                 await proc.stdin.drain()
+            except (BrokenPipeError, ConnectionResetError):
+                logger.warning("coding_agent.stdin_closed")
+            finally:
                 proc.stdin.close()
-            except Exception as exc:
-                logger.debug("coding_agent.stdin_failed", error=str(exc))
 
         out_buf: list[str] = []
         err_buf: list[str] = []
         captured = 0
         truncated = False
-        queue: asyncio.Queue[tuple[str, bytes]] = asyncio.Queue()
+        queue: asyncio.Queue[tuple[str, bytes]] = asyncio.Queue(maxsize=16)
+        decoders = {
+            name: codecs.getincrementaldecoder("utf8")("replace") for name in ("stdout", "stderr")
+        }
 
         async def pump(stream: asyncio.StreamReader | None, kind: str) -> None:
             if stream is None:
                 return
             while True:
-                line = await stream.readline()
+                line = await stream.read(8192)
                 if not line:
                     return
                 await queue.put((kind, line))
 
         pumps = [
+            asyncio.create_task(feed()),
             asyncio.create_task(pump(proc.stdout, "stdout")),
             asyncio.create_task(pump(proc.stderr, "stderr")),
         ]
@@ -265,40 +295,45 @@ class CodingAgentRunner:
             while True:
                 if cancel is not None and cancel.is_set():
                     cancelled = True
-                    proc.kill()
                     break
                 if time.perf_counter() > deadline:
                     timed_out = True
-                    proc.kill()
                     break
                 try:
                     kind, raw = await asyncio.wait_for(queue.get(), timeout=0.2)
                 except TimeoutError:
-                    if proc.returncode is not None and queue.empty():
+                    if (
+                        proc.returncode is not None
+                        and queue.empty()
+                        and all(t.done() for t in pumps)
+                    ):
                         break
                     continue
-                text = raw.decode("utf-8", errors="replace")
-                captured += len(text)
+                text = decoders[kind].decode(raw)
+                captured += len(raw)
                 if captured > self.config.max_output_bytes:
                     truncated = True
-                    proc.kill()
                     break
                 (out_buf if kind == "stdout" else err_buf).append(text)
                 await emit({"type": kind, "text": text})
         finally:
+            if proc.returncode is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
             for pump_task in pumps:
                 pump_task.cancel()
-            try:
-                await asyncio.wait_for(proc.wait(), timeout=10)
-            except TimeoutError:
-                proc.kill()
-                await proc.wait()
+            await asyncio.gather(*pumps, return_exceptions=True)
+            await asyncio.wait_for(proc.communicate(), timeout=10)
+            out_buf.append(decoders["stdout"].decode(b"", final=True))
+            err_buf.append(decoders["stderr"].decode(b"", final=True))
 
         duration_ms = (time.perf_counter() - started) * 1000
         exit_code = proc.returncode
         changes = await self.collect_changes(workdir)
         verification: dict[str, Any] = {}
-        if test_command and not (cancelled or timed_out):
+        if test_command and exit_code == 0 and not (cancelled or timed_out or truncated):
             verification = await self._run_verification(test_command, workdir)
 
         success = (
@@ -316,6 +351,8 @@ class CodingAgentRunner:
             else "output_limit"
             if truncated
             else "completed"
+            if success
+            else "failed"
         )
         result = CodingAgentResult(
             available=True,
@@ -334,9 +371,7 @@ class CodingAgentRunner:
         await emit({"type": "done", "status": status, "success": success})
         return result
 
-    async def _run_verification(
-        self, argv: list[str], workdir: Path
-    ) -> dict[str, Any]:
+    async def _run_verification(self, argv: list[str], workdir: Path) -> dict[str, Any]:
         """Run an explicit verification command; never a shell string."""
         if not argv:
             return {}
@@ -349,10 +384,23 @@ class CodingAgentRunner:
                 stderr=asyncio.subprocess.STDOUT,
                 env=self._env(),
             )
-            out, _ = await asyncio.wait_for(
-                proc.communicate(), timeout=min(self.config.timeout_s, 600)
-            )
-            text = out.decode("utf-8", errors="replace")
+            assert proc.stdout
+            tail = bytearray()
+            total = 0
+            try:
+                async with asyncio.timeout(min(self.config.timeout_s, 600)):
+                    while chunk := await proc.stdout.read(8192):
+                        total += len(chunk)
+                        if total > self.config.max_output_bytes:
+                            return {"command": argv, "passed": False, "error": "output limit"}
+                        tail.extend(chunk)
+                        del tail[:-8000]
+                    await proc.wait()
+            finally:
+                if proc.returncode is None:
+                    proc.kill()
+                    await proc.communicate()
+            text = tail.decode("utf-8", errors="replace")
             return {
                 "command": argv,
                 "exit_code": proc.returncode,

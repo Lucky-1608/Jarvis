@@ -11,7 +11,7 @@ Provides:
 from __future__ import annotations
 
 import secrets
-import shutil
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -54,12 +54,20 @@ class WorktreeManager:
             current[key] = val.strip()
         if current:
             trees.append(current)
+        for tree in trees:
+            if "worktree" in tree:
+                tree["path"] = tree["worktree"]
+                tree["name"] = Path(tree["path"]).name
         return trees
 
     def create_worktree(self, name: str | None = None) -> dict[str, Any]:
         self.worktree_base.mkdir(parents=True, exist_ok=True)
         slug = (name or f"wt_{secrets.token_hex(4)}").replace("/", "_").replace("\\", "_")
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}", slug) or ".." in slug:
+            raise ValueError("Invalid worktree name")
         target = (self.worktree_base / slug).resolve()
+        if target.parent != self.worktree_base or self.repo_root not in target.parents:
+            raise ValueError("Worktree must be inside the managed directory")
         branch = f"jarvis/{slug}"
         proc = subprocess.run(
             ["git", "worktree", "add", "-b", branch, str(target)],
@@ -74,23 +82,35 @@ class WorktreeManager:
 
     def cleanup_worktree(self, name: str) -> bool:
         target = (self.worktree_base / name).resolve()
-        if self.worktree_base not in target.parents:
+        if target.parent != self.worktree_base or not (target / ".git").is_file():
             raise ValueError("Invalid worktree path")
+        # Let Git refuse dirty, locked or unknown trees. Keep unmerged history accessible.
+        merged = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", "HEAD", self._head_revision()],
+            cwd=target,
+            capture_output=True,
+            timeout=10,
+        )
+        if merged.returncode:
+            return False
         proc = subprocess.run(
-            ["git", "worktree", "remove", "--force", str(target)],
+            ["git", "worktree", "remove", str(target)],
             cwd=str(self.repo_root),
             capture_output=True,
             text=True,
             timeout=20,
         )
-        if target.exists():
-            shutil.rmtree(target, ignore_errors=True)
         return proc.returncode == 0
+
+    def _head_revision(self) -> str:
+        return subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=self.repo_root, text=True, timeout=10
+        ).strip()
 
     def run_tests(self, test_target: str = "tests", *, max_seconds: int = 60) -> dict[str, Any]:
         """Run pytest cleanly within bounded time without fabricating results."""
-        allowed_file_path(test_target, root_override=self.repo_root)
-        cmd = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", test_target]
+        target = allowed_file_path(test_target, root_override=self.repo_root)
+        cmd = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", "--", str(target)]
         proc = subprocess.run(
             cmd,
             cwd=str(self.repo_root),
