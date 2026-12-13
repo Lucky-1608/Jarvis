@@ -29,6 +29,7 @@ def main() -> None:
         or name.endswith((".db", ".id", ".key", ".log", ".pem", "/creds.json", "/token.json"))
         for name in names
     )
+    assert not any(name.startswith("jarvis/frontend/android/") for name in names)
     assert "jarvis/frontend/dist/index.html" in names
     assert "jarvis/automation/desktop/native/bin/jarvis_desktop.dll" in names
     print("wheel record entries", len(names), flush=True)

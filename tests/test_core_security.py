@@ -83,7 +83,7 @@ def test_atomic_emergency_state_and_redaction(
 
 async def test_trust_lists_respect_tenant_even_for_admin(owner_client: httpx.AsyncClient) -> None:
     from jarvis.database import core
-    from jarvis.database.models import AuditLog, Organization, ToolCallRecord
+    from jarvis.database.models import AuditLog, Organization, ProviderUsageRecord, ToolCallRecord
     from jarvis.security.approvals import approval_service
     from jarvis.verification.truth_seals import TruthSealManager
 
@@ -97,6 +97,7 @@ async def test_trust_lists_respect_tenant_even_for_admin(owner_client: httpx.Asy
                 )
             )
             db.add(AuditLog(action="tenant.probe", resource_id=str(org), organization_id=org))
+            db.add(ProviderUsageRecord(user_id=org, provider="test", model=f"m{org}"))
         await db.commit()
     for org in (1, 999):
         await approval_service.create_request(
@@ -121,6 +122,12 @@ async def test_trust_lists_respect_tenant_even_for_admin(owner_client: httpx.Asy
     assert [r["action_type"] for r in response.json()["receipts"]] == ["check1"]
     response = await owner_client.get("/api/trust/audit?action=tenant.probe")
     assert [r["resource_id"] for r in response.json()["events"]] == ["1"]
+    logs = (await owner_client.get("/api/observability/logs")).raise_for_status().json()
+    assert [r["tool_id"] for r in logs["tool_calls"]] == ["test"]
+    assert [r["id"] for r in logs["tool_calls"]] == ["c1"]
+    assert [r["model"] for r in logs["model_calls"]] == ["m1"]
+    probes = [r for r in logs["audit_events"] if r["action"] == "tenant.probe"]
+    assert [r["resource_id"] for r in probes] == ["1"]
 
 
 async def test_no_receipt_or_valid_seal_when_commit_fails(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -160,3 +167,65 @@ async def test_legacy_executor_flags_cannot_grant_authority() -> None:
     step = PlanStep(0, "Requires an actual reasoning agent")
     await executor.execute_step(step)
     assert step.status == StepStatus.FAILED and step.verification_status == "failed_verification"
+
+
+async def test_legacy_owner_reservation_and_enrollment(owner_client: httpx.AsyncClient) -> None:
+    from sqlalchemy import select, text
+
+    from jarvis.database import core
+    from jarvis.database.models import Organization, User
+    from jarvis.server.routes.auth import reserve_local_owner
+
+    await reserve_local_owner()
+    await reserve_local_owner()
+    async with core.AsyncSessionLocal() as db:
+        reserved = (await db.scalars(select(User))).one()
+        assert reserved.id == reserved.organization_id == 1
+        assert reserved.password_hash is None and reserved.role == "admin"
+        assert await db.get(Organization, 1) is not None
+        uname = reserved.username
+    credentials = {"username": "enrolled", "password": secrets.token_urlsafe(22)}
+    reserved_name = dict(credentials, username="demo_user")
+    assert (await owner_client.post("/api/auth/register", json=reserved_name)).status_code == 409
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app()), base_url="http://testserver"
+    ) as anonymous:
+        res = await anonymous.post("/api/auth/register", json=credentials)
+        assert res.status_code == 403
+        denied = await anonymous.post("/api/auth/login", json={**credentials, "username": uname})
+        assert denied.status_code == 401
+    user = (await owner_client.post("/api/auth/register", json=credentials)).raise_for_status()
+    assert user.json()["user"]["id"] == 1 and user.json()["user"]["role"] == "admin"
+    await reserve_local_owner()
+    login = (await owner_client.post("/api/auth/login", json=credentials)).raise_for_status()
+    assert login.json()["user"]["username"] == "enrolled"
+    async with core.AsyncSessionLocal() as db:
+        assert (await db.execute(text("PRAGMA foreign_key_check"))).all() == []
+        assert (await db.scalars(select(User))).one().username == "enrolled"
+
+
+async def test_demo_sessions_require_active_sandbox_identity(
+    owner_client: httpx.AsyncClient, monkeypatch
+) -> None:
+    from jarvis.config.settings import get_settings
+    from jarvis.database import core
+    from jarvis.database.models import User
+    from jarvis.server.routes.auth import reserve_local_owner
+
+    monkeypatch.setattr(get_settings().server, "deployment_profile", "public_demo")
+    await reserve_local_owner()
+    endpoint = "/api/auth/demo-login"
+    session = (await owner_client.post(endpoint)).raise_for_status().json()
+    assert session["user"]["role"] == "demo" and session["user"]["organization_id"] != 1
+    async with core.AsyncSessionLocal.begin() as db:
+        user = await db.get(User, session["user"]["id"])
+        user.is_active = False
+    assert (await owner_client.post(endpoint)).status_code == 403
+    async with core.AsyncSessionLocal.begin() as db:
+        user = await db.get(User, session["user"]["id"])
+        user.is_active = True
+        user.role = "user"
+    assert (await owner_client.post(endpoint)).status_code == 403
+    credentials = {"username": "primary", "password": secrets.token_urlsafe(20)}
+    response = await owner_client.post("/api/auth/register", json=credentials)
+    assert response.raise_for_status().json()["user"]["id"] == 1

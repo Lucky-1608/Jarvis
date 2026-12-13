@@ -103,3 +103,18 @@ def test_worktree_executes_and_protects_local_changes(tmp_path):
     git(tree, "commit", "-m", "isolated")
     assert not manager.cleanup_worktree("example")
     assert target.exists()
+
+
+def test_approval_lifetime_can_only_be_shortened(monkeypatch):
+    from pydantic import ValidationError
+
+    from jarvis.config.settings import ServerSettings
+
+    monkeypatch.delenv("JARVIS_APPROVAL_TTL_SECONDS", raising=False)
+    assert ServerSettings(_env_file=None).approval_ttl_seconds == 900
+    monkeypatch.setenv("JARVIS_APPROVAL_TTL_SECONDS", "30")
+    assert ServerSettings(_env_file=None).approval_ttl_seconds == 30
+    for value in ("29", "901", "unlimited"):
+        monkeypatch.setenv("JARVIS_APPROVAL_TTL_SECONDS", value)
+        with pytest.raises(ValidationError, match="approval_ttl_seconds"):
+            ServerSettings(_env_file=None)
