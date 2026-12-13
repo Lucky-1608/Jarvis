@@ -34,6 +34,7 @@ class ObservabilityService:
         limit: int = 80,
         user_id: int | None = None,
         is_admin: bool = False,
+        organization_id: int | None = None,
         tool_name: str | None = None,
     ) -> dict[str, Any]:
         lim = min(200, max(1, limit))
@@ -45,9 +46,14 @@ class ObservabilityService:
                 .limit(lim)
             )
             au_stmt = select(AuditLog).order_by(desc(AuditLog.timestamp)).limit(lim)
-            if not is_admin and user_id is not None:
+            if user_id is None:
+                return {"tool_calls": [], "model_calls": [], "audit_events": []}
+            tc_stmt = tc_stmt.where(ToolCallRecord.organization_id == organization_id)
+            au_stmt = au_stmt.where(AuditLog.organization_id == organization_id)
+            # Usage records do not carry an organization, so only return the caller's rows.
+            pu_stmt = pu_stmt.where(ProviderUsageRecord.user_id == user_id)
+            if not is_admin or organization_id is None:
                 tc_stmt = tc_stmt.where(ToolCallRecord.user_id == user_id)
-                pu_stmt = pu_stmt.where(ProviderUsageRecord.user_id == user_id)
                 au_stmt = au_stmt.where(AuditLog.user_id == user_id)
             if tool_name:
                 tc_stmt = tc_stmt.where(ToolCallRecord.tool_name == tool_name)
@@ -71,7 +77,7 @@ class ObservabilityService:
                     "retries": r.retries,
                     "status": r.status,
                     "risk_level": r.risk_level,
-                    "error": r.error,
+                    "error": redact_sensitive_data(r.error),
                 }
                 for r in tool_calls
             ],

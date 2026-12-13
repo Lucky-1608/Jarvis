@@ -25,6 +25,7 @@ async def execution_logs(
         limit=limit,
         user_id=principal.user_id,
         is_admin=principal.is_admin,
+        organization_id=principal.organization_id,
         tool_name=tool_name,
     )
 
