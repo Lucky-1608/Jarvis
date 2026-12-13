@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import sys
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -54,27 +55,55 @@ class ScreenCaptureRequest(BaseModel):
     approval_id: str | None = None
 
 
+class DesktopMouseRequest(BaseModel):
+    action: str = Field(
+        description="move | smooth_move | click | drag_select | scroll | uia_click"
+    )
+    x: int | None = None
+    y: int | None = None
+    start_x: int | None = None
+    start_y: int | None = None
+    end_x: int | None = None
+    end_y: int | None = None
+    button: str = Field(default="left")
+    clicks: int = Field(default=1, ge=-50, le=50)
+    duration: float = Field(default=0.25, ge=0.0, le=5.0)
+    element_name: str | None = Field(default=None, max_length=256)
+    hwnd: int = Field(default=0)
+    approval_id: str | None = None
+
+
+class DesktopHotkeyRequest(BaseModel):
+    keys: list[str] = Field(min_length=1, max_length=6)
+    approval_id: str | None = None
+
+
 @router.get("/status")
 async def desktop_status(principal: AuthPrincipal = Depends(get_current_principal)):
-    """Return real target window, UIA focus, typing scheduler, monitors, and emergency status."""
+    """Return real target window, UIA focus, cursor, typing, monitors, and emergency state."""
     available = native_desktop_engine.is_available
-    foreground = {}
-    focused = {}
+    foreground: dict[str, Any] = {}
+    focused: dict[str, Any] = {}
     monitors: list[dict[str, Any]] = []
+    cursor: dict[str, int] = {"x": 0, "y": 0}
     if available:
         try:
             foreground = await asyncio.to_thread(native_desktop_engine.get_foreground_info)
             focused = await asyncio.to_thread(native_desktop_engine.get_focused_element)
             monitors = await asyncio.to_thread(native_desktop_engine.get_monitors)
+            cursor = await asyncio.to_thread(native_desktop_engine.get_cursor_pos)
         except Exception as exc:
             foreground = {"error": str(exc)}
 
     return {
         "native_engine_available": available,
+        "platform": sys.platform,
         "emergency_stopped": native_desktop_engine.is_emergency_stopped,
         "global_paused": policy_engine.is_paused,
         "foreground_window": foreground,
         "focused_element": focused,
+        "cursor": cursor,
+        "mouse_status": native_desktop_engine.last_mouse_status,
         "monitors": monitors,
         "typing": typing_scheduler.status,
         "profiles": TYPING_PROFILES,
@@ -278,3 +307,125 @@ async def desktop_screenshot(
         "size_bytes": len(png_bytes),
         "image_b64": base64.b64encode(png_bytes).decode("ascii"),
     }
+
+
+@router.post("/mouse")
+async def desktop_mouse_action(
+    body: DesktopMouseRequest,
+    request: Request,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    """Policy-gated native Win32 mouse move, click, drag-select, scroll, or UIA click."""
+    if not native_desktop_engine.is_available:
+        raise HTTPException(
+            status_code=503, detail="Native Win32 desktop engine unavailable on this host"
+        )
+
+    from jarvis.automation.desktop.mouse import MouseController
+
+    tool_name_map = {
+        "move": "desktop_mouse_move",
+        "smooth_move": "desktop_mouse_move",
+        "click": "desktop_mouse_click",
+        "drag_select": "desktop_mouse_drag",
+        "scroll": "desktop_scroll",
+        "uia_click": "desktop_uia_click",
+    }
+    tool_name = tool_name_map.get(body.action)
+    if not tool_name:
+        raise HTTPException(status_code=422, detail=f"Unsupported mouse action: {body.action}")
+
+    brain = get_brain()
+    tool = brain.tools.get(tool_name)
+    if tool is not None:
+        decision = await policy_engine.evaluate_tool_call(
+            principal=principal,
+            tool=tool,
+            validated_args=body.model_dump(exclude_none=True),
+            approval_id=body.approval_id,
+            target_resource=body.element_name or f"cursor({body.x},{body.y})",
+            correlation_id=getattr(request.state, "correlation_id", None),
+        )
+        if decision.decision == "deny":
+            raise HTTPException(status_code=403, detail=decision.reason)
+        if decision.decision == "require_approval":
+            return {
+                "status": "awaiting_approval",
+                "approval_id": decision.approval_id,
+                "risk_level": decision.risk_level.value,
+                "reason": decision.reason,
+            }
+
+    if body.action in ("move", "smooth_move"):
+        if body.x is None or body.y is None:
+            raise HTTPException(status_code=422, detail="x and y are required for move")
+        return await MouseController.move_to(
+            body.x, body.y, duration=body.duration if body.action == "smooth_move" else 0.0,
+            smooth=(body.action == "smooth_move"),
+        )
+    if body.action == "click":
+        return await MouseController.click(
+            x=body.x, y=body.y, button=body.button, clicks=max(1, min(3, body.clicks))
+        )
+    if body.action == "scroll":
+        return await MouseController.scroll(body.clicks)
+    if body.action == "drag_select":
+        if body.end_x is None or body.end_y is None:
+            raise HTTPException(
+                status_code=422, detail="end_x and end_y are required for drag_select"
+            )
+        return await MouseController.drag_to(
+            x=body.end_x,
+            y=body.end_y,
+            start_x=body.start_x,
+            start_y=body.start_y,
+            button=body.button,
+            duration=body.duration,
+        )
+    if body.action == "uia_click":
+        if not body.element_name:
+            raise HTTPException(status_code=422, detail="element_name is required for uia_click")
+        return await MouseController.click_element(
+            name=body.element_name,
+            hwnd=body.hwnd,
+            button=body.button,
+            clicks=max(1, min(3, body.clicks)),
+        )
+    raise HTTPException(status_code=422, detail="Invalid mouse action")
+
+
+@router.post("/hotkey")
+async def desktop_hotkey_action(
+    body: DesktopHotkeyRequest,
+    request: Request,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    """Policy-gated native C++ Win32 hotkey chord (e.g. ['ctrl', 'a'], ['ctrl', 'c'])."""
+    if not native_desktop_engine.is_available:
+        raise HTTPException(
+            status_code=503, detail="Native Win32 desktop engine unavailable on this host"
+        )
+    from jarvis.automation.desktop.keyboard import KeyboardController
+
+    brain = get_brain()
+    tool = brain.tools.get("desktop_keyboard_hotkey")
+    if tool is not None:
+        decision = await policy_engine.evaluate_tool_call(
+            principal=principal,
+            tool=tool,
+            validated_args={"keys": ",".join(body.keys)},
+            approval_id=body.approval_id,
+            target_resource="foreground_window",
+            correlation_id=getattr(request.state, "correlation_id", None),
+        )
+        if decision.decision == "deny":
+            raise HTTPException(status_code=403, detail=decision.reason)
+        if decision.decision == "require_approval":
+            return {
+                "status": "awaiting_approval",
+                "approval_id": decision.approval_id,
+                "risk_level": decision.risk_level.value,
+                "reason": decision.reason,
+            }
+
+    return await KeyboardController.hotkey(*body.keys)

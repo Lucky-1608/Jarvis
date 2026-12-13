@@ -84,6 +84,12 @@ class NativeDesktopEngine:
         self._io_lock = threading.Lock()
         self._emergency_stopped = threading.Event()
         self._active_owner: str | None = None
+        self._last_mouse_status: dict[str, Any] = {
+            "action": "idle",
+            "x": 0,
+            "y": 0,
+            "status": "idle",
+        }
         self._load_dll()
         policy_engine.register_emergency_stop_hook(self.emergency_stop)
 
@@ -155,6 +161,47 @@ class NativeDesktopEngine:
 
             dll.jarvis_send_mouse_scroll.argtypes = [ctypes.c_int]
             dll.jarvis_send_mouse_scroll.restype = ctypes.c_int
+
+            if hasattr(dll, "jarvis_get_cursor_pos"):
+                dll.jarvis_get_cursor_pos.argtypes = [
+                    ctypes.POINTER(ctypes.c_int),
+                    ctypes.POINTER(ctypes.c_int),
+                ]
+                dll.jarvis_get_cursor_pos.restype = ctypes.c_int
+
+            if hasattr(dll, "jarvis_send_mouse_move_smooth"):
+                dll.jarvis_send_mouse_move_smooth.argtypes = [
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                ]
+                dll.jarvis_send_mouse_move_smooth.restype = ctypes.c_int
+
+            if hasattr(dll, "jarvis_send_mouse_drag"):
+                dll.jarvis_send_mouse_drag.argtypes = [
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                ]
+                dll.jarvis_send_mouse_drag.restype = ctypes.c_int
+
+            if hasattr(dll, "jarvis_click_uia_element"):
+                dll.jarvis_click_uia_element.argtypes = [
+                    ctypes.c_uint64,
+                    ctypes.c_wchar_p,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                ]
+                dll.jarvis_click_uia_element.restype = ctypes.c_int
+
+            if hasattr(dll, "jarvis_get_clipboard_text"):
+                dll.jarvis_get_clipboard_text.argtypes = [ctypes.c_wchar_p, ctypes.c_int]
+                dll.jarvis_get_clipboard_text.restype = ctypes.c_int
 
             dll.jarvis_capture_screen_bgra.argtypes = [
                 ctypes.c_int,
@@ -361,12 +408,125 @@ class NativeDesktopEngine:
                     ok = False
             return ok
 
+    @property
+    def last_mouse_status(self) -> dict[str, Any]:
+        return dict(self._last_mouse_status)
+
+    def get_cursor_pos(self) -> dict[str, int]:
+        dll = self._require_dll()
+        if not hasattr(dll, "jarvis_get_cursor_pos"):
+            return {"x": 0, "y": 0}
+        x = ctypes.c_int(0)
+        y = ctypes.c_int(0)
+        if dll.jarvis_get_cursor_pos(ctypes.byref(x), ctypes.byref(y)):
+            return {"x": int(x.value), "y": int(y.value)}
+        return {"x": 0, "y": 0}
+
     def move_mouse(self, x: int, y: int) -> bool:
         if self.is_emergency_stopped:
             return False
         dll = self._require_dll()
         with self._io_lock:
-            return bool(dll.jarvis_send_mouse_move(int(x), int(y)))
+            ok = bool(dll.jarvis_send_mouse_move(int(x), int(y)))
+        self._last_mouse_status = {
+            "action": "move",
+            "x": int(x),
+            "y": int(y),
+            "status": "ok" if ok else "failed",
+        }
+        return ok
+
+    def move_mouse_smooth(self, x: int, y: int, steps: int = 20, step_delay_ms: int = 6) -> bool:
+        if self.is_emergency_stopped:
+            return False
+        dll = self._require_dll()
+        with self._io_lock:
+            if hasattr(dll, "jarvis_send_mouse_move_smooth"):
+                ok = bool(
+                    dll.jarvis_send_mouse_move_smooth(
+                        int(x), int(y), int(steps), int(step_delay_ms)
+                    )
+                )
+            else:
+                ok = bool(dll.jarvis_send_mouse_move(int(x), int(y)))
+        self._last_mouse_status = {
+            "action": "smooth_move",
+            "x": int(x),
+            "y": int(y),
+            "status": "ok" if ok else "failed",
+        }
+        return ok
+
+    def drag_mouse(
+        self,
+        start_x: int,
+        start_y: int,
+        end_x: int,
+        end_y: int,
+        button: str = "left",
+        steps: int = 24,
+        step_delay_ms: int = 8,
+    ) -> bool:
+        if self.is_emergency_stopped:
+            return False
+        dll = self._require_dll()
+        if not hasattr(dll, "jarvis_send_mouse_drag"):
+            raise RuntimeError(
+                "jarvis_desktop.dll must be rebuilt to support native C++ drag/select."
+            )
+        btn_code = {"left": 0, "right": 1, "middle": 2}.get(button.lower(), 0)
+        with self._io_lock:
+            ok = bool(
+                dll.jarvis_send_mouse_drag(
+                    int(start_x),
+                    int(start_y),
+                    int(end_x),
+                    int(end_y),
+                    btn_code,
+                    int(steps),
+                    int(step_delay_ms),
+                )
+            )
+        self._last_mouse_status = {
+            "action": "drag_select",
+            "x": int(end_x),
+            "y": int(end_y),
+            "start_x": int(start_x),
+            "start_y": int(start_y),
+            "button": button,
+            "status": "ok" if ok else "failed",
+        }
+        return ok
+
+    def click_uia_element(
+        self, name_substr: str, hwnd: int = 0, button: str = "left", clicks: int = 1
+    ) -> bool:
+        if self.is_emergency_stopped or not name_substr.strip():
+            return False
+        dll = self._require_dll()
+        if not hasattr(dll, "jarvis_click_uia_element"):
+            raise RuntimeError("jarvis_desktop.dll must be rebuilt to support UIA element click.")
+        btn_code = {"left": 0, "right": 1, "middle": 2}.get(button.lower(), 0)
+        with self._io_lock:
+            ok = bool(
+                dll.jarvis_click_uia_element(
+                    int(hwnd), name_substr.strip(), btn_code, int(clicks)
+                )
+            )
+        self._last_mouse_status = {
+            "action": "uia_click",
+            "target": name_substr.strip(),
+            "status": "ok" if ok else "not_found",
+        }
+        return ok
+
+    def get_clipboard_text(self, max_chars: int = 32768) -> str:
+        dll = self._require_dll()
+        if not hasattr(dll, "jarvis_get_clipboard_text"):
+            return ""
+        buf = ctypes.create_unicode_buffer(max_chars)
+        n = dll.jarvis_get_clipboard_text(buf, max_chars)
+        return buf.value if n > 0 else ""
 
     def click_mouse(
         self, x: int | None = None, y: int | None = None, button: str = "left", clicks: int = 1
@@ -378,14 +538,29 @@ class NativeDesktopEngine:
         cx = int(x) if x is not None else -2147483648
         cy = int(y) if y is not None else -2147483648
         with self._io_lock:
-            return bool(dll.jarvis_send_mouse_click(cx, cy, btn_code, int(clicks)))
+            ok = bool(dll.jarvis_send_mouse_click(cx, cy, btn_code, int(clicks)))
+        self._last_mouse_status = {
+            "action": "click",
+            "x": x,
+            "y": y,
+            "button": button,
+            "clicks": clicks,
+            "status": "ok" if ok else "failed",
+        }
+        return ok
 
     def scroll_mouse(self, clicks: int) -> bool:
         if self.is_emergency_stopped:
             return False
         dll = self._require_dll()
         with self._io_lock:
-            return bool(dll.jarvis_send_mouse_scroll(int(clicks) * 120))
+            ok = bool(dll.jarvis_send_mouse_scroll(int(clicks) * 120))
+        self._last_mouse_status = {
+            "action": "scroll",
+            "clicks": int(clicks),
+            "status": "ok" if ok else "failed",
+        }
+        return ok
 
     def capture_screen_png(
         self,

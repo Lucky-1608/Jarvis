@@ -263,6 +263,65 @@ void map_to_virtual_desktop(int x, int y, LONG& out_dx, LONG& out_dy) {
     out_dy = (LONG)(((double)(y - vy) * 65535.0) / (double)(vh - 1));
 }
 
+bool find_uia_element_rect(
+    IUIAutomationTreeWalker* walker,
+    IUIAutomationElement* elem,
+    const std::wstring& needle_lower,
+    int depth,
+    int max_depth,
+    int& visited,
+    RECT& out_rect
+) {
+    if (!elem || depth > max_depth || visited >= 140) return false;
+    visited++;
+
+    BSTR bName = nullptr;
+    BSTR bAutoId = nullptr;
+    BOOL isEnabled = TRUE;
+    RECT rc{};
+    elem->get_CurrentName(&bName);
+    elem->get_CurrentAutomationId(&bAutoId);
+    elem->get_CurrentIsEnabled(&isEnabled);
+    elem->get_CurrentBoundingRectangle(&rc);
+
+    std::wstring name = bName ? bName : L"";
+    std::wstring autoId = bAutoId ? bAutoId : L"";
+    if (bName) SysFreeString(bName);
+    if (bAutoId) SysFreeString(bAutoId);
+
+    auto to_lower = [](std::wstring s) {
+        for (auto& ch : s) {
+            if (ch >= L'A' && ch <= L'Z') ch = (wchar_t)(ch - L'A' + L'a');
+        }
+        return s;
+    };
+
+    if (isEnabled && (rc.right > rc.left) && (rc.bottom > rc.top)) {
+        if (to_lower(name).find(needle_lower) != std::wstring::npos ||
+            to_lower(autoId).find(needle_lower) != std::wstring::npos) {
+            out_rect = rc;
+            return true;
+        }
+    }
+
+    if (depth == max_depth) return false;
+    IUIAutomationElement* child = nullptr;
+    if (SUCCEEDED(walker->GetFirstChildElement(elem, &child)) && child) {
+        while (child && visited < 140) {
+            if (find_uia_element_rect(walker, child, needle_lower, depth + 1, max_depth, visited, out_rect)) {
+                child->Release();
+                return true;
+            }
+            IUIAutomationElement* next = nullptr;
+            walker->GetNextSiblingElement(child, &next);
+            child->Release();
+            child = next;
+        }
+        if (child) child->Release();
+    }
+    return false;
+}
+
 } // namespace
 
 extern "C" {
@@ -528,6 +587,119 @@ __declspec(dllexport) int __cdecl jarvis_send_mouse_scroll(int delta) {
     input.mi.mouseData = (DWORD)delta;
     UINT sent = SendInput(1, &input, sizeof(INPUT));
     return sent == 1 ? 1 : 0;
+}
+
+__declspec(dllexport) int __cdecl jarvis_get_cursor_pos(int* out_x, int* out_y) {
+    if (!out_x || !out_y) return 0;
+    POINT pt{};
+    if (!GetCursorPos(&pt)) return 0;
+    *out_x = (int)pt.x;
+    *out_y = (int)pt.y;
+    return 1;
+}
+
+__declspec(dllexport) int __cdecl jarvis_send_mouse_move_smooth(int target_x, int target_y, int steps, int step_delay_ms) {
+    POINT start{};
+    if (!GetCursorPos(&start)) {
+        return jarvis_send_mouse_move(target_x, target_y);
+    }
+    int n = steps < 1 ? 1 : (steps > 120 ? 120 : steps);
+    int delay = step_delay_ms < 0 ? 0 : (step_delay_ms > 50 ? 50 : step_delay_ms);
+    for (int i = 1; i <= n; i++) {
+        double t = (double)i / (double)n;
+        // Smoothstep ease-in-out
+        double eased = t * t * (3.0 - 2.0 * t);
+        int cur_x = (int)(start.x + (target_x - start.x) * eased);
+        int cur_y = (int)(start.y + (target_y - start.y) * eased);
+        if (!jarvis_send_mouse_move(cur_x, cur_y)) return 0;
+        if (delay > 0 && i < n) Sleep((DWORD)delay);
+    }
+    return 1;
+}
+
+__declspec(dllexport) int __cdecl jarvis_send_mouse_drag(
+    int start_x, int start_y, int end_x, int end_y, int button, int steps, int step_delay_ms
+) {
+    DWORD downFlag = MOUSEEVENTF_LEFTDOWN;
+    DWORD upFlag = MOUSEEVENTF_LEFTUP;
+    if (button == 1) {
+        downFlag = MOUSEEVENTF_RIGHTDOWN;
+        upFlag = MOUSEEVENTF_RIGHTUP;
+    } else if (button == 2) {
+        downFlag = MOUSEEVENTF_MIDDLEDOWN;
+        upFlag = MOUSEEVENTF_MIDDLEUP;
+    }
+
+    if (!jarvis_send_mouse_move(start_x, start_y)) return 0;
+    Sleep(15);
+
+    INPUT down{};
+    down.type = INPUT_MOUSE;
+    down.mi.dwFlags = downFlag;
+    if (SendInput(1, &down, sizeof(INPUT)) != 1) return 0;
+    Sleep(20);
+
+    int moved = jarvis_send_mouse_move_smooth(end_x, end_y, steps < 4 ? 16 : steps, step_delay_ms < 1 ? 8 : step_delay_ms);
+    Sleep(20);
+
+    INPUT up{};
+    up.type = INPUT_MOUSE;
+    up.mi.dwFlags = upFlag;
+    UINT released = SendInput(1, &up, sizeof(INPUT));
+    return (moved && released == 1) ? 1 : 0;
+}
+
+__declspec(dllexport) int __cdecl jarvis_click_uia_element(
+    uint64_t hwnd_val, const wchar_t* name_substr, int button, int clicks
+) {
+    if (!name_substr || !name_substr[0]) return 0;
+    HWND hwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(hwnd_val));
+    if (!hwnd) hwnd = GetForegroundWindow();
+    if (!IsWindow(hwnd)) return 0;
+
+    std::wstring needle(name_substr);
+    for (auto& ch : needle) {
+        if (ch >= L'A' && ch <= L'Z') ch = (wchar_t)(ch - L'A' + L'a');
+    }
+
+    ComInitGuard com;
+    IUIAutomation* uia = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_IUIAutomation, (void**)&uia)) || !uia) {
+        return 0;
+    }
+
+    IUIAutomationElement* root = nullptr;
+    IUIAutomationTreeWalker* walker = nullptr;
+    RECT target{};
+    bool found = false;
+    if (SUCCEEDED(uia->ElementFromHandle(hwnd, &root)) && root && SUCCEEDED(uia->get_ControlViewWalker(&walker)) && walker) {
+        int visited = 0;
+        found = find_uia_element_rect(walker, root, needle, 0, 5, visited, target);
+    }
+    if (walker) walker->Release();
+    if (root) root->Release();
+    uia->Release();
+
+    if (!found) return 0;
+    int cx = (target.left + target.right) / 2;
+    int cy = (target.top + target.bottom) / 2;
+    return jarvis_send_mouse_click(cx, cy, button, clicks);
+}
+
+__declspec(dllexport) int __cdecl jarvis_get_clipboard_text(wchar_t* out_buf, int buf_len) {
+    if (!out_buf || buf_len <= 0) return -1;
+    if (!OpenClipboard(nullptr)) return 0;
+    int written = 0;
+    HANDLE hData = GetClipboardData(CF_UNICODETEXT);
+    if (hData) {
+        const wchar_t* text = static_cast<const wchar_t*>(GlobalLock(hData));
+        if (text) {
+            written = write_wstring_buf(std::wstring(text), out_buf, buf_len);
+            GlobalUnlock(hData);
+        }
+    }
+    CloseClipboard();
+    return written;
 }
 
 __declspec(dllexport) int __cdecl jarvis_capture_screen_bgra(int x, int y, int width, int height, uint8_t* out_buf, int max_bytes) {

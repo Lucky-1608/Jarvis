@@ -215,3 +215,48 @@ async def test_native_win32_dll_and_live_notepad_typing():
             proc.wait(timeout=3)
         except Exception:
             proc.kill()
+
+
+def test_desktop_tools_registry_and_native_cursor_exports():
+    from jarvis.automation.desktop.tools import get_desktop_tools
+
+    names = {t.metadata.name for t in get_desktop_tools()}
+    expected = {
+        "desktop_mouse_move",
+        "desktop_mouse_click",
+        "desktop_mouse_drag",
+        "desktop_get_cursor",
+        "desktop_scroll",
+        "desktop_keyboard_type",
+        "desktop_keyboard_hotkey",
+        "desktop_window_manager",
+        "desktop_uia_inspect",
+        "desktop_uia_click",
+        "desktop_read_clipboard",
+        "desktop_screen_capture",
+    }
+    assert expected.issubset(names)
+
+    if sys.platform == "win32" and native_desktop_engine.is_available:
+        pos = native_desktop_engine.get_cursor_pos()
+        assert "x" in pos and "y" in pos
+        assert isinstance(pos["x"], int) and isinstance(pos["y"], int)
+        # Verify new DLL symbols are bound on the loaded handle
+        dll = native_desktop_engine._dll
+        assert dll is not None
+        for sym in (
+            "jarvis_get_cursor_pos",
+            "jarvis_send_mouse_move_smooth",
+            "jarvis_send_mouse_drag",
+            "jarvis_click_uia_element",
+            "jarvis_get_clipboard_text",
+        ):
+            assert hasattr(dll, sym), f"Missing C++ export {sym}"
+        # Verify emergency stop cleanly refuses drag & UIA click
+        native_desktop_engine.emergency_stop()
+        try:
+            assert native_desktop_engine.drag_mouse(10, 10, 20, 20) is False
+            assert native_desktop_engine.click_uia_element("File") is False
+            assert native_desktop_engine.move_mouse_smooth(10, 10) is False
+        finally:
+            native_desktop_engine.reset_emergency_stop()

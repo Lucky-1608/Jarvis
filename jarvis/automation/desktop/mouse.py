@@ -15,15 +15,30 @@ logger = structlog.get_logger(__name__)
 
 
 class MouseController:
-    """Controls the physical mouse via NativeDesktopEngine."""
+    """Controls the physical mouse via NativeDesktopEngine (Win32 C++ SendInput)."""
 
     @classmethod
-    async def move_to(cls, x: int, y: int, duration: float = 0.0) -> dict[str, Any]:
-        ok = await asyncio.to_thread(native_desktop_engine.move_mouse, int(x), int(y))
+    async def get_cursor_pos(cls) -> dict[str, int]:
+        return await asyncio.to_thread(native_desktop_engine.get_cursor_pos)
+
+    @classmethod
+    async def move_to(
+        cls, x: int, y: int, duration: float = 0.0, smooth: bool = False
+    ) -> dict[str, Any]:
+        if smooth or duration > 0.0:
+            steps = max(8, min(90, int(duration * 60))) if duration > 0.0 else 20
+            step_delay_ms = max(2, min(20, int((duration * 1000) / steps))) if duration > 0.0 else 6
+            ok = await asyncio.to_thread(
+                native_desktop_engine.move_mouse_smooth, int(x), int(y), steps, step_delay_ms
+            )
+            action = "smooth_move"
+        else:
+            ok = await asyncio.to_thread(native_desktop_engine.move_mouse, int(x), int(y))
+            action = "move"
         if not ok:
             raise RuntimeError("Native SendInput mouse move failed or emergency stop is active.")
-        logger.info("mouse.moved", x=x, y=y)
-        return {"action": "move", "x": x, "y": y, "status": "success"}
+        logger.info("mouse.moved", x=x, y=y, action=action)
+        return {"action": action, "x": x, "y": y, "status": "success"}
 
     @classmethod
     async def click(
@@ -56,14 +71,62 @@ class MouseController:
 
     @classmethod
     async def drag_to(
-        cls, x: int, y: int, duration: float = 0.25, button: str = "left"
+        cls,
+        x: int,
+        y: int,
+        duration: float = 0.25,
+        button: str = "left",
+        start_x: int | None = None,
+        start_y: int | None = None,
     ) -> dict[str, Any]:
-        try:
-            import pyautogui
-        except ImportError as exc:
-            raise RuntimeError("pyautogui is required for interpolated drag_to.") from exc
         if native_desktop_engine.is_emergency_stopped:
             raise RuntimeError("Emergency stop is active.")
-        await asyncio.to_thread(pyautogui.dragTo, x, y, duration, button=button)
-        logger.info("mouse.dragged", x=x, y=y, button=button)
-        return {"action": "drag", "x": x, "y": y, "button": button, "status": "success"}
+        if start_x is None or start_y is None:
+            cur = await cls.get_cursor_pos()
+            start_x = cur["x"] if start_x is None else start_x
+            start_y = cur["y"] if start_y is None else start_y
+        steps = max(12, min(90, int(max(duration, 0.1) * 60)))
+        step_delay_ms = max(3, min(20, int((max(duration, 0.1) * 1000) / steps)))
+        ok = await asyncio.to_thread(
+            native_desktop_engine.drag_mouse,
+            int(start_x),
+            int(start_y),
+            int(x),
+            int(y),
+            button,
+            steps,
+            step_delay_ms,
+        )
+        if not ok:
+            raise RuntimeError(
+                "Native SendInput mouse drag/select failed or emergency stop is active."
+            )
+        logger.info("mouse.dragged", start_x=start_x, start_y=start_y, x=x, y=y, button=button)
+        return {
+            "action": "drag_select",
+            "start_x": int(start_x),
+            "start_y": int(start_y),
+            "x": int(x),
+            "y": int(y),
+            "button": button,
+            "status": "success",
+        }
+
+    @classmethod
+    async def click_element(
+        cls, name: str, hwnd: int = 0, button: str = "left", clicks: int = 1
+    ) -> dict[str, Any]:
+        ok = await asyncio.to_thread(
+            native_desktop_engine.click_uia_element, name, int(hwnd), button, int(clicks)
+        )
+        if not ok:
+            raise RuntimeError(f"UIA element '{name}' not found or click blocked.")
+        logger.info("mouse.uia_clicked", name=name, hwnd=hwnd, button=button, clicks=clicks)
+        return {
+            "action": "uia_click",
+            "name": name,
+            "hwnd": int(hwnd),
+            "button": button,
+            "clicks": int(clicks),
+            "status": "success",
+        }

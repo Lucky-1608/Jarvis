@@ -39,6 +39,13 @@ class MouseMoveTool(Tool):
             parameters=[
                 ToolParameter(name="x", type="integer", description="X coordinate"),
                 ToolParameter(name="y", type="integer", description="Y coordinate"),
+                ToolParameter(
+                    name="smooth",
+                    type="boolean",
+                    description="Interpolate cursor smoothly using ease-in-out",
+                    required=False,
+                    default=True,
+                ),
             ],
         )
 
@@ -50,7 +57,8 @@ class MouseMoveTool(Tool):
         try:
             from jarvis.automation.desktop.mouse import MouseController
 
-            result = await MouseController.move_to(int(x), int(y))
+            smooth = bool(params.get("smooth", True))
+            result = await MouseController.move_to(int(x), int(y), smooth=smooth)
             return ToolResult(success=True, output=result)
         except Exception as exc:
             return ToolResult(success=False, error=str(exc))
@@ -407,15 +415,182 @@ class DesktopScreenCaptureTool(Tool):
             return ToolResult(success=False, error=str(exc))
 
 
+class MouseDragTool(Tool):
+    """Drag the mouse between two points to select text, move items, or draw."""
+
+    @property
+    def metadata(self) -> ToolMetadata:
+        return ToolMetadata(
+            name="desktop_mouse_drag",
+            description=(
+                "Click and drag from (start_x, start_y) to (end_x, end_y) using native Win32 "
+                "SendInput to select text, drag windows, or interact with canvas controls."
+            ),
+            category=ToolCategory.DESKTOP,
+            risk_level=RiskLevel.MEDIUM,
+            side_effects="device_control",
+            parameters=[
+                ToolParameter(name="start_x", type="integer", description="Start X coordinate"),
+                ToolParameter(name="start_y", type="integer", description="Start Y coordinate"),
+                ToolParameter(name="end_x", type="integer", description="End X coordinate"),
+                ToolParameter(name="end_y", type="integer", description="End Y coordinate"),
+                ToolParameter(
+                    name="button",
+                    type="string",
+                    description="'left', 'right', or 'middle'",
+                    required=False,
+                    default="left",
+                ),
+                ToolParameter(
+                    name="duration",
+                    type="number",
+                    description="Drag duration in seconds (default 0.25)",
+                    required=False,
+                    default=0.25,
+                ),
+            ],
+        )
+
+    async def execute(self, **params: Any) -> ToolResult:
+        try:
+            from jarvis.automation.desktop.mouse import MouseController
+
+            result = await MouseController.drag_to(
+                x=int(params["end_x"]),
+                y=int(params["end_y"]),
+                start_x=int(params["start_x"]),
+                start_y=int(params["start_y"]),
+                button=str(params.get("button", "left")),
+                duration=float(params.get("duration", 0.25)),
+            )
+            return ToolResult(success=True, output=result)
+        except Exception as exc:
+            return ToolResult(success=False, error=str(exc))
+
+
+class MousePositionTool(Tool):
+    """Read current physical cursor coordinates (X, Y) natively."""
+
+    @property
+    def metadata(self) -> ToolMetadata:
+        return ToolMetadata(
+            name="desktop_get_cursor",
+            description="Get the current physical mouse cursor (x, y) coordinates on screen.",
+            category=ToolCategory.DESKTOP,
+            risk_level=RiskLevel.LOW,
+            side_effects="none",
+            parameters=[],
+        )
+
+    async def execute(self, **params: Any) -> ToolResult:
+        try:
+            from jarvis.automation.desktop.mouse import MouseController
+
+            pos = await MouseController.get_cursor_pos()
+            return ToolResult(success=True, output=pos)
+        except Exception as exc:
+            return ToolResult(success=False, error=str(exc))
+
+
+class UIAClickElementTool(Tool):
+    """Find a visible UI element by name or AutomationId via Windows UIA and click its center."""
+
+    @property
+    def metadata(self) -> ToolMetadata:
+        return ToolMetadata(
+            name="desktop_uia_click",
+            description=(
+                "Locate an enabled UI button, tab, menu item, or input field by name or "
+                "AutomationId via Microsoft UI Automation and click its center."
+            ),
+            category=ToolCategory.DESKTOP,
+            risk_level=RiskLevel.MEDIUM,
+            side_effects="device_control",
+            parameters=[
+                ToolParameter(
+                    name="name",
+                    type="string",
+                    description="Case-insensitive substring of element Name or AutomationId",
+                ),
+                ToolParameter(
+                    name="hwnd",
+                    type="integer",
+                    description="Optional target window HWND (0 = foreground window)",
+                    required=False,
+                    default=0,
+                ),
+                ToolParameter(
+                    name="button",
+                    type="string",
+                    description="'left', 'right', or 'middle'",
+                    required=False,
+                    default="left",
+                ),
+                ToolParameter(
+                    name="clicks",
+                    type="integer",
+                    description="Number of clicks (1 or 2)",
+                    required=False,
+                    default=1,
+                ),
+            ],
+        )
+
+    async def execute(self, **params: Any) -> ToolResult:
+        name = str(params.get("name") or "").strip()
+        if not name:
+            return ToolResult(success=False, error="Element name is required.")
+        try:
+            from jarvis.automation.desktop.mouse import MouseController
+
+            result = await MouseController.click_element(
+                name=name,
+                hwnd=int(params.get("hwnd") or 0),
+                button=str(params.get("button", "left")),
+                clicks=int(params.get("clicks", 1)),
+            )
+            return ToolResult(success=True, output=result)
+        except Exception as exc:
+            return ToolResult(success=False, error=str(exc))
+
+
+class ClipboardReadTool(Tool):
+    """Read current Unicode text from the Windows clipboard for screen/selection monitoring."""
+
+    @property
+    def metadata(self) -> ToolMetadata:
+        return ToolMetadata(
+            name="desktop_read_clipboard",
+            description="Read the current Unicode text content of the Windows clipboard.",
+            category=ToolCategory.DESKTOP,
+            risk_level=RiskLevel.MEDIUM,
+            side_effects="read_local",
+            parameters=[],
+        )
+
+    async def execute(self, **params: Any) -> ToolResult:
+        try:
+            from jarvis.automation.desktop.native_engine import native_desktop_engine
+
+            text = await asyncio.to_thread(native_desktop_engine.get_clipboard_text)
+            return ToolResult(success=True, output={"text": text, "length": len(text)})
+        except Exception as exc:
+            return ToolResult(success=False, error=str(exc))
+
+
 def get_desktop_tools() -> list[Tool]:
     """Return instances of all built-in native desktop tools."""
     return [
         MouseMoveTool(),
         MouseClickTool(),
+        MouseDragTool(),
+        MousePositionTool(),
         MouseScrollTool(),
         KeyboardTypeTool(),
         KeyboardHotkeyTool(),
         WindowManagerTool(),
         UIAInspectTool(),
+        UIAClickElementTool(),
+        ClipboardReadTool(),
         DesktopScreenCaptureTool(),
     ]
