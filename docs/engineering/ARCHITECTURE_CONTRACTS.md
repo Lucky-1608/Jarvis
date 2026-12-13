@@ -1,6 +1,6 @@
 # Architecture contracts
 
-These boundaries describe Jarvis at `261428d`. The [matrix](FEATURE_TRACEABILITY_MATRIX.md)
+These boundaries describe Jarvis at `261428d`. The [matrix](../../JARVIS_FINAL_WALKTHROUGH.md#archive)
 separates observed behavior from the implementation map.
 
 | Boundary | Existing owner in the codebase | Contract |
@@ -26,7 +26,7 @@ an active duplicate retains the original ID.
 
 No schema or endpoint signature changed. Reads do not remove records. Snapshot
 payloads captured before a row expires retain their original contents. Snapshot
-restore has separate retention considerations in [blockers](BLOCKERS.md).
+restore has separate retention considerations in [blockers](../../JARVIS_FINAL_WALKTHROUGH.md#archive).
 
 ## Startup
 

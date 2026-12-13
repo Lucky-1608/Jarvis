@@ -22,7 +22,7 @@
 - `LivingCoreCanvas.tsx` (lazy-loaded) + `JarvisCore3D.tsx`: Custom GLSL liquid-glass + Fresnel + Fibonacci neural particles with iGPU Eco mode (`lowPowerMode`), DPR capping, and viewport visibility pause.
 - `WebGLFallbackBlob.tsx`: Smooth radial-glass 2D Canvas fallback that halts `requestAnimationFrame` completely under `prefers-reduced-motion: reduce`.
 
-## 4. Production Build & Playwright Verification (`docs/engineering/FRONTEND_REDESIGN_REPORT.md`)
+## 4. Production Build & Playwright Verification ([Historical browser evidence](JARVIS_FINAL_WALKTHROUGH.md#archive))
 
 - TypeScript check (`npm run typecheck`): **0 errors**.
 - Vite production build (`npm run build`): **4.52s**, `2,791` modules; Three.js isolated in lazy `LivingCoreCanvas-*.js`; CSS `16.47 kB` gzip.

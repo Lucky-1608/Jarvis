@@ -1,7 +1,7 @@
 # Jarvis core contracts v1.0
 
 Branch engineering/verification-baseline. These are the integration requirements
-for the upgrade. Evidence and gaps are tracked separately in [the tracker](IMPLEMENTATION_TRACKER.md).
+for the upgrade. Evidence and gaps are tracked separately in [the tracker](../../../JARVIS_FINAL_WALKTHROUGH.md#archive).
 Compatible additions are optional fields. Breaking changes need a new major version,
 migration and compatibility tests. Jarvis owns its runtime and data independently of VAS.AI.
 
