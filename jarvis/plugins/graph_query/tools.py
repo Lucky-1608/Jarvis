@@ -32,15 +32,19 @@ class GraphQueryTool(Tool):
         entity = validated["entity"]
         project = validated.get("project_name")
         try:
-            from jarvis.memory.graphify_registry import GraphifyRegistry
+            from jarvis.server.dependencies import get_brain
 
-            registry = GraphifyRegistry()
-            projects = [project] if project else registry.list_projects()
+            registry = get_brain()._graph_registry
+            if not registry:
+                return ToolResult(success=False, error="Graph registry unavailable")
+            projects = [project] if project else list(registry.get_projects())
+            if len(projects) != 1:
+                return ToolResult(success=False, error="Select an indexed graph project")
             matches: list[dict[str, Any]] = []
             for proj in projects:
-                gm = registry.get_project(proj)
-                if gm is None or not gm.is_loaded:
-                    continue
+                gm = registry.get_graph(proj)
+                if gm is None or not gm.is_available():
+                    return ToolResult(success=False, error="Graph unavailable")
                 hits = gm.search_entities(entity, limit=5)
                 for h in hits:
                     matches.append({"project": proj, **h})

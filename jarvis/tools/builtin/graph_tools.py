@@ -259,6 +259,7 @@ class GraphAddProjectTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="graph_add_project",
+            dangerous=True,
             description="Add a new project to the knowledge graph registry",
             category=ToolCategory.MEMORY,
             parameters=[

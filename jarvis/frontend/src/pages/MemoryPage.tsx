@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Background, Controls, Edge, Node, ReactFlow } from '@xyflow/react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Background, Controls, Edge, MarkerType, Node, ReactFlow } from '@xyflow/react';
 import {
   AlertTriangle,
   Brain,
@@ -55,6 +55,10 @@ export function MemoryPage() {
   // Knowledge Graph
   const [projects, setProjects] = useState<string[]>([]);
   const [activeProj, setActiveProj] = useState('');
+  const graphRequest = useRef(0);
+  const [projectName, setProjectName] = useState('');
+  const [sourceDir, setSourceDir] = useState('');
+  const [building, setBuilding] = useState(false);
   const [graphQuery, setGraphQuery] = useState('');
   const [graphHits, setGraphHits] = useState<any[]>([]);
   const [graphStats, setGraphStats] = useState<any>(null);
@@ -121,11 +125,17 @@ export function MemoryPage() {
   }, []);
 
   useEffect(() => {
+    let current = true;
+    graphRequest.current++;
+    setGraphHits([]);
+    setExplainedEntity(null);
+    setGraphStats(null);
     if (tab === 'graph' && activeProj) {
       void api.get(`/api/graph/stats?project_name=${encodeURIComponent(activeProj)}`).then((r) => {
-        if (r.ok) setGraphStats(r.data);
+        if (current && r.ok) setGraphStats(r.data);
       });
     }
+    return () => { current = false; };
   }, [tab, activeProj]);
 
   const visibleMemories = useMemo(() => {
@@ -206,38 +216,70 @@ export function MemoryPage() {
     }
   };
 
+  const buildGraph = async () => {
+    const name = projectName.trim();
+    if (building || !name || !sourceDir.trim()) return;
+    setBuilding(true);
+    try {
+      const result = await api.post(projects.includes(name) ? '/api/graph/build' : '/api/graph/project', {
+        project_name: name,
+        directory: sourceDir.trim(),
+      });
+      if (!result.ok) {
+        toast({ title: 'Could not index code', description: result.detail, variant: 'destructive' });
+        return;
+      }
+      graphRequest.current++;
+      setGraphHits([]);
+      setExplainedEntity(null);
+      setActiveProj(name);
+      if (result.data.nodes) setGraphStats(result.data);
+      setProjectName('');
+      setSourceDir('');
+      toast({ title: 'Code graph saved', description: name });
+      if (name === activeProj) await loadAll();
+    } finally {
+      setBuilding(false);
+    }
+  };
+
   const handleGraphQuery = async () => {
     if (!activeProj || !graphQuery.trim()) return;
+    const queryId = ++graphRequest.current;
+    setGraphHits([]);
+    setExplainedEntity(null);
+    const project = encodeURIComponent(activeProj);
     const res = await api.get(
-      `/api/graph/query?project_name=${encodeURIComponent(activeProj)}&q=${encodeURIComponent(graphQuery.trim())}&limit=20`
+      '/api/graph/query?project_name=' + project + '&q=' + encodeURIComponent(graphQuery.trim()) + '&limit=20'
     );
-    if (res.ok) {
-      const hits = res.data.results || [];
-      setGraphHits(hits);
-      if (hits.length > 0) {
-        const entityName = hits[0].label || hits[0].name || hits[0].id;
-        if (entityName) {
-          const ex = await api.get(
-            `/api/graph/explain/${encodeURIComponent(String(entityName))}?project_name=${encodeURIComponent(activeProj)}`
-          );
-          if (ex.ok) setExplainedEntity(ex.data);
-        }
-      }
+    if (graphRequest.current !== queryId) return;
+    if (!res.ok) {
+      toast({ title: 'Graph search failed', description: res.detail, variant: 'destructive' });
+      return;
     }
+    const hits = res.data.results || [];
+    setGraphHits(hits);
+    if (!hits.length) {
+      toast({ title: 'No matching entities' });
+      return;
+    }
+    const ex = await api.get('/api/graph/explain/' + encodeURIComponent(hits[0].id) + '?project_name=' + project);
+    if (graphRequest.current !== queryId) return;
+    if (ex.ok) setExplainedEntity(ex.data);
+    else toast({ title: 'Entity details unavailable', description: ex.detail, variant: 'destructive' });
   };
 
   const { kgNodes, kgEdges } = useMemo(() => {
     const nodes: Node[] = [];
     const edges: Edge[] = [];
     const seen = new Set<string>();
-
-    const centerLabel = explainedEntity?.entity || explainedEntity?.label || graphQuery || activeProj;
-    if (graphHits.length > 0) {
-      const rootId = 'root-query';
+    if (explainedEntity?.id && Array.isArray(explainedEntity.connections)) {
+      const rootId = String(explainedEntity.id);
+      const centerLabel = explainedEntity.attributes?.label || rootId;
       nodes.push({
         id: rootId,
         position: { x: 260, y: 170 },
-        data: { label: `Query: ${centerLabel}` },
+        data: { label: centerLabel },
         style: {
           background: '#161b26',
           color: '#38d2f4',
@@ -249,17 +291,18 @@ export function MemoryPage() {
       });
       seen.add(rootId);
 
-      graphHits.slice(0, 12).forEach((hit, idx) => {
-        const id = String(hit.id || hit.name || hit.label || `hit-${idx}`);
+      const connections = explainedEntity.connections.slice(0, 12);
+      connections.forEach((link: { neighbor: string; relation: string; direction: string }, idx: number) => {
+        const id = String(link.neighbor);
         if (seen.has(id)) return;
         seen.add(id);
-        const angle = (idx / Math.min(12, graphHits.length)) * Math.PI * 2;
+        const angle = (idx / connections.length) * Math.PI * 2;
         const rx = 240;
         const ry = 140;
         nodes.push({
           id,
           position: { x: Math.round(260 + Math.cos(angle) * rx), y: Math.round(170 + Math.sin(angle) * ry) },
-          data: { label: String(hit.label || hit.name || hit.id || 'Entity').slice(0, 36) },
+          data: { label: id.slice(0, 36) },
           style: {
             background: '#12161f',
             color: '#edf2f8',
@@ -270,14 +313,16 @@ export function MemoryPage() {
         });
         edges.push({
           id: `e-${rootId}-${id}`,
-          source: rootId,
-          target: id,
+          source: link.direction === 'in' ? id : rootId,
+          target: link.direction === 'in' ? rootId : id,
+          label: link.relation,
+          markerEnd: { type: MarkerType.ArrowClosed, color: '#38d2f4' },
           style: { stroke: '#38d2f4' },
         });
       });
     }
     return { kgNodes: nodes, kgEdges: edges };
-  }, [graphHits, explainedEntity, graphQuery, activeProj]);
+  }, [explainedEntity]);
 
   const handleRecordExperience = async () => {
     if (expSubject.trim().length < 2 || expSummaryText.trim().length < 2) return;
@@ -535,6 +580,21 @@ export function MemoryPage() {
           </div>
         ) : tab === 'graph' ? (
           <div className="space-y-4">
+            <details className="text-xs text-[var(--j-muted)]">
+              <summary className="cursor-pointer">Index an authorized code folder</summary>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <input aria-label="Graph project name" value={projectName} placeholder="Project name"
+                  onChange={(e) => setProjectName(e.target.value)} maxLength={80}
+                  className="rounded-lg border border-[var(--j-border)] bg-[var(--j-canvas)] px-3 py-2" />
+                <input aria-label="Source directory" value={sourceDir} placeholder="Folder inside file root"
+                  onChange={(e) => setSourceDir(e.target.value)}
+                  className="rounded-lg border border-[var(--j-border)] bg-[var(--j-canvas)] px-3 py-2" />
+                <ActionButton variant="primary" disabled={!sourceDir.trim() || !projectName.trim() || building}
+                  onClick={() => void buildGraph()}>
+                  {building ? 'Indexing…' : projects.includes(projectName.trim()) ? 'Rebuild graph' : 'Add project'}
+                </ActionButton>
+              </div>
+            </details>
             <SurfaceCard className="flex flex-wrap items-center gap-2">
               <select
                 value={activeProj}

@@ -10,23 +10,13 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from jarvis.config.settings import PROJECT_ROOT, get_settings
+from jarvis.config.settings import PROJECT_ROOT
 from jarvis.engineering.coding_engine import CodingEngine
 from jarvis.engineering.devops_engine import DevOpsEngine
 from jarvis.security.files import allowed_file_path
-from jarvis.server.auth import AuthPrincipal, get_current_principal, require_roles
+from jarvis.server.auth import AuthPrincipal, get_current_principal, require_roles, workspace_owner
 from jarvis.server.dependencies import get_brain
 from jarvis.team.core.reviewer_agent import ReviewerAgent
-
-
-async def workspace_owner(principal: AuthPrincipal = Depends(get_current_principal)) -> None:
-    if (
-        principal.user_id != 1
-        or not principal.is_admin
-        or principal.device_id
-        or get_settings().server.deployment_profile == "public_demo"
-    ):
-        raise HTTPException(403, "Local development requires an owner session")
 
 
 router = APIRouter(

@@ -4,10 +4,21 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from jarvis.server.auth import AuthPrincipal, get_current_principal
+from jarvis.server.auth import AuthPrincipal, get_current_principal, workspace_owner
 from jarvis.server.dependencies import get_brain
 
-router = APIRouter(prefix="/graph", tags=["Knowledge Graph"])
+router = APIRouter(
+    prefix="/graph", tags=["Knowledge Graph"], dependencies=[Depends(workspace_owner)]
+)
+
+
+async def _build(operation):
+    try:
+        return await operation
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (RuntimeError, OSError) as exc:
+        raise HTTPException(503, "Graph extraction unavailable or failed") from exc
 
 
 def _get_graph(project_name: str):
@@ -29,7 +40,7 @@ class BuildRequest(BaseModel):
 @router.post("/build")
 async def build_graph(req: BuildRequest, principal: AuthPrincipal = Depends(get_current_principal)):
     graph = _get_graph(req.project_name)
-    result = await graph.build(req.directory)
+    result = await _build(graph.build(req.directory))
     return {"status": "ok", **result}
 
 
@@ -92,7 +103,7 @@ async def add_project(req: AddProjectRequest, principal: AuthPrincipal = Depends
     registry = getattr(brain, "_graph_registry", None)
     if not registry:
         raise HTTPException(status_code=503, detail="Knowledge graph registry not available")
-    await registry.add_project(req.project_name, req.directory)
+    await _build(registry.add_project(req.project_name, req.directory))
     return {"status": "ok", "project_name": req.project_name}
 
 
@@ -105,7 +116,7 @@ async def list_projects(principal: AuthPrincipal = Depends(get_current_principal
     if hasattr(registry, "list_projects"):
         projects = registry.list_projects()
     elif hasattr(registry, "projects"):
-        projects = list(registry.projects.keys())
+        projects = list(registry.get_projects())
     else:
         projects = []
     return {"projects": projects}

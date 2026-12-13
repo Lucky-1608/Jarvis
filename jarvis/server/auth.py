@@ -359,3 +359,13 @@ def require_roles(*allowed_roles: str):
         return principal
 
     return _dependency
+
+
+async def workspace_owner(principal: AuthPrincipal = Depends(get_current_principal)) -> None:
+    if (
+        principal.user_id != 1
+        or not principal.is_admin
+        or principal.device_id
+        or get_settings().server.deployment_profile == "public_demo"
+    ):
+        raise HTTPException(403, "Local workspace access requires an owner session")

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
+import tempfile
 from pathlib import Path
 
 import networkx as nx
@@ -9,7 +11,9 @@ import structlog
 from rapidfuzz import fuzz
 from rapidfuzz import process as fuzz_process
 
-from jarvis.events.bus import Event, EventTypes, get_event_bus
+from jarvis.events.bus import Event, get_event_bus
+
+from jarvis.security.files import allowed_file_path
 
 logger = structlog.get_logger(__name__)
 
@@ -23,6 +27,8 @@ class GraphifyMemory:
         self._graph_path = self._data_dir / "graph.json"
         self._graph: nx.DiGraph | None = None
         self._bus = get_event_bus()
+        self._building = asyncio.Lock()
+        self.source: Path | None = None
 
     async def initialize(self) -> None:
         """Load existing graph.json if available."""
@@ -39,7 +45,7 @@ class GraphifyMemory:
                 data = json.load(f)
 
             # Using node_link_graph to load from standardized networkx format
-            self._graph = nx.node_link_graph(data, directed=True, multigraph=False)
+            self._graph = self._decode(data)
             logger.info("Graph loaded successfully",
                         nodes=self._graph.number_of_nodes(),
                         edges=self._graph.number_of_edges())
@@ -52,69 +58,60 @@ class GraphifyMemory:
         """Check if a graph has been loaded."""
         return self._graph is not None and len(self._graph) > 0
 
+    @staticmethod
+    def _decode(data: dict) -> nx.DiGraph:
+        # NetworkX 3.6 changed the node-link edge key from links to edges.
+        key = "edges" if "edges" in data else "links"
+        if "edges" in nx.node_link_data(nx.DiGraph()):
+            return nx.node_link_graph(data, directed=True, multigraph=False, edges=key)
+        return nx.node_link_graph(data, directed=True, multigraph=False, link=key)
+
     async def build(self, target_dir: str) -> dict:
-        """Build knowledge graph from a directory using graphify CLI."""
-        logger.info("Building knowledge graph", target_dir=target_dir)
-        cmd = ["graphify", target_dir, "--out", str(self._data_dir)]
-
-        try:
-            process = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE
-            )
-            stdout, stderr = await process.communicate()
-
-            if process.returncode != 0:
-                logger.error("Graphify build failed", stderr=stderr.decode('utf-8', errors='replace'))
-                return {"status": "error", "message": stderr.decode('utf-8', errors='replace')}
-
-            success = self._load_graph()
-            if success:
-                # Need to use standard getattr for EventTypes to avoid potential crashes
-                # if the specific event doesn't exist yet, but per prompt instruction we publish it.
-                event_type = getattr(EventTypes, "GRAPH_BUILT", "graph_built")
-                await self._bus.publish(Event(
-                    type=event_type,
-                    data={"target_dir": target_dir},
-                    source="graphify",
-                ))
-
-            return self.get_stats()
-        except FileNotFoundError:
-            logger.warning("Graphify CLI not found. Is it installed?")
-            return {"status": "error", "message": "Graphify CLI not found"}
+        return await self._extract(target_dir, "graph_built")
 
     async def update(self, target_dir: str) -> dict:
-        """Incremental update — re-extract only changed files."""
-        logger.info("Updating knowledge graph", target_dir=target_dir)
-        cmd = ["graphify", "update", target_dir, "--out", str(self._data_dir)]
+        return await self._extract(target_dir, "graph_updated")
 
-        try:
-            process = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE
-            )
-            stdout, stderr = await process.communicate()
+    async def _extract(self, target_dir: str, event: str) -> dict:
+        root = allowed_file_path(target_dir)
+        if self.source is not None and self.source != root:
+            raise ValueError("Graph source differs from the registered directory")
+        if not root.is_dir():
+            raise ValueError("Graph source must be an authorized directory")
+        if self._building.locked():
+            raise RuntimeError("Graph build already running")
+        async with self._building:
+            with tempfile.TemporaryDirectory(dir=self._data_dir) as workspace:
+                path = Path(workspace).resolve() / "graph.json"
+                process = await asyncio.create_subprocess_exec(
+                    sys.executable, "-m", "jarvis.memory.graphify_extract", str(root), str(path),
+                    stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL,
+                )
+                try:
+                    async with asyncio.timeout(120):
+                        code = await process.wait()
+                finally:
+                    if process.returncode is None:
+                        process.kill()
+                        await process.wait()
+                if code or not path.exists():
+                    logger.error("graph.extraction_failed", returncode=code)
+                    raise RuntimeError("Graph extraction failed. Check source size and Graphify")
+                graph = await asyncio.to_thread(self._read_result, path)
+                path.replace(self._graph_path)
+                self._graph = graph
+                self.source = root
+        await self._bus.publish(Event(type=event, data={"target_dir": str(root)}, source="graphify"))
+        return self.get_stats()
 
-            if process.returncode != 0:
-                logger.error("Graphify update failed", stderr=stderr.decode('utf-8', errors='replace'))
-                return {"status": "error", "message": stderr.decode('utf-8', errors='replace')}
-
-            success = self._load_graph()
-            if success:
-                event_type = getattr(EventTypes, "GRAPH_UPDATED", "graph_updated")
-                await self._bus.publish(Event(
-                    type=event_type,
-                    data={"target_dir": target_dir},
-                    source="graphify",
-                ))
-
-            return self.get_stats()
-        except FileNotFoundError:
-            logger.warning("Graphify CLI not found. Is it installed?")
-            return {"status": "error", "message": "Graphify CLI not found"}
+    @classmethod
+    def _read_result(cls, path: Path) -> nx.DiGraph:
+        with path.open(encoding="utf-8") as stream:
+            graph = cls._decode(json.load(stream))
+        if not len(graph):
+            raise RuntimeError("Empty graph extraction")
+        return graph
 
     def explain(self, node_id: str) -> dict | None:
         """Explain a node: type, file, line, community, degree, connections."""
@@ -201,7 +198,7 @@ class GraphifyMemory:
             return []
 
         nodes = list(self._graph.nodes())
-        results = fuzz_process.extract(query, nodes, limit=limit, scorer=fuzz.WRatio)
+        results = fuzz_process.extract(query, nodes, limit=limit, scorer=fuzz.WRatio, processor=str.casefold, score_cutoff=55)
 
         matches = []
         for match, score, index in results:
@@ -209,6 +206,9 @@ class GraphifyMemory:
             matches.append({
                 "id": match,
                 "score": score,
+                "label": node_data.get("label", match),
+                "file_path": node_data.get("source_file", node_data.get("file")),
+                "kind": node_data.get("file_type", node_data.get("type")),
                 "attributes": node_data
             })
         return matches
@@ -267,7 +267,7 @@ class GraphifyMemory:
 
         # Fuzzy match
         nodes = list(self._graph.nodes())
-        match = fuzz_process.extractOne(query, nodes, scorer=fuzz.WRatio)
+        match = fuzz_process.extractOne(query, nodes, scorer=fuzz.WRatio, processor=str.casefold, score_cutoff=55)
         if match and match[1] > 70:  # Threshold for fuzzy match
             return match[0]
 
@@ -291,7 +291,7 @@ class GraphifyMemory:
             node_id = match["id"]
             attrs = match["attributes"]
             node_type = attrs.get("type", "unknown")
-            file_path = attrs.get("file", "unknown")
+            file_path = attrs.get("source_file") or attrs.get("file", "unknown")
 
             lines.append(f"\n- **Entity**: `{node_id}` (type: {node_type}, file: {file_path})")
 
