@@ -8,6 +8,7 @@ import json
 import os
 import queue
 import threading
+import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,9 @@ class OpenVINOLocalProvider(AIProvider):
         configured = os.getenv("OPENVINO_LLM_PATH", "").strip()
         self._path = Path(configured).resolve() if configured else None
         self._default_model = self._path.name if self._path else ""
+        self.timeout_seconds = int(os.getenv("OPENVINO_LLM_TIMEOUT_SECONDS", "180") or "180")
+        if not 1 <= self.timeout_seconds <= 300:
+            raise ValueError("OPENVINO_LLM_TIMEOUT_SECONDS must be 1 to 300")
         self._pipeline: Any = None
         self._busy = threading.Lock()
 
@@ -53,6 +57,8 @@ class OpenVINOLocalProvider(AIProvider):
                     "openvino_model.xml",
                     "openvino_model.bin",
                     "openvino_tokenizer.xml",
+                    "openvino_tokenizer.bin",
+                    "openvino_detokenizer.bin",
                     "openvino_detokenizer.xml",
                     "config.json",
                 )
@@ -120,6 +126,7 @@ class OpenVINOLocalProvider(AIProvider):
             schema = response_format["json_schema"]["schema"]
         if self.busy:
             raise ConnectionError("Local inference engine busy")
+        deadline = time.monotonic() + self.timeout_seconds
         output: queue.Queue[str] = queue.Queue(maxsize=16)
         stop = threading.Event()
         history = [{"role": m.role, "content": m.content} for m in messages]
@@ -144,7 +151,7 @@ class OpenVINOLocalProvider(AIProvider):
                     raise ContextWindowError("Input exceeds local model context budget")
 
                 def emit(piece: str) -> Any:
-                    while not stop.is_set():
+                    while not stop.is_set() and time.monotonic() < deadline:
                         if not piece:
                             return genai.StreamingStatus.RUNNING
                         try:
@@ -181,23 +188,26 @@ class OpenVINOLocalProvider(AIProvider):
 
         task = asyncio.create_task(asyncio.to_thread(generate))
         try:
-            async with asyncio.timeout(180):
-                while not task.done() or not output.empty():
-                    try:
-                        piece = output.get_nowait()
-                    except queue.Empty:
-                        await asyncio.sleep(0.01)
-                        continue
-                    yield StreamChunk(content=piece, provider=self.name, model=self._default_model)
-                usage = task.result()
-                yield StreamChunk(
-                    done=True,
-                    type="done",
-                    provider=self.name,
-                    model=self._default_model,
-                    usage=usage,
-                    finish_reason="stop",
-                )
+            while not task.done() or not output.empty():
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Local generation deadline exceeded")
+                try:
+                    piece = output.get_nowait()
+                except queue.Empty:
+                    await asyncio.sleep(0.01)
+                    continue
+                yield StreamChunk(content=piece, provider=self.name, model=self._default_model)
+            usage = task.result()
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Local generation deadline exceeded")
+            yield StreamChunk(
+                done=True,
+                type="done",
+                provider=self.name,
+                model=self._default_model,
+                usage=usage,
+                finish_reason="stop",
+            )
         finally:
             stop.set()
             if not task.done():

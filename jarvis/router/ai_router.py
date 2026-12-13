@@ -349,6 +349,11 @@ class AIRouter:
             target = self.get_provider(provider)
             if target is None:
                 raise ValueError(f"Unknown AI provider: '{provider}'")
+            if (
+                privacy_local_only
+                and not PROVIDER_CAPABILITIES.get(provider, ProviderCapabilities()).local
+            ):
+                raise PermissionError("Local-only inference cannot target a remote provider")
             return [target]
 
         ordered: list[AIProvider] = [self.primary] + self.fallbacks
@@ -632,12 +637,15 @@ class AIRouter:
         provider: str | None = None,
         capability: str | None = None,
         task: str | None = None,
+        privacy_local_only: bool = False,
         user_id: int | None = None,
         correlation_id: str | None = None,
         cancel: asyncio.Event | None = None,
     ) -> AsyncIterator[StreamChunk]:
         capability = capability or capability_for_task(task)
-        providers_to_try = self._select_candidates(provider=provider, capability=capability)
+        providers_to_try = self._select_candidates(
+            provider=provider, capability=capability, privacy_local_only=privacy_local_only
+        )
 
         last_error: Exception | None = None
         context_error: ContextWindowError | None = None
@@ -663,15 +671,21 @@ class AIRouter:
             served_model = model or getattr(prov, "_default_model", "") or "default"
             start = AIProvider._timer()
             self._request_counts[prov.name] = self._request_counts.get(prov.name, 0) + 1
-            stream = prov.chat_stream(
-                messages,
-                model=model,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                tools=tools,
-                response_format=response_format,
-            )
+            sem = self._semaphores.setdefault(prov.name, asyncio.Semaphore(4))
+            await sem.acquire()
+            stream = None
             try:
+                if cancel is not None and cancel.is_set():
+                    yield self._cancelled_chunk(prov, served_model)
+                    return
+                stream = prov.chat_stream(
+                    messages,
+                    model=model,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    tools=tools,
+                    response_format=response_format,
+                )
                 await self._bus.publish(
                     Event(
                         type=EventTypes.PROVIDER_SELECTED,
@@ -740,7 +754,6 @@ class AIRouter:
                 )
                 return
             except (asyncio.CancelledError, GeneratorExit):
-                await stream.aclose()
                 raise
             except Exception as exc:
                 last_error = exc
@@ -760,13 +773,19 @@ class AIRouter:
                     user_id=user_id,
                     correlation_id=correlation_id,
                 )
-                logger.warning("ai_router.stream.failed", provider=prov.name, error=str(exc))
+                logger.warning(
+                    "ai_router.stream.failed", provider=prov.name, error_type=type(exc).__name__
+                )
                 if yielded_any:
                     # Never replay output from a provider that already emitted
                     # tokens or tool calls; a retry would duplicate the answer.
                     raise
             finally:
-                await stream.aclose()
+                try:
+                    if stream is not None:
+                        await stream.aclose()
+                finally:
+                    sem.release()
 
         if context_error is not None:
             raise context_error
