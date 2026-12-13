@@ -91,6 +91,7 @@ class LocalOllamaSettings(BaseSettings):
 
     base_url: str = "http://127.0.0.1:11434"
     model: str = ""
+    embeddings_enabled: bool = True
     embedding_model: str = ""
     timeout: int = 120
     max_retries: int = 2
@@ -208,6 +209,7 @@ class MemorySettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="", env_file=".env", extra="ignore")
 
     chroma_persist_dir: str = str(PROJECT_ROOT / "data" / "chromadb")
+    embeddings_enabled: bool = True
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     max_context_memories: int = 10
     max_context_tokens: int = 4000

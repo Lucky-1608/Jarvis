@@ -159,6 +159,8 @@ class MemoryManager:
         self._max_buffer = 50
 
     async def _embed_async(self, texts: list[str]) -> list[list[float]]:
+        if not self._settings.embeddings_enabled:
+            return [[] for _ in texts]
         missing_idx: list[int] = []
         missing_texts: list[str] = []
         results: list[list[float] | None] = [None] * len(texts)
@@ -176,16 +178,18 @@ class MemoryManager:
             try:
                 computed = await asyncio.to_thread(self._embedding_fn, missing_texts)
             except Exception as exc:
-                logger.warning("memory.embedding_fallback_zero", error=str(exc))
-                computed = [[0.0] * 384 for _ in missing_texts]
+                logger.warning("memory.embedding_unavailable", error_type=type(exc).__name__)
+                computed = [[] for _ in missing_texts]
             for idx, vec in zip(missing_idx, computed):
                 vec_list = list(vec)
                 results[idx] = vec_list
-                if len(self._embed_cache) > 512:
+                if not vec_list:
+                    continue
+                if len(self._embed_cache) >= 512:
                     self._embed_cache.pop(next(iter(self._embed_cache)), None)
                 self._embed_cache[hashlib.sha256(texts[idx].encode("utf-8")).hexdigest()] = vec_list
 
-        return [r or [0.0] * 384 for r in results]
+        return [r or [] for r in results]
 
     # -- Working Memory (ephemeral) -----------------------------------------
 
@@ -343,7 +347,7 @@ class MemoryManager:
                     timestamp=time.time(),
                     importance=importance,
                     expires_at=expires_at,
-                    embedding=emb,
+                    embedding=emb or None,
                 )
                 session.add(node)
                 stored_ids.append(entry_id)
@@ -445,8 +449,12 @@ class MemoryManager:
             # Hybrid reranked score combining vector similarity, lexical overlap,
             # recency & importance. Explicit modes stay pure for evaluation.
             if ranking == "vector":
-                combined = vec_sim + phrase_bonus
-            elif ranking == "keyword":
+                if not query_vec or emb is None:
+                    continue
+                combined = vec_sim
+            elif ranking == "keyword" or not query_vec or emb is None:
+                if kw_sim == 0 and not phrase_bonus:
+                    continue
                 combined = kw_sim + phrase_bonus
             else:
                 combined = (
@@ -566,7 +574,7 @@ class MemoryManager:
             node.content_hash = _content_hash(node.user_id, node.category or "semantic", new_content)
             node.timestamp = time.time()
             vecs = await self._embed_async([new_content])
-            node.embedding = vecs[0]
+            node.embedding = vecs[0] or None
             await session.commit()
             return True
 
