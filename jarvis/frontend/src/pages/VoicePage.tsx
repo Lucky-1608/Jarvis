@@ -42,9 +42,14 @@ export function VoicePage() {
   const [ttsText, setTtsText] = useState('');
   const [transcripts, setTranscripts] = useState<TranscriptEntry[]>([]);
   const [voices, setVoices] = useState<{ name: string; gender: string }[]>([]);
-  const [devices, setDevices] = useState<any[]>([]);
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [deviceId, setDeviceId] = useState('');
+  const [browserRecognition, setBrowserRecognition] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const synthesis = useRef<AbortController | null>(null);
+  const conversation = useRef<AbortController | null>(null);
   const [selectedVoice, setSelectedVoice] = useState('en-US-GuyNeural');
-  const [capabilities, setCapabilities] = useState<any>(null);
+  const [capabilities, setCapabilities] = useState<{ stt_engine?: string; tts_engine?: string } | null>(null);
   const [ttsLoading, setTtsLoading] = useState(false);
   const [isJarvisThinking, setIsJarvisThinking] = useState(false);
   const [isJarvisSpeaking, setIsJarvisSpeaking] = useState(false);
@@ -78,11 +83,29 @@ export function VoicePage() {
     error: micError,
   } = useVoiceRecorder({
     autoStopOnSilence: true,
+    browserRecognition,
+    deviceId,
     silenceDurationMs: 2200,
     onSilence: (finalText: string) => void submitVoiceSpeech(finalText),
   });
 
   const { attachAudioElement, stop: stopAudioAnalyzer } = useAudioAnalyzer();
+  const session = useRef({ handsFreeMode, isRecording, startRecording, voiceOutputEnabled });
+  session.current = { handsFreeMode, isRecording, startRecording, voiceOutputEnabled };
+
+  useEffect(() => {
+    let live = true;
+    const update = async () => {
+      const inputs = await navigator.mediaDevices?.enumerateDevices().catch(() => []);
+      if (live) setDevices((inputs || []).filter((d) => d.kind === 'audioinput' && d.deviceId));
+    };
+    void update();
+    navigator.mediaDevices?.addEventListener('devicechange', update);
+    return () => {
+      live = false;
+      navigator.mediaDevices?.removeEventListener('devicechange', update);
+    };
+  }, [isRecording]);
   const setAudioAmplitude = useJarvisStore((s) => s.setAudioAmplitude);
   const setAIState = useJarvisStore((s) => s.setAIState);
 
@@ -101,66 +124,89 @@ export function VoicePage() {
     void Promise.all([
       api.get<any>('/api/voice/voices'),
       api.get<any>('/api/voice/capabilities'),
-      api.get<any>('/api/voice/devices'),
-    ]).then(([vRes, cRes, dRes]) => {
+    ]).then(([vRes, cRes]) => {
       if (vRes.ok && vRes.data?.voices?.length) {
         setVoices(vRes.data.voices);
         const hasGuy = vRes.data.voices.some((v: any) => v.name === 'en-US-GuyNeural');
         setSelectedVoice(hasGuy ? 'en-US-GuyNeural' : vRes.data.voices[0].name);
       }
       if (cRes.ok) setCapabilities(cRes.data);
-      if (dRes.ok) setDevices(dRes.data.devices || []);
     });
   }, []);
 
-  const stopJarvisSpeech = useCallback(() => {
+  const releaseSpeech = useCallback(() => {
+    synthesis.current?.abort();
+    synthesis.current = null;
     stopAudioAnalyzer();
-    if (currentAudioRef.current) {
-      currentAudioRef.current.pause();
+    const audio = currentAudioRef.current;
+    if (audio) {
+      audio.onended = audio.onerror = null;
+      audio.pause();
+      audio.removeAttribute('src');
       currentAudioRef.current = null;
     }
-    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-    void api.post('/api/voice/interrupt', {});
-    setIsJarvisSpeaking(false);
   }, [stopAudioAnalyzer]);
 
+  useEffect(() => () => {
+    conversation.current?.abort();
+    releaseSpeech();
+  }, [releaseSpeech]);
+
+  const stopJarvisSpeech = useCallback(() => {
+    releaseSpeech();
+    void api.post('/api/voice/interrupt', {});
+    setIsJarvisSpeaking(false);
+    setPreparing(false);
+  }, [releaseSpeech]);
+
   const speakText = useCallback(
-    async (text: string) => {
-      if (!voiceOutputEnabled || !text.trim()) return;
-      stopJarvisSpeech();
-      setIsJarvisSpeaking(true);
+    async (text: string, resumeListening = false) => {
+      if (!session.current.voiceOutputEnabled || !text.trim()) return false;
+      releaseSpeech();
+      setIsJarvisSpeaking(false);
+      setPreparing(true);
+      const request = new AbortController();
+      synthesis.current = request;
+      const failed = () => {
+        if (request.signal.aborted) return;
+        releaseSpeech();
+        setIsJarvisSpeaking(false);
+        setPreparing(false);
+        toast({ title: 'Speech unavailable', description: 'Check the configured voice engine and playback permissions.', variant: 'destructive' });
+      };
       try {
         const res = await api.post<{ audio_base64: string; format?: string }>('/api/voice/speak', {
           text,
           voice: selectedVoice,
-        });
-        if (res.ok && res.data?.audio_base64) {
-          const mime = res.data.format === 'wav' ? 'audio/wav' : 'audio/mpeg';
-          const audio = new Audio(`data:${mime};base64,${res.data.audio_base64}`);
-          currentAudioRef.current = audio;
-          try {
-            attachAudioElement(audio);
-          } catch {
-            // ignore
-          }
-          audio.onended = () => {
-            setIsJarvisSpeaking(false);
-            if (handsFreeMode && !isRecording) startRecording();
-          };
-          audio.onerror = () => setIsJarvisSpeaking(false);
-          await audio.play().catch(() => setIsJarvisSpeaking(false));
-        } else if ('speechSynthesis' in window) {
-          const utter = new SpeechSynthesisUtterance(text);
-          utter.onend = () => setIsJarvisSpeaking(false);
-          window.speechSynthesis.speak(utter);
-        } else {
-          setIsJarvisSpeaking(false);
+        }, { signal: request.signal });
+        if (request.signal.aborted) return false;
+        if (!res.ok || !res.data?.audio_base64) {
+          failed();
+          return false;
         }
+        const mime = res.data.format === 'wav' ? 'audio/wav' : 'audio/mpeg';
+        const audio = new Audio('data:' + mime + ';base64,' + res.data.audio_base64);
+        currentAudioRef.current = audio;
+        attachAudioElement(audio);
+        audio.onended = () => {
+          if (request.signal.aborted) return;
+          releaseSpeech();
+          setIsJarvisSpeaking(false);
+          const now = session.current;
+          if (resumeListening && now.handsFreeMode && !now.isRecording) void now.startRecording();
+        };
+        audio.onerror = failed;
+        await audio.play();
+        if (request.signal.aborted) return false;
+        setPreparing(false);
+        setIsJarvisSpeaking(true);
+        return true;
       } catch {
-        setIsJarvisSpeaking(false);
+        failed();
+        return false;
       }
     },
-    [voiceOutputEnabled, selectedVoice, stopJarvisSpeech, attachAudioElement, handsFreeMode, isRecording, startRecording]
+    [selectedVoice, releaseSpeech, attachAudioElement]
   );
 
   const processUserSpeech = useCallback(
@@ -171,7 +217,13 @@ export function VoicePage() {
         { id: Math.random().toString(36).slice(2, 8), speaker: 'USER', text: spokenText.trim(), time: new Date().toLocaleTimeString() },
       ]);
       setIsJarvisThinking(true);
-      const res = await api.post<any>('/api/chat', { message: spokenText.trim(), channel: 'voice', stream: false });
+      conversation.current?.abort();
+      const request = new AbortController();
+      conversation.current = request;
+      const res = await api.post<{ content: string }>('/api/chat', {
+        message: spokenText.trim(), channel: 'voice', stream: false,
+      }, { signal: request.signal });
+      if (request.signal.aborted) return;
       setIsJarvisThinking(false);
       if (!res.ok) {
         const errText = res.detail || 'Could not process voice command.';
@@ -182,14 +234,18 @@ export function VoicePage() {
         toast({ title: 'Voice command error', description: errText, variant: 'destructive' });
         return;
       }
-      const reply = res.data?.content || 'Understood.';
+      const reply = res.data?.content?.trim();
+      if (!reply) {
+        toast({ title: 'No voice reply received', variant: 'destructive' });
+        return;
+      }
       setTranscripts((prev) => [
         ...prev,
         { id: Math.random().toString(36).slice(2, 8), speaker: 'JARVIS', text: reply, time: new Date().toLocaleTimeString() },
       ]);
-      await speakText(reply);
+      await speakText(reply, handsFreeMode);
     },
-    [speakText]
+    [speakText, handsFreeMode]
   );
 
   processUserSpeechRef.current = processUserSpeech;
@@ -199,6 +255,8 @@ export function VoicePage() {
       const finalSpoken = await stopRecording();
       if (finalSpoken && finalSpoken.trim()) await submitVoiceSpeech(finalSpoken);
     } else {
+      conversation.current?.abort();
+      setIsJarvisThinking(false);
       isProcessingSpeechRef.current = false;
       stopJarvisSpeech();
       startRecording();
@@ -208,8 +266,8 @@ export function VoicePage() {
   const handleManualSpeak = async () => {
     if (!ttsText.trim()) return;
     setTtsLoading(true);
-    await speakText(ttsText);
-    setTranscripts((prev) => [
+    const started = await speakText(ttsText);
+    if (started) setTranscripts((prev) => [
       ...prev,
       { id: Math.random().toString(36).slice(2, 8), speaker: 'JARVIS', text: ttsText, time: new Date().toLocaleTimeString() },
     ]);
@@ -219,7 +277,7 @@ export function VoicePage() {
   return (
     <AppShell
       title="Immersive Voice Mode"
-      subtitle="Live speech-to-text, barge-in interruption, and neural voice synthesis"
+      subtitle="Voice input, playback and interruption"
       actions={
         <div className="flex items-center gap-1.5">
           <ActionButton
@@ -263,12 +321,12 @@ export function VoicePage() {
                       ? 'Thinking'
                       : isJarvisSpeaking
                         ? 'Speaking'
-                        : 'Ready'}
+                        : preparing ? 'Preparing speech' : 'Ready'}
                 </StatusPill>
                 <span>{handsFreeMode ? 'Auto-silence' : 'Manual trigger'}</span>
               </div>
 
-              <div className="w-56 h-52">
+              <div className="w-56 h-52" style={{ maskImage: 'radial-gradient(ellipse, black 55%, transparent 73%)' }}>
                 <LivingCoreViewport mode="voice" scale={1.04} cameraZ={4.5} showBadge={false} />
               </div>
 
@@ -291,7 +349,7 @@ export function VoicePage() {
                     <Mic size={22} className="text-[var(--j-cyan)]" />
                   )}
                 </button>
-                {isJarvisSpeaking && (
+                {(isJarvisSpeaking || preparing) && (
                   <ActionButton size="sm" variant="danger" onClick={stopJarvisSpeech}>
                     <MicOff size={13} /> Barge-In / Stop
                   </ActionButton>
@@ -318,6 +376,7 @@ export function VoicePage() {
                     value={selectedVoice}
                     onChange={(e) => setSelectedVoice(e.target.value)}
                     aria-label="Output voice"
+                    disabled={!voices.length}
                     className="flex-1 px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs"
                   >
                     {voices.length > 0 ? (
@@ -327,14 +386,14 @@ export function VoicePage() {
                         </option>
                       ))
                     ) : (
-                      <option value="en-US-GuyNeural">en-US-GuyNeural (Default)</option>
+                      <option value="en-US-GuyNeural">Configured engine default</option>
                     )}
                   </select>
                   <ActionButton
                     size="xs"
                     variant="secondary"
                     onClick={() => void speakText('Jarvis voice channel online.')}
-                    disabled={isJarvisSpeaking}
+                    disabled={isJarvisSpeaking || preparing || !voiceOutputEnabled || isRecording}
                   >
                     <Play size={12} /> Preview
                   </ActionButton>
@@ -343,17 +402,25 @@ export function VoicePage() {
                 {devices.length > 0 && (
                   <select
                     aria-label="Audio input device"
-                    onChange={(e) => void api.post('/api/voice/devices/select', { device_index: Number(e.target.value) })}
+                    value={deviceId}
+                    disabled={isRecording}
+                    onChange={(e) => setDeviceId(e.target.value)}
                     className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono"
                   >
+                    <option value="">System default microphone</option>
                     {devices.map((d, i) => (
-                      <option key={i} value={d.index ?? i}>
-                        {d.name || `Device ${i}`}
+                      <option key={d.deviceId} value={d.deviceId}>
+                        {d.label || `Device ${i}`}
                       </option>
                     ))}
                   </select>
                 )}
 
+                <label className="flex gap-2 items-start text-[var(--j-slate)]">
+                  <input type="checkbox" checked={browserRecognition} disabled={isRecording}
+                    onChange={(e) => setBrowserRecognition(e.target.checked)} />
+                  Allow browser speech recognition for this session. Your browser may send audio to its provider.
+                </label>
                 <textarea
                   rows={2}
                   value={ttsText}
@@ -364,7 +431,7 @@ export function VoicePage() {
                 <ActionButton
                   variant="primary"
                   onClick={() => void handleManualSpeak()}
-                  disabled={ttsLoading || !ttsText.trim()}
+                  disabled={ttsLoading || !ttsText.trim() || !voiceOutputEnabled || isRecording || preparing}
                   className="w-full"
                 >
                   <Activity size={13} /> Speak Text

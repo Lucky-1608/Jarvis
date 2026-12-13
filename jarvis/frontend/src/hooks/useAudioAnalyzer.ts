@@ -28,6 +28,8 @@ export function useAudioAnalyzer() {
       }
       sourceNodeRef.current = null;
     }
+    analyserRef.current?.disconnect();
+    analyserRef.current = null;
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;

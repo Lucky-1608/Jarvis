@@ -122,7 +122,7 @@ async def speak_text(
             "format": _audio_format(audio_bytes),
             "backend": tts.last_backend,
             "text_sent_to_cloud": tts.text_sent_to_cloud,
-            "voice": request.voice,
+            "voice": request.voice if tts.last_backend in {"azure", "edge_tts"} else None,
             "size_bytes": len(audio_bytes),
             "text_fallback": False,
         }
@@ -131,7 +131,7 @@ async def speak_text(
         return {
             "audio_base64": None,
             "format": "text",
-            "voice": request.voice,
+            "voice": request.voice if tts.last_backend in {"azure", "edge_tts"} else None,
             "size_bytes": 0,
             "text_fallback": True,
             "text": request.text,
@@ -146,9 +146,13 @@ async def speak_text(
 @router.get("/voice/capabilities")
 async def voice_capabilities(principal: AuthPrincipal = Depends(get_current_principal)):
     """Report real offline and cloud STT/TTS/wake-word capabilities and privacy mode."""
+    from jarvis.config.settings import get_settings
     from jarvis.voice.offline import get_offline_speech_capabilities
 
+    settings = get_settings()
     caps = get_offline_speech_capabilities()
+    caps["stt_engine"] = settings.stt_provider
+    caps["tts_engine"] = settings.tts_provider
     caps["cloud_fallback_disclosed"] = True
     return caps
 
@@ -222,24 +226,18 @@ async def list_voices(
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     """List available TTS voices for a language."""
+    from jarvis.config.settings import get_settings
     from jarvis.voice.tts import TextToSpeech
 
+    provider = get_settings().tts_provider
+    if provider != "edge_tts":
+        # Local engines select their own voice. Avoid unrelated cloud discovery.
+        return {"language": language, "count": 0, "voices": [], "backend": provider}
     try:
         voices = await TextToSpeech.list_voices(language)
     except Exception:
         voices = []
 
-    if not voices:
-        voices = [
-            {"name": "en-US-GuyNeural", "gender": "Male", "locale": "en-US"},
-            {"name": "en-US-JennyNeural", "gender": "Female", "locale": "en-US"},
-            {"name": "en-US-AriaNeural", "gender": "Female", "locale": "en-US"},
-            {"name": "en-US-DavisNeural", "gender": "Male", "locale": "en-US"},
-            {"name": "en-US-AndrewNeural", "gender": "Male", "locale": "en-US"},
-            {"name": "en-US-BrianNeural", "gender": "Male", "locale": "en-US"},
-            {"name": "en-GB-RyanNeural", "gender": "Male", "locale": "en-GB"},
-            {"name": "en-GB-SoniaNeural", "gender": "Female", "locale": "en-GB"},
-        ]
     return {"language": language, "count": len(voices), "voices": voices}
 
 

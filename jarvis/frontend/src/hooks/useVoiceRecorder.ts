@@ -7,6 +7,8 @@ export interface UseVoiceRecorderOptions {
   onInterim?: (text: string) => void;
   onSilence?: (finalText: string) => void;
   continuous?: boolean;
+  browserRecognition?: boolean;
+  deviceId?: string;
   autoStopOnSilence?: boolean; // When true, considers any pause/stop after speech as the end of input (default: true)
   silenceDurationMs?: number; // Duration of silence/pause in ms to consider input ended (default: 2200ms)
   silenceThreshold?: number; // Audio level threshold (0 to 1) below which is considered silence (default: 0.025)
@@ -63,6 +65,8 @@ export function useVoiceRecorder(
   const [audioLevel, setAudioLevel] = useState(0);
 
   const isRecordingRef = useRef(false);
+  const captureId = useRef(0);
+  const transcribeRequest = useRef<AbortController | null>(null);
   const isStoppingRef = useRef(false);
   const stoppingPromiseRef = useRef<Promise<string> | null>(null);
   const hasSpokenRef = useRef(false);
@@ -100,6 +104,8 @@ export function useVoiceRecorder(
   }, []);
 
   const cancelRecording = useCallback(() => {
+    captureId.current++;
+    transcribeRequest.current?.abort();
     clearSilenceTimers();
     isStoppingRef.current = false;
     isRecordingRef.current = false;
@@ -164,6 +170,7 @@ export function useVoiceRecorder(
     isStoppingRef.current = true;
     isRecordingRef.current = false;
 
+    const id = captureId.current;
     const stopPromise = new Promise<string>((resolve) => {
       // Clean up audio context and animation frame
       if (animationFrameId.current) {
@@ -176,6 +183,7 @@ export function useVoiceRecorder(
       }
       setAudioLevel(0);
       useJarvisStore.getState().setAudioAmplitude(0);
+      useJarvisStore.getState().setAudioFrequencies({ bass: 0, mid: 0, high: 0 });
 
       if (recognitionRef.current) {
         const rec = recognitionRef.current;
@@ -193,7 +201,11 @@ export function useVoiceRecorder(
           ws.current = null;
         }
 
-        let finalText = cleanTranscriptionText(recognizedTextRef.current);
+        if (id !== captureId.current) return resolve('');
+        // Release the microphone before waiting for network transcription.
+        mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+        mediaStreamRef.current = null;
+        let finalText = webSpeechWorkingRef.current ? cleanTranscriptionText(recognizedTextRef.current) : '';
 
         // When using backend STT (e.g. Companion App / Tauri / Mobile where WebSpeech doesn't produce full text),
         // always transcribe the complete recorded audio blob so no words at the end or middle are lost.
@@ -208,10 +220,15 @@ export function useVoiceRecorder(
             if (audioBlob.size > 500) {
               const formData = new FormData();
               formData.append('file', audioBlob, `recording.${ext}`);
+              const ctrl = new AbortController();
+              transcribeRequest.current = ctrl;
               const res = await apiFetch<{ text: string }>('/api/voice/transcribe', {
+                signal: ctrl.signal,
                 method: 'POST',
                 body: formData,
               });
+              if (ctrl.signal.aborted || id !== captureId.current) return resolve('');
+              if (!res.ok) setError(res.detail || 'Transcription failed.');
               if (res.ok) {
                 const data = res.data;
                 const cleaned = cleanTranscriptionText(data?.text || '');
@@ -226,11 +243,8 @@ export function useVoiceRecorder(
           }
         }
 
-        // Clean up tracks
-        if (mediaStreamRef.current) {
-          mediaStreamRef.current.getTracks().forEach((track) => track.stop());
-          mediaStreamRef.current = null;
-        }
+        if (id !== captureId.current) return resolve('');
+        transcribeRequest.current = null;
 
         chunks.current = [];
         setIsRecording(false);
@@ -315,6 +329,8 @@ export function useVoiceRecorder(
   }, [triggerSilenceEnd]);
 
   const startRecording = useCallback(async () => {
+    if (isRecordingRef.current || isStoppingRef.current) return;
+    const id = ++captureId.current;
     clearSilenceTimers();
     isStoppingRef.current = false;
     stoppingPromiseRef.current = null;
@@ -344,12 +360,12 @@ export function useVoiceRecorder(
       }
     }, initialTimeout);
 
-    // 1. Native Web Speech API for 0-ms latency local real-time transcription (when supported & working)
+    // Browser speech engines can upload audio to a third party. Require separate opt-in.
     const isTauriEnv =
       typeof window !== 'undefined' &&
       ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
     const SpeechRecognitionClass =
-      !isTauriEnv &&
+      optionsRef.current.browserRecognition && !isTauriEnv &&
       ((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
 
     if (SpeechRecognitionClass) {
@@ -434,11 +450,16 @@ export function useVoiceRecorder(
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
+          ...(optionsRef.current.deviceId ? { deviceId: { exact: optionsRef.current.deviceId } } : {}),
           echoCancellation: true,
           noiseSuppression: true,
           autoGainControl: true,
         },
       });
+      if (captureId.current !== id || !isRecordingRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       mediaStreamRef.current = stream;
 
       const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
@@ -528,12 +549,14 @@ export function useVoiceRecorder(
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const host = base ? base.replace(/^http/, 'ws') : `${protocol}//${window.location.host}`;
         const ticket = await getWebSocketTicket('/api/voice/stream');
+        if (captureId.current !== id || !isRecordingRef.current) return;
         const wsUrl = new URL(`${host}/api/voice/stream`);
         if (ticket) wsUrl.searchParams.set('ticket', ticket);
         const socket = new WebSocket(wsUrl.toString());
         ws.current = socket;
 
         socket.onmessage = (event) => {
+          if (captureId.current !== id || !isRecordingRef.current) return;
           wsBusyRef.current = false;
           try {
             const data = JSON.parse(event.data);
@@ -567,7 +590,15 @@ export function useVoiceRecorder(
         };
       } catch {}
 
+      if (captureId.current !== id || !isRecordingRef.current) return;
+      const startedAt = performance.now();
       mediaRecorder.current.ondataavailable = (e) => {
+        if (captureId.current !== id) return;
+        if (performance.now() - startedAt > 120000) {
+          cancelRecording();
+          setError('Voice clip exceeded two minutes. Record a shorter command.');
+          return;
+        }
         if (e.data.size > 0) {
           chunks.current.push(e.data);
           // Only stream to backend STT after speech energy has been detected, and don't overlap requests
@@ -592,7 +623,8 @@ export function useVoiceRecorder(
       isRecordingRef.current = true;
       setError(null);
     } catch (err: any) {
-      console.error('Error accessing microphone:', err);
+      if (captureId.current !== id) return;
+      cancelRecording();
       setError(err?.message || 'Microphone access denied or not available.');
       setIsRecording(false);
       isRecordingRef.current = false;
@@ -602,6 +634,9 @@ export function useVoiceRecorder(
 
   useEffect(() => {
     return () => {
+      captureId.current++;
+      isRecordingRef.current = false;
+      transcribeRequest.current?.abort();
       clearSilenceTimers();
       if (animationFrameId.current) {
         cancelAnimationFrame(animationFrameId.current);

@@ -95,9 +95,10 @@ def get_offline_speech_capabilities() -> dict[str, Any]:
             "text_fallback_supported": True,
         },
         "wake_word": {
-            "offline_available": has_openwakeword,
+            "offline_available": intel_ready or has_faster_whisper,
             "backends": {
                 "openwakeword": has_openwakeword,
+                "local_transcript": intel_ready or has_faster_whisper,
             },
             "opt_in_required": True,
         },
