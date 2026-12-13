@@ -43,7 +43,7 @@ export function ChatPage() {
   const [streaming, setStreaming] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<StagedAttachment[]>([]);
-  const [models, setModels] = useState<string[]>(['auto']);
+  const [models, setModels] = useState<{ provider: string; model: string }[]>([]);
   const [agents, setAgents] = useState<string[]>(['Jarvis Orchestrator']);
   const [projects, setProjects] = useState<string[]>([]);
 
@@ -81,14 +81,14 @@ export function ChatPage() {
   useEffect(() => {
     void apiFetch<{ models: Record<string, Array<{ id: string }>> }>('/api/models/discover').then((res) => {
       if (res.ok) {
-        const ids = new Set<string>(['auto']);
-        Object.values(res.data.models || {}).forEach((list) => list.forEach((m) => ids.add(m.id)));
-        setModels(Array.from(ids));
+        setModels(Object.entries(res.data.models || {}).flatMap(([provider, list]) =>
+          list.map(({ id }) => ({ provider, model: id }))
+        ));
       }
     });
-    void apiFetch<{ agents: Array<{ name: string }> }>('/api/agents').then((res) => {
+    void apiFetch<{ definitions: Array<{ name: string }> }>('/api/agents/definitions').then((res) => {
       if (res.ok) {
-        setAgents(['Jarvis Orchestrator', ...res.data.agents.map((a) => a.name)]);
+        setAgents(['Jarvis Orchestrator', ...res.data.definitions.map((a) => a.name)]);
       }
     });
     void apiFetch<{ projects: string[] }>('/api/graph/projects').then((res) => {
@@ -182,11 +182,17 @@ export function ChatPage() {
     if (activeSession?.projectContext) {
       contextDirectives.push(`[Project Context: ${activeSession.projectContext}]`);
     }
-    if (selectedAgent && selectedAgent !== 'Jarvis Orchestrator') {
-      contextDirectives.push(`[Preferred Specialist: ${selectedAgent}]`);
+    const specialist = selectedAgent !== 'Jarvis Orchestrator' ? selectedAgent : '';
+    const chosen = models.find((entry) => JSON.stringify(entry) === selectedModel);
+    if (selectedModel !== 'auto' && !chosen) {
+      setStreamError('The selected endpoint is unavailable. Choose another model.');
+      abortRef.current = null;
+      return;
     }
-    if (selectedModel && selectedModel !== 'auto') {
-      contextDirectives.push(`[Requested Model: ${selectedModel}]`);
+    if ((chosen || specialist) && staged.length) {
+      setStreamError('Select automatic routing to include attachments.');
+      abortRef.current = null;
+      return;
     }
 
     const composed = [
@@ -205,11 +211,25 @@ export function ChatPage() {
     addMessage(raw || `Attached ${staged.map((a) => a.name).join(', ')}`, true, {
       attachments: staged.map(({ payloadEnvelope: _, ...meta }) => meta),
     });
-    addMessage('', false, { model: selectedModel, agent: selectedAgent });
+    addMessage('', false, { agent: selectedAgent });
     setStreaming(true);
     setAIState('thinking');
 
     try {
+      if (specialist) {
+        const reply = await api.post<{
+          result: string; success: boolean; provider?: string; model?: string;
+          plan?: { id?: string; steps?: any[]; status?: string };
+        }>('/api/agents/spawn', { name: specialist, task: composed }, { signal: ctrl.signal });
+        if (ctrl.signal.aborted) return;
+        if (!reply.ok) throw new Error(reply.detail || 'Specialist request failed.');
+        updateLastJarvisMessage(reply.data.result, {
+          agent: specialist, model: reply.data.model, provider: reply.data.provider,
+          plan: reply.data.plan, planId: reply.data.plan?.id, error: !reply.data.success,
+        });
+        setAIState(reply.data.success ? 'success' : 'error');
+        return;
+      }
       const base = await getBaseUrl();
       const ticket = await getWebSocketTicket('/api/chat/stream');
       if (ctrl.signal.aborted) return;
@@ -229,7 +249,7 @@ export function ChatPage() {
               resolve();
               return;
             }
-            ws.send(JSON.stringify({ message: composed }));
+            ws.send(JSON.stringify({ message: composed, ...chosen }));
             dispatched = true;
           };
           ws.onmessage = (ev) => {
@@ -291,7 +311,7 @@ export function ChatPage() {
       }>('/api/chat', {
         method: 'POST',
         signal: ctrl.signal,
-        body: JSON.stringify({ message: composed, channel: 'web' }),
+        body: JSON.stringify({ message: composed, channel: 'web', ...chosen }),
       });
 
       if (ctrl.signal.aborted) return;
@@ -452,24 +472,33 @@ export function ChatPage() {
             <div className="flex flex-wrap items-center gap-2">
               <select
                 value={selectedModel}
-                onChange={(e) => setSelectedModel(e.target.value)}
+                disabled={streaming}
+                onChange={(e) => {
+                  setSelectedModel(e.target.value);
+                  if (e.target.value !== 'auto') setSelectedAgent('Jarvis Orchestrator');
+                }}
                 aria-label="Select model"
                 className="px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono text-[var(--j-ice)]"
               >
+                <option value="auto">Model: auto</option>
                 {models.map((m) => (
-                  <option key={m} value={m}>
-                    Model: {m}
+                  <option key={JSON.stringify(m)} value={JSON.stringify(m)}>
+                    {m.provider} · {m.model} (text only)
                   </option>
                 ))}
               </select>
 
               <select
                 value={selectedAgent}
-                onChange={(e) => setSelectedAgent(e.target.value)}
+                disabled={streaming}
+                onChange={(e) => {
+                  setSelectedAgent(e.target.value);
+                  if (e.target.value !== 'Jarvis Orchestrator') setSelectedModel('auto');
+                }}
                 aria-label="Select specialist agent"
                 className="px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs text-[var(--j-ice)]"
               >
-                {agents.slice(0, 35).map((a) => (
+                {agents.map((a) => (
                   <option key={a} value={a}>
                     Agent: {a}
                   </option>

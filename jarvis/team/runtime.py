@@ -817,7 +817,34 @@ class UnifiedOrchestrator:
                 "Use two arguments and a single return with +, - or *. No inline tests.\n"
             )
             task += wrap_untrusted_content("required examples", arithmetic_tests)
-        if agent:
+        from jarvis.team.numeric_requests import numeric_request, unsupported_contact_fields
+
+        calculation = (
+            numeric_request(name, plan.goal) if not parent and objective == plan.goal else None
+        )
+        provider = model = ""
+        if calculation and agent:
+            metric, tool_name, params = calculation
+            outcome = await gateway(tool_name, params)
+            error = outcome.error
+            provider = "deterministic"
+            status = "completed" if outcome.success else "failed"
+            output = ""
+            if outcome.success:
+                value = outcome.output["result"]
+                if tool_name == "analyze_dataset":
+                    value = value[metric]
+                output = f"{metric.capitalize()} = {value}"
+            calls = [
+                {
+                    "tool": tool_name,
+                    "status": "success" if outcome.success else "failed",
+                    "evidence": outcome.metadata.get("evidence"),
+                    "error": error,
+                    "output_preview": output,
+                }
+            ]
+        elif agent:
             response = await agent.execute_structured(
                 task,
                 context=supplied,
@@ -832,6 +859,14 @@ class UnifiedOrchestrator:
             )
             output, status, error = response.content, response.status, response.error
             calls = response.tool_calls_executed
+            provider = response.artifacts.get("provider", "")
+            model = response.artifacts.get("model", "")
+            if name == "CRM Agent" and unsupported_contact_fields(plan.goal, output):
+                output = ""
+                status, error = (
+                    "failed",
+                    "The draft contained contact details absent from the goal.",
+                )
         else:
             # Single reasoning step for plans that need no registered specialist.
             try:
@@ -916,6 +951,8 @@ class UnifiedOrchestrator:
             "status": status,
             "error": error,
             "content": output,
+            "provider": provider,
+            "model": model,
             "verification_status": verification,
             "tool_calls": calls,
         }

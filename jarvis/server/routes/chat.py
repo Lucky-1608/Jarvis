@@ -8,11 +8,10 @@ WS   /api/chat/stream   — Streaming chat via WebSocket
 from __future__ import annotations
 
 import asyncio
-import json
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from jarvis.providers.base import ContextWindowError
 from jarvis.server.auth import (
@@ -38,6 +37,18 @@ class ChatRequest(BaseModel):
     stream: bool = Field(False, description="Whether to stream the response")
     channel: str = Field("web", pattern="^(web|voice|desktop|mobile|telegram|whatsapp)$")
     review_plan: bool = False
+    provider: str | None = Field(default=None, min_length=1, max_length=80)
+    model: str | None = Field(default=None, min_length=1, max_length=256)
+
+    async def model_target(self) -> dict[str, str]:
+        if self.provider is None and self.model is None:
+            return {}
+        if not self.provider or not self.model or self.review_plan:
+            raise HTTPException(422, "Select a model and provider for a direct answer")
+        discovered = await get_brain().router.discover_models()
+        if self.model not in {item["id"] for item in discovered.get(self.provider, [])}:
+            raise HTTPException(422, "Choose an available model on a configured provider")
+        return {"provider": self.provider, "model": self.model}
 
 
 class ChatResponse(BaseModel):
@@ -60,7 +71,19 @@ async def chat(
 ):
     """Send a message to Jarvis and receive a response."""
     brain = get_brain()
+    target = await request.model_target()
     try:
+        if target:
+            parts = []
+            async for chunk in brain.process_stream(
+                request.message, principal=principal, channel=request.channel, model_target=target
+            ):
+                parts.append(chunk.content)
+                if chunk.done:
+                    return ChatResponse(
+                        content="".join(parts), model=chunk.model, provider=chunk.provider
+                    )
+            raise ConnectionError("Model stream did not complete")
         result = await brain.process(
             request.message,
             principal=principal,
@@ -156,15 +179,17 @@ async def chat_stream(ws: WebSocket):
             if not await credential_active(ws.state.principal, ws.url.path):
                 await ws.close(code=1008, reason="Session revoked")
                 return
-            payload = json.loads(data)
-            message = payload.get("message", "")
-
-            if not isinstance(message, str) or not message or len(message) > 12_000_000:
-                await ws.send_json({"error": "Provide a message within the input size limit"})
+            try:
+                request = ChatRequest.model_validate_json(data)
+                target = await request.model_target()
+            except (ValidationError, HTTPException):
+                await ws.send_json({"error": "Check the message, provider and selected model"})
                 continue
+            message = request.message
             async for chunk in get_brain().process_stream(
                 message,
                 principal=ws.state.principal,
+                **({"model_target": target} if target else {}),
                 channel="web",
                 deterministic_reply=lambda: reminder_chat_reply(ws, message),
             ):

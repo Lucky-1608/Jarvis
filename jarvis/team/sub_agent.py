@@ -324,6 +324,10 @@ class SubAgent:
                         agent_name=self.name,
                         content=last_content,
                         status="completed",
+                        artifacts={
+                            "provider": getattr(response,"provider",""),
+                            "model": getattr(response,"model",""),
+                        },
                         iterations=iteration,
                         tokens_used=tokens_used,
                         tool_calls_executed=executed_calls,

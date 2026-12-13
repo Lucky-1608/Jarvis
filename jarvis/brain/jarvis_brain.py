@@ -607,6 +607,7 @@ class JarvisBrain:
             metadata={
                 "runtime": True,
                 "channel": "web",
+                "direct_specialist": not review,
                 "review_turns": max_review_turns if review else 0,
                 **({"arithmetic_tests": arithmetic_tests} if arithmetic_tests else {}),
             },
@@ -703,6 +704,17 @@ class JarvisBrain:
         from jarvis.memory.context_manager import JARVIS_SYSTEM_PROMPT
 
         if plan.metadata.get("explicit_tools"):
+            return self._execution_summary(plan)
+        if plan.metadata.get("direct_specialist") and len(plan.steps) == 1:
+            # Do not let a second model rewrite measured values or invent missing details.
+            step = plan.steps[0]
+            item = step.result if isinstance(step.result, dict) else {}
+            if step.status.value == "completed" and item.get("content"):
+                return JarvisResponse(
+                    content=item["content"],
+                    provider=item.get("provider", ""),
+                    model=item.get("model", ""),
+                )
             return self._execution_summary(plan)
 
         evidence = [
@@ -816,6 +828,7 @@ class JarvisBrain:
         if self._context is None or self._memory is None:
             raise RuntimeError("Streaming context is unavailable")
         channel = kwargs.get("channel", "local")
+        target = kwargs.pop("model_target", {})
         deterministic_reply = kwargs.get("deterministic_reply")
         if deterministic_reply and (reply := await deterministic_reply()) is not None:
             yield StreamChunk(content=reply, done=True, provider="deterministic")
@@ -824,11 +837,14 @@ class JarvisBrain:
         rich_input, goal = await asyncio.to_thread(self._preprocess_multimodal_input, user_input)
         goal = goal[:50000]
         snapshot = await self._context.snapshot(goal, rich_input, principal)
-        selector = ToolSelector(self.router, self.tools)
-        selected_tools = await selector.select_tools(goal)
+        if target and isinstance(rich_input, list):
+            raise ValueError("Use automatic routing for image attachments")
+        # Explicit selection is direct text chat. Do not ask a different provider
+        # to rank tools or receive this message if the chosen endpoint fails.
+        selected_tools = (
+            [] if target else await ToolSelector(self.router, self.tools).select_tools(goal)
+        )
         intent = self._classify_intent(goal, rich_input, selected_tools)
-
-        # True token-by-token streaming for direct conversational queries without tools
         if (
             not selected_tools
             and not kwargs.get("review_plan")
@@ -841,6 +857,7 @@ class JarvisBrain:
                 async for chunk in self.router.chat_stream(
                     snapshot.messages,
                     capability=intent.capability,
+                    **target,
                     max_tokens=1800,
                 ):
                     if chunk.provider:
@@ -854,8 +871,14 @@ class JarvisBrain:
                         return
                     if chunk.content:
                         accumulated.append(chunk.content)
-                    if not chunk.done:
-                        yield chunk
+                    if chunk.content or not chunk.done:
+                        # Some providers include the last text on their terminal frame.
+                        if chunk.done:
+                            yield StreamChunk(
+                                content=chunk.content, provider=last_provider, model=last_model
+                            )
+                        else:
+                            yield chunk
                 final_text = convert_tables_to_readable_format(
                     "".join(accumulated) or "I could not produce an answer."
                 )
@@ -871,6 +894,8 @@ class JarvisBrain:
                 )
                 if accumulated:
                     raise ConnectionError("Stream interrupted after partial output") from exc
+                if target:
+                    raise ConnectionError("Selected model is unavailable") from exc
 
         result = await self.process(user_input, **kwargs)
         yield StreamChunk(

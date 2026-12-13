@@ -224,6 +224,8 @@ async def spawn_agent(
     return {
         "success": not result.plan or result.plan["status"] == "completed",
         "result": result.content,
+        "provider": result.provider,
+        "model": result.model,
         "plan": result.plan,
         "tool_calls": result.tool_results,
     }
