@@ -53,7 +53,12 @@ class RetentionPreferenceRequest(BaseModel):
 @router.get("/memory/stats")
 async def memory_stats(principal: AuthPrincipal = Depends(get_current_principal)):
     mm = _get_memory()
-    return await mm.get_stats(user_id=principal.user_id, is_admin=principal.is_admin)
+    return await mm.get_stats(
+        user_id=principal.user_id,
+        is_admin=False,
+        organization_id=principal.organization_id,
+        strict_scope=True,
+    )
 
 
 @router.get("/memory/recent")
@@ -69,7 +74,8 @@ async def recent_memories(
         category=category,
         project_id=project_id,
         user_id=principal.user_id,
-        is_admin=principal.is_admin,
+        organization_id=principal.organization_id,
+        strict_scope=True,
     )
     return {"count": len(entries), "results": [e.to_dict() for e in entries]}
 
@@ -86,6 +92,8 @@ async def search_memories(
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     mm = _get_memory()
+    if include_expired:
+        raise HTTPException(403, "Expired memory cannot be retrieved")
     results = await mm.search(
         query,
         limit=limit,
@@ -95,7 +103,8 @@ async def search_memories(
         mode=mode,
         include_expired=include_expired,
         user_id=principal.user_id,
-        is_admin=principal.is_admin,
+        organization_id=principal.organization_id,
+        strict_scope=True,
     )
     return {
         "query": query,
@@ -139,7 +148,8 @@ async def update_memory(
             memory_id,
             body.content,
             user_id=principal.user_id,
-            is_admin=principal.is_admin,
+            organization_id=principal.organization_id,
+            strict_scope=True,
             category=body.category,
         )
     except PermissionError as exc:
@@ -159,7 +169,8 @@ async def delete_memory(
         ok = await mm.delete_memory(
             memory_id,
             user_id=principal.user_id,
-            is_admin=principal.is_admin,
+            organization_id=principal.organization_id,
+            strict_scope=True,
         )
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -196,7 +207,7 @@ async def export_memories_route(
         organization_id=principal.organization_id,
         project_id=project_id,
         fmt=format,
-        is_admin=principal.is_admin,
+        strict_scope=True,
     )
 
 
@@ -209,7 +220,11 @@ async def memory_history(
     mm = _get_memory()
     try:
         history = await mm.get_history(
-            memory_id, user_id=principal.user_id, is_admin=principal.is_admin
+            memory_id,
+            user_id=principal.user_id,
+            is_admin=False,
+            organization_id=principal.organization_id,
+            strict_scope=True,
         )
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -289,7 +304,9 @@ async def check_contradictions_route(
 
 
 class ExperienceCreateRequest(BaseModel):
-    kind: str = Field(default="correction", pattern="^(outcome|correction|decision|error_pattern|convention)$")
+    kind: str = Field(
+        default="correction", pattern="^(outcome|correction|decision|error_pattern|convention)$"
+    )
     subject: str = Field(..., min_length=2, max_length=240)
     summary: str = Field(..., min_length=2, max_length=4000)
     outcome: str = Field(default="corrected")
@@ -381,7 +398,11 @@ async def delete_experience_route(
 
     try:
         deleted = await experience_engine.delete_experience(
-            experience_id, user_id=principal.user_id, is_admin=principal.is_admin
+            experience_id,
+            user_id=principal.user_id,
+            is_admin=False,
+            organization_id=principal.organization_id,
+            strict_scope=True,
         )
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -404,7 +425,7 @@ async def delete_experience_scope_route(
             user_id=principal.user_id,
             organization_id=principal.organization_id,
             project_id=body.project_id,
-            is_admin=principal.is_admin,
+            is_admin=False,
         )
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -479,7 +500,11 @@ async def restore_snapshot_route(
         raise HTTPException(status_code=400, detail="Authenticated user required")
     try:
         return await time_travel_memory.restore_snapshot(
-            snapshot_id, user_id=principal.user_id, memory_manager=_get_memory()
+            snapshot_id,
+            user_id=principal.user_id,
+            memory_manager=_get_memory(),
+            organization_id=principal.organization_id,
+            strict_scope=True,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

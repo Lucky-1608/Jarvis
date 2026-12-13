@@ -28,7 +28,6 @@ def _as_utc(value: datetime | None) -> datetime | None:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
-
 class ExperienceEngine:
     """Persistent operational experience repository and planning advisor."""
 
@@ -216,8 +215,7 @@ class ExperienceEngine:
             "days": days,
             "total": len(items),
             "buckets": [
-                {"date": day, **counts}
-                for day, counts in sorted(buckets.items(), reverse=True)
+                {"date": day, **counts} for day, counts in sorted(buckets.items(), reverse=True)
             ],
             "items": items,
         }
@@ -269,15 +267,26 @@ class ExperienceEngine:
         return {"format": "json", "count": len(items), "items": items}
 
     async def delete_experience(
-        self, experience_id: str, *, user_id: int | None, is_admin: bool = False
+        self,
+        experience_id: str,
+        *,
+        user_id: int | None,
+        is_admin: bool = False,
+        organization_id: int | None = None,
+        strict_scope: bool = False,
     ) -> bool:
         async with db_core.AsyncSessionLocal() as db:
             rec = await db.get(ExperienceRecord, experience_id)
             if rec is None:
                 return False
-            if not is_admin and rec.user_id != user_id:
+            if (not is_admin and rec.user_id != user_id) or (
+                (organization_id is not None or strict_scope)
+                and rec.organization_id != organization_id
+            ):
                 raise PermissionError("Cannot delete another user's experience record")
-            await db.execute(sa_delete(ExperienceRecord).where(ExperienceRecord.id == experience_id))
+            await db.execute(
+                sa_delete(ExperienceRecord).where(ExperienceRecord.id == experience_id)
+            )
             await db.commit()
             return True
 
@@ -295,7 +304,7 @@ class ExperienceEngine:
         stmt = sa_delete(ExperienceRecord)
         if not is_admin:
             stmt = stmt.where(ExperienceRecord.user_id == user_id)
-        if organization_id is not None:
+        if organization_id is not None or not is_admin:
             stmt = stmt.where(ExperienceRecord.organization_id == organization_id)
         if project_id is not None:
             stmt = stmt.where(ExperienceRecord.project_id == project_id)

@@ -7,7 +7,10 @@ for incremental updates and deduplication.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import os
+import tempfile
 import json
 import re
 from dataclasses import dataclass
@@ -42,6 +45,10 @@ SUPPORTED_SUFFIXES = {
 }
 SKIPPED_DIRS = {
     ".git",
+    "auth_info_baileys",
+    "logs",
+    ".codex",
+    ".aws",
     ".venv",
     "node_modules",
     "__pycache__",
@@ -79,7 +86,7 @@ class UniversalKnowledgeIndex:
         manifest_dir: str | Path | None = None,
     ) -> None:
         self._memory = memory
-        self._root = Path(root or PROJECT_ROOT).expanduser().resolve()
+        self._root = Path(root or os.getenv("JARVIS_FILE_ROOT") or PROJECT_ROOT).expanduser().resolve()
         self._manifest_dir = Path(
             manifest_dir or (Path(PROJECT_ROOT) / "data" / "knowledge-index")
         ).expanduser()
@@ -101,7 +108,25 @@ class UniversalKnowledgeIndex:
 
     def _save_manifest(self, project_id: str, manifest: dict[str, dict[str, Any]]) -> None:
         path = self._manifest_path(project_id)
-        path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, delete=False
+        ) as temp:
+            json.dump(manifest, temp, indent=2)
+        Path(temp.name).replace(path)
+
+    def _scope(self, project_id: str, user_id: int | None, org: int | None) -> str:
+        return json.dumps([str(self._root), org, user_id, project_id])
+
+    def _current_hash(self, relative: str) -> str | None:
+        try:
+            path = allowed_file_path(relative, root_override=self._root)
+            if not path.is_file() or path.stat().st_size > MAX_READ_BYTES * 5:
+                return None
+            if path.relative_to(self._root).as_posix() != relative:
+                return None
+            return hashlib.sha256(self._extract_text(path).encode("utf-8")).hexdigest()
+        except (ValueError, OSError):
+            return None
 
     @staticmethod
     def _extract_text(path: Path) -> str:
@@ -127,7 +152,8 @@ class UniversalKnowledgeIndex:
         if not base.exists() or not base.is_dir():
             raise ValueError("Index directory must be an existing authorized directory")
 
-        manifest = self._load_manifest(project_id)
+        scope = self._scope(project_id, user_id, organization_id)
+        manifest = self._load_manifest(scope)
         indexed: list[dict[str, Any]] = []
         unchanged: list[str] = []
         removed: list[str] = []
@@ -136,6 +162,8 @@ class UniversalKnowledgeIndex:
         skipped: list[dict[str, str]] = []
 
         for path in base.rglob("*"):
+            if path.is_symlink() or self._manifest_dir.resolve() in path.resolve().parents:
+                continue
             if not path.is_file():
                 continue
             if path.suffix.lower() not in SUPPORTED_SUFFIXES:
@@ -155,7 +183,7 @@ class UniversalKnowledgeIndex:
             seen.add(rel)
 
             try:
-                content = self._extract_text(authorized)
+                content = await asyncio.to_thread(self._extract_text, authorized)
             except (OSError, ValueError):
                 continue
             digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
@@ -172,10 +200,9 @@ class UniversalKnowledgeIndex:
                 size=authorized.stat().st_size,
                 updated_at=datetime.now(UTC).isoformat(),
             )
-            manifest[rel] = document.to_dict()
-
+            stored = True
             for index, chunk in enumerate(chunk_text(content, chunk_size=800, overlap=80)):
-                await self._memory.store(
+                ids = await self._memory.store(
                     chunk,
                     category="semantic",
                     user_id=user_id,
@@ -192,14 +219,21 @@ class UniversalKnowledgeIndex:
                     },
                     chunk=False,
                 )
-            indexed.append(document.to_dict())
+                if not ids:
+                    stored = False
+                    break
+            if stored:
+                manifest[rel] = document.to_dict()
+                indexed.append(document.to_dict())
+            else:
+                skipped.append({"path": rel, "reason": "Memory retention disabled"})
 
         for rel in list(manifest):
-            if rel not in seen:
+            if rel not in seen and (self._root / rel).is_relative_to(base):
                 removed.append(rel)
                 manifest.pop(rel, None)
 
-        self._save_manifest(project_id, manifest)
+        self._save_manifest(scope, manifest)
         return {
             "project_id": project_id,
             "indexed": indexed,
@@ -223,6 +257,8 @@ class UniversalKnowledgeIndex:
         source: str | None = None,
         suffix: str | None = None,
     ) -> dict[str, Any]:
+        manifest = self._load_manifest(self._scope(project_id, user_id, organization_id))
+        verified: dict[str, str | None] = {}
         semantic_hits = await self._memory.search(
             query,
             limit=max(limit * 2, 20),
@@ -231,6 +267,7 @@ class UniversalKnowledgeIndex:
             user_id=user_id,
             organization_id=organization_id,
             strict_scope=True,
+            knowledge_only=True,
             is_admin=is_admin,
         )
         query_terms = {
@@ -243,6 +280,13 @@ class UniversalKnowledgeIndex:
             if metadata.get("kind") != "knowledge_document":
                 continue
             path = str(metadata.get("path") or "")
+            digest = metadata.get("content_hash")
+            if not digest or manifest.get(path, {}).get("content_hash") != digest:
+                continue
+            if path not in verified:
+                verified[path] = await asyncio.to_thread(self._current_hash, path)
+            if verified[path] != digest:
+                continue
             if source and str(metadata.get("source")) != source:
                 continue
             if suffix and not path.lower().endswith(suffix.lower()):

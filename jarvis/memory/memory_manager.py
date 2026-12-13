@@ -32,7 +32,7 @@ from sqlalchemy.sql import ColumnElement
 
 from jarvis.config.settings import get_settings
 from jarvis.database import core as db_core
-from jarvis.database.models import MemoryNode, User
+from jarvis.database.models import MemoryNode, MemorySnapshotRecord, User
 from jarvis.events.bus import Event, EventTypes, get_event_bus
 from jarvis.memory.embeddings import JarvisEmbeddingFunction, chunk_text
 from jarvis.security.prompt_guard import scan_for_prompt_injection
@@ -115,6 +115,11 @@ class SearchResult:
     entry: MemoryEntry
     score: float
     distance: float
+
+
+def is_document() -> ColumnElement[bool]:
+    """Document chunks require reauthorization in UniversalKnowledgeIndex."""
+    return func.coalesce(MemoryNode.metadata_["kind"].as_string(), "") == "knowledge_document"
 
 
 def active_memory_filter() -> ColumnElement[bool]:
@@ -241,6 +246,7 @@ class MemoryManager:
         category: str | None = None,
         source_trust: str = "trusted_user",
         ttl_seconds: int | None = None,
+        expires_at_utc: datetime | None = None,
         supersedes_id: str | None = None,
     ) -> list[str]:
         """Store user-scoped memory with dedup, retention check, and prompt-injection guard."""
@@ -277,10 +283,14 @@ class MemoryManager:
 
             for idx, (text_chunk, emb) in enumerate(zip(texts, embeddings)):
                 c_hash = _content_hash(user_id, resolved_cat, text_chunk)
+                if meta.get("kind") == "knowledge_document":
+                    identity = [c_hash, meta.get("path"), meta.get("content_hash"), meta.get("chunk_index")]
+                    c_hash = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
                 # Duplicate detection within same user+category
                 dup_stmt = select(MemoryNode).where(
                     active_memory_filter(),
                     MemoryNode.content_hash == c_hash,
+                    is_document() == (meta.get("kind") == "knowledge_document"),
                     MemoryNode.user_id == user_id,
                     MemoryNode.organization_id == organization_id,
                     MemoryNode.category == resolved_cat,
@@ -298,7 +308,7 @@ class MemoryManager:
                 entry_id = uuid.uuid4().hex[:16]
                 db_meta = {
                     **meta,
-                    "chunk_index": idx,
+                    "chunk_index": meta.get("chunk_index", idx) if not chunk else idx,
                     "total_chunks": len(texts),
                     "version": int(meta.get("version", 1)),
                 }
@@ -311,6 +321,13 @@ class MemoryManager:
                     if ttl_seconds is not None
                     else None
                 )
+
+                if expires_at_utc is not None:
+                    if expires_at_utc.tzinfo is None:
+                        raise ValueError("Memory expiry must include a timezone")
+                    if expires_at_utc <= datetime.now(UTC):
+                        continue
+                    expires_at = min(expires_at, expires_at_utc) if expires_at else expires_at_utc
 
                 node = MemoryNode(
                     id=entry_id,
@@ -376,6 +393,7 @@ class MemoryManager:
         organization_id: int | None = None,
         is_admin: bool = False,
         strict_scope: bool = False,
+        knowledge_only: bool = False,
     ) -> list[SearchResult]:
         """Scoped retrieval with vector, keyword or hybrid ranking.
 
@@ -385,11 +403,10 @@ class MemoryManager:
         ranking = str(mode or "hybrid").strip().lower()
         if ranking not in {"hybrid", "vector", "keyword"}:
             raise ValueError("mode must be one of: hybrid, vector, keyword")
-        query_vecs = await self._embed_async([query])
-        query_vec = query_vecs[0]
+        query_vec = [] if ranking == "keyword" else (await self._embed_async([query]))[0]
 
         async with db_core.AsyncSessionLocal() as session:
-            stmt = select(MemoryNode)
+            stmt = select(MemoryNode).where(is_document() == knowledge_only)
             if not include_expired:
                 stmt = stmt.where(active_memory_filter())
             if not is_admin and user_id is not None:
@@ -404,7 +421,7 @@ class MemoryManager:
                 stmt = stmt.where(MemoryNode.category == category.lower())
             if project_id is not None:
                 stmt = stmt.where(MemoryNode.project_id == str(project_id))
-            elif project_ids is not None:
+            if project_ids is not None:
                 stmt = stmt.where(MemoryNode.project_id.in_([str(p) for p in project_ids]))
 
             res = await session.execute(stmt)
@@ -472,9 +489,10 @@ class MemoryManager:
         project_ids: list[str] | None = None,
         include_expired: bool = False,
         is_admin: bool = False,
+        strict_scope: bool = False,
     ) -> list[MemoryEntry]:
         async with db_core.AsyncSessionLocal() as session:
-            stmt = select(MemoryNode)
+            stmt = select(MemoryNode).where(~is_document())
             if not include_expired:
                 stmt = stmt.where(active_memory_filter())
             stmt = stmt.order_by(MemoryNode.timestamp.desc()).limit(
@@ -484,7 +502,7 @@ class MemoryManager:
                 stmt = stmt.where(MemoryNode.user_id == user_id)
             elif user_id is not None:
                 stmt = stmt.where(MemoryNode.user_id == user_id)
-            if organization_id is not None:
+            if organization_id is not None or strict_scope:
                 stmt = stmt.where(MemoryNode.organization_id == organization_id)
             if memory_type is not None:
                 stmt = stmt.where(MemoryNode.memory_type == _coerce_memory_type(memory_type).value)
@@ -492,7 +510,7 @@ class MemoryManager:
                 stmt = stmt.where(MemoryNode.category == category.lower())
             if project_id is not None:
                 stmt = stmt.where(MemoryNode.project_id == str(project_id))
-            elif project_ids is not None:
+            if project_ids is not None:
                 stmt = stmt.where(MemoryNode.project_id.in_([str(p) for p in project_ids]))
             res = await session.execute(stmt)
             rows = res.scalars().all()
@@ -520,17 +538,23 @@ class MemoryManager:
         *,
         user_id: int | None = None,
         is_admin: bool = False,
+        organization_id: int | None = None,
+        strict_scope: bool = False,
         category: str | None = None,
     ) -> bool:
         async with db_core.AsyncSessionLocal() as session:
             node = await session.get(MemoryNode, memory_id)
             if node is None:
                 return False
-            if not is_admin and node.user_id != user_id:
+            if (not is_admin and node.user_id != user_id) or (
+                (strict_scope or organization_id is not None) and node.organization_id != organization_id
+            ):
                 raise PermissionError("Cannot modify another user's memory")
             scan = scan_for_prompt_injection(new_content)
             if scan.suspicious and scan.severity == "high":
                 raise PermissionError("Memory correction contains instruction-override content")
+            if (node.metadata_ or {}).get("kind") == "knowledge_document":
+                raise PermissionError("Edit the source file and re-index it")
             node.content = new_content
             meta = dict(node.metadata_ or {})
             meta["corrected_by"] = user_id
@@ -552,13 +576,28 @@ class MemoryManager:
         *,
         user_id: int | None = None,
         is_admin: bool = False,
+        organization_id: int | None = None,
+        strict_scope: bool = False,
     ) -> bool:
         async with db_core.AsyncSessionLocal() as session:
             node = await session.get(MemoryNode, memory_id)
             if node is None:
                 return False
-            if not is_admin and node.user_id != user_id:
+            if (not is_admin and node.user_id != user_id) or (
+                (strict_scope or organization_id is not None) and node.organization_id != organization_id
+            ):
                 raise PermissionError("Cannot delete another user's memory")
+            # Delete snapshot copies in the same transaction as the live row.
+            snapshots = await session.scalars(select(MemorySnapshotRecord).where(
+                MemorySnapshotRecord.user_id == node.user_id,
+            ).with_for_update())
+            for snapshot in snapshots:
+                payload = snapshot.state_payload or {}
+                entries = payload.get("entries", [])
+                kept = [entry for entry in entries if entry.get("id") != memory_id]
+                if len(kept) != len(entries):
+                    snapshot.state_payload = {**payload, "entries": kept}
+                    snapshot.node_count = len(kept)
             await session.delete(node)
             await session.commit()
             return True
@@ -568,15 +607,19 @@ class MemoryManager:
         *,
         user_id: int | None = None,
         is_admin: bool = False,
+        organization_id: int | None = None,
+        strict_scope: bool = False,
     ) -> dict[str, Any]:
         async with db_core.AsyncSessionLocal() as session:
             stmt = (
                 select(MemoryNode.category, func.count(MemoryNode.id))
-                .where(active_memory_filter())
+                .where(active_memory_filter(), ~is_document())
                 .group_by(MemoryNode.category)
             )
             if not is_admin and user_id is not None:
                 stmt = stmt.where(MemoryNode.user_id == user_id)
+            if strict_scope or organization_id is not None:
+                stmt = stmt.where(MemoryNode.organization_id == organization_id)
             res = await session.execute(stmt)
             by_cat = {cat or "semantic": int(cnt) for cat, cnt in res.all()}
         return {
@@ -765,14 +808,18 @@ class MemoryManager:
         *,
         user_id: int | None,
         is_admin: bool = False,
+        organization_id: int | None = None,
+        strict_scope: bool = False,
         max_depth: int = 20,
     ) -> dict[str, Any] | None:
         """Walk the recorded supersedes/compressed provenance chain for a memory."""
         async with db_core.AsyncSessionLocal() as session:
-            node = await session.get(MemoryNode, memory_id)
+            node = await session.scalar(select(MemoryNode).where(MemoryNode.id == memory_id, ~is_document(), active_memory_filter()))
             if node is None:
                 return None
-            if not is_admin and node.user_id != user_id:
+            if (not is_admin and node.user_id != user_id) or (
+                (strict_scope or organization_id is not None) and node.organization_id != organization_id
+            ):
                 raise PermissionError("Cannot read another user's memory history")
 
             chain: list[dict[str, Any]] = []
@@ -799,9 +846,13 @@ class MemoryManager:
                 parent = meta.get("supersedes_id")
                 if not parent:
                     break
-                current = await session.get(MemoryNode, str(parent))
-                if current is not None and not is_admin and current.user_id != user_id:
-                    break
+                current = await session.scalar(select(MemoryNode).where(
+                    MemoryNode.id == str(parent), ~is_document(),
+                    MemoryNode.user_id == node.user_id,
+                    MemoryNode.organization_id == node.organization_id,
+                    MemoryNode.project_id == node.project_id,
+                    active_memory_filter(),
+                ))
         return {"memory_id": memory_id, "chain": chain}
 
     async def export_memories(
@@ -811,6 +862,7 @@ class MemoryManager:
         organization_id: int | None = None,
         project_id: str | None = None,
         fmt: str = "json",
+        strict_scope: bool = False,
         is_admin: bool = False,
     ) -> dict[str, Any]:
         """Export scoped user/project memories in JSON or Markdown."""
@@ -820,6 +872,7 @@ class MemoryManager:
             user_id=user_id,
             organization_id=organization_id,
             is_admin=is_admin,
+            strict_scope=strict_scope,
         )
         items = [e.to_dict() for e in entries]
         if fmt.lower() == "markdown":

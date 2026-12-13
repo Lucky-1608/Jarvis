@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from jarvis.config.settings import get_settings
 from jarvis.knowledge.index_engine import UniversalKnowledgeIndex
 from jarvis.server.auth import AuthPrincipal, get_current_principal
 from jarvis.server.dependencies import get_brain
@@ -13,6 +14,11 @@ router = APIRouter(prefix="/knowledge", tags=["Universal Knowledge"])
 
 
 def _get_index(principal: AuthPrincipal) -> UniversalKnowledgeIndex:
+    if (
+        principal.user_id != 1 or not principal.is_admin or principal.device_id
+        or get_settings().server.deployment_profile == "public_demo"
+    ):
+        raise HTTPException(403, "Local documents require an owner session")
     brain = get_brain()
     memory = getattr(brain, "_memory", None)
     if memory is None:
@@ -22,12 +28,12 @@ def _get_index(principal: AuthPrincipal) -> UniversalKnowledgeIndex:
 
 class IndexRequest(BaseModel):
     directory: str = Field(default=".", max_length=2048)
-    project_id: str = Field(..., min_length=1, max_length=120)
+    project_id: str = Field(..., min_length=1, max_length=80)
 
 
 class SearchRequest(BaseModel):
     query: str = Field(..., min_length=2, max_length=500)
-    project_id: str = Field(..., min_length=1, max_length=120)
+    project_id: str = Field(..., min_length=1, max_length=80)
     limit: int = Field(default=20, ge=1, le=100)
     source: str | None = Field(default=None, max_length=80)
     suffix: str | None = Field(default=None, max_length=20)
