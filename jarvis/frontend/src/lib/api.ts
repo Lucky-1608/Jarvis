@@ -8,6 +8,7 @@
  * - Automatic token refresh on 401 before emitting `jarvis:unauthorized`
  */
 
+import { Capacitor } from '@capacitor/core';
 import { useJarvisStore } from '../store/jarvisStore';
 
 export interface AuthUser {
@@ -98,11 +99,32 @@ export async function getWebSocketTicket(audience: string): Promise<string | nul
   return result.ok ? result.data.ticket : null;
 }
 
+export function nativeOrigin(value: string): string {
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
+        url.pathname !== '/' || url.origin === window.location.origin) return '';
+    return url.origin;
+  } catch {
+    return '';
+  }
+}
+
+export function configuredNativeOrigin(): string {
+  return nativeOrigin(localStorage.getItem('JARVIS_BACKEND_URL') ||
+    (import.meta.env.VITE_API_BASE_URL || '').split(',')[0]);
+}
+
 let activeBaseUrl: string | null = null;
 let isResolving = false;
 let resolveQueue: ((url: string) => void)[] = [];
 
 export async function getBaseUrl(forceRefresh = false): Promise<string> {
+  if (Capacitor.isNativePlatform()) {
+    const origin = configuredNativeOrigin();
+    if (!origin) throw new Error('Set the HTTPS backend address before signing in.');
+    return origin;
+  }
   if (activeBaseUrl !== null && !forceRefresh) {
     return activeBaseUrl;
   }

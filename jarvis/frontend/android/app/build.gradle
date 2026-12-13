@@ -17,7 +17,7 @@ def getProjectProperty = { String name, defaultValue ->
 }
 
 // 1. Defaults
-def viteApiBaseUrl = "http://10.0.2.2:8000"
+def viteApiBaseUrl = ""
 
 // 2. Read from root .env and frontend .env (frontend overrides root if both exist)
 def rootEnvFile = file("../../../../.env")

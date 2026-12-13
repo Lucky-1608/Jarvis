@@ -4,11 +4,11 @@ const config: CapacitorConfig = {
   appId: 'com.jarvis.app',
   appName: 'Jarvis',
   webDir: 'dist',
+  // Native bridge permissions belong to the bundled client only.
   server: {
-    url: 'https://jarvisos-gdhfgnc4gscqecav.centralindia-01.azurewebsites.net',
-    androidScheme: 'http',
-    cleartext: true
-  }
+    androidScheme: 'https',
+    cleartext: false,
+  },
 };
 
 export default config;

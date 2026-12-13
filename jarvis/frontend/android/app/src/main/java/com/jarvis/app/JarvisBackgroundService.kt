@@ -130,14 +130,13 @@ class JarvisBackgroundService : Service() {
             .filter { it.isNotBlank() }
             .forEach { if (!candidateBases.contains(it)) candidateBases.add(it) }
 
-        if (candidateBases.isEmpty()) {
-            candidateBases.add("http://10.0.2.2:8000")
-        }
-
-        return candidateBases.map { base ->
-            val clean = base.trim().removeSuffix("/")
-            val wsBase = clean.replace("http://", "ws://").replace("https://", "wss://")
-            "$wsBase/api/ws/companion"
+        return candidateBases.take(1).mapNotNull { base ->
+            val uri = runCatching { java.net.URI(base.trim()) }.getOrNull()
+                ?: return@mapNotNull null
+            if (uri.scheme != "https" || uri.host.isNullOrBlank() || uri.userInfo != null ||
+                uri.rawPath !in listOf("", "/") || uri.query != null || uri.fragment != null
+            ) return@mapNotNull null
+            "wss://${uri.rawAuthority}/api/ws/companion"
         }
     }
 
@@ -170,7 +169,7 @@ class JarvisBackgroundService : Service() {
             currentUrlIndex = 0
         }
         val url = urls[currentUrlIndex]
-        Log.d(TAG, "Attempting Companion WebSocket connection to: $url")
+        Log.d(TAG, "Connecting to the configured companion server")
 
         val prefs = getSharedPreferences("jarvis_prefs", Context.MODE_PRIVATE)
         val requestBuilder = Request.Builder().url(url)
@@ -549,7 +548,7 @@ class JarvisBackgroundService : Service() {
 
     /** Called by DeviceHandsPlugin when frontend resolves a new backend URL */
     fun updateBackendUrl(newUrl: String) {
-        Log.d(TAG, "Backend URL updated from frontend: $newUrl")
+        Log.d(TAG, "Backend URL updated from frontend")
         currentUrlIndex = 0
         reconnectAttempts = 0
         reconnectTask?.cancel(true)

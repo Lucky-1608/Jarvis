@@ -9,6 +9,9 @@ import { Home } from './pages/Home';
 import { CompanionService } from './services/CompanionService';
 import {
   api,
+  clearAuthSession,
+  configuredNativeOrigin,
+  nativeOrigin,
   getApiKey,
   getBaseUrl,
   getWebSocketTicket,
@@ -121,6 +124,28 @@ function App() {
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [authError, setAuthError] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
+  const mobile = Capacitor.isNativePlatform();
+  const origin = mobile ? configuredNativeOrigin() : '';
+  const [server, setServer] = useState(origin);
+  const saveServer = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const next = nativeOrigin(server);
+    if (!next) {
+      setAuthError('Enter an HTTPS origin without a path or credentials.');
+      return;
+    }
+    setAuthBusy(true);
+    try {
+      await DeviceHands.setBackendApiKey({ apiKey: '' });
+      await DeviceHands.setBackendUrl({ url: next });
+      clearAuthSession();
+      localStorage.setItem('JARVIS_BACKEND_URL', next);
+      window.location.reload();
+    } catch {
+      setAuthError('Unable to save the server on this device.');
+      setAuthBusy(false);
+    }
+  };
 
   useEffect(() => {
     const onUnauthorized = () => setAuthed(false);
@@ -142,7 +167,7 @@ function App() {
       }
     };
 
-    if (authed) {
+    if (authed && (!mobile || origin)) {
       getBaseUrl().then(async (baseUrl) => {
         if (!isMounted) return;
         const targetUrl = baseUrl || window.location.origin;
@@ -165,7 +190,7 @@ function App() {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       if (companion) companion.disconnect();
     };
-  }, [authed]);
+  }, [authed, mobile, origin]);
 
   const handleLoginOrRegister = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -233,7 +258,7 @@ function App() {
     }
   };
 
-  if (!authed) {
+  if (!authed || (mobile && !origin)) {
     return (
       <>
         <MandatoryUpdateModal />
@@ -258,6 +283,20 @@ function App() {
               </p>
             </div>
 
+            {mobile && (
+              <form className="mb-4 space-y-2" onSubmit={saveServer}>
+                <label htmlFor="native-origin" className="text-xs">Trusted HTTPS server</label>
+                <div className="flex gap-2">
+                  <input id="native-origin" type="url" required value={server}
+                    placeholder="https://your-server.example"
+                    onChange={(event) => setServer(event.target.value)}
+                    className="min-w-0 flex-1 rounded-lg border border-[var(--j-border)] bg-[var(--j-canvas)] px-3 py-2 text-sm" />
+                  <button disabled={authBusy || origin === server} type="submit"
+                    className="text-sm text-[var(--j-cyan)] disabled:opacity-50">Save</button>
+                </div>
+              </form>
+            )}
+            <fieldset disabled={mobile && (!origin || server !== origin)} className="min-w-0">
             <div
               role="tablist"
               aria-label="Authentication method"
@@ -369,6 +408,7 @@ function App() {
                 {authError}
               </div>
             )}
+            </fieldset>
           </div>
         </div>
       </>
