@@ -77,6 +77,10 @@ def check_browser(api, key: str, area: Path) -> None:
         page.locator("[data-core-mode=command]").first.wait_for()
         page.evaluate("location.hash='/chat'")
         editor = page.get_by_label("Message Jarvis", exact=True)
+        model = Path(os.environ["OPENVINO_LLM_PATH"]).name
+        page.get_by_label("Select model", exact=True).select_option(
+            label=f"openvino_local · {model} (text only)", timeout=8000
+        )
         editor.fill("What is Python? Answer in two sentences.")
         editor.press("Enter")
         page.get_by_text("openvino_local", exact=True).first.wait_for()
@@ -102,6 +106,12 @@ def check_browser(api, key: str, area: Path) -> None:
         assert sent == ["stream", "stream"], sent
         assert not any(f.get("done") for f in frames)
         print("Chrome identity, live streaming and stop without HTTP replay passed", flush=True)
+        page.get_by_label("Select specialist agent", exact=True).select_option("Finance Agent")
+        assert page.get_by_label("Select model", exact=True).input_value() == "auto"
+        editor.fill("Total expenses 1.25 and 7.50")
+        editor.press("Enter")
+        page.get_by_text("Total = 8.75", exact=True).first.wait_for(timeout=12000)
+        print("Chrome direct model and finance selector passed", flush=True)
         # Observe actual frequency reads without substituting any audio or values.
         page.evaluate("""() => {
             window.__readings = []
@@ -218,6 +228,28 @@ def check_speech(api, key: str, area: Path) -> None:
         other = asyncio.run(OfflineSpeechEngine().transcribe_bytes(data, language="en"))
         print("faster whisper", ascii(other[:100]), flush=True)
         assert "france" in other.lower()
+
+
+def check_selection(api) -> None:
+    model = Path(os.environ["OPENVINO_LLM_PATH"]).name
+    req = {"provider": "openvino_local", "message": "Name a primary color."}
+    assert api.post("/api/chat", json=dict(req, model="unknown")).status_code == 422
+    selected = api.post("/api/chat", json=dict(req, model=model)).raise_for_status().json()
+    assert selected["model"] == model and selected["provider"] == req["provider"]
+    assert selected["content"]
+    for role, goal, expected in (
+        ("Finance", "Total the provided expense amounts 12 and 15, no advice.", "Total = 27"),
+        ("Analytics", "Summarize the change in daily downloads from 100 to 125.", "Change = 25"),
+        ("Data Science", "Report the median of 1, 4, 90.", "Median = 4.0"),
+    ):
+        result = api.post("/api/agents/spawn", json={"name": role + " Agent", "task": goal})
+        report = result.raise_for_status().json()
+        print(role, report["success"], ascii(report["result"][:75]), flush=True)
+        assert report["provider"] == "deterministic" and report["result"] == expected
+        assert report["success"]
+        step = report["plan"]["steps"][0]
+        assert step["agent_id"] == role + " Agent"
+        assert step["result"]["tool_calls"][0]["evidence"]
 
 
 def check_collaboration(api, area: Path) -> None:
@@ -343,12 +375,13 @@ def main() -> None:
     key = secrets.token_urlsafe(32)
     failures = []
     selected = set(sys.argv[1:] or ["chat", "speech", "collaboration", "router"])
-    if selected - {"router", "browser", "speech", "chat", "collaboration"}:
+    if selected - {"router", "browser", "speech", "chat", "collaboration", "selection"}:
         raise ValueError("Unknown test selection")
     if selected - {"router"}:
         with running(area, key, local_models=True) as (api, process):
             for name, run in (
                 ("chat", lambda: check_chat(api, key, area)),
+                ("selection", lambda: check_selection(api)),
                 ("browser", lambda: check_browser(api, key, area)),
                 ("speech", lambda: check_speech(api, key, area)),
                 ("collaboration", lambda: check_collaboration(api, area)),
@@ -358,6 +391,7 @@ def main() -> None:
                         run()
                     except Exception as exc:
                         import traceback
+
                         line = traceback.extract_tb(exc.__traceback__)[-1].lineno
                         print(name, type(exc).__name__, line, str(exc)[:180], flush=True)
                         failures.append(name)

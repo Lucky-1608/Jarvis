@@ -145,3 +145,29 @@ def test_screen_analysis_waits_for_capture_approval(monkeypatch):
             assert endpoint == analysis["operation"] == path and token == "check"
             assert analysis["provider"] and analysis["query"] and "model" in analysis
     assert len({entry[1]["query"] for entry in approvals}) == 3
+
+
+def test_numeric_contract_declines_ambiguity_and_mixed_units():
+    from jarvis.team.numeric_requests import numeric_request, unsupported_contact_fields
+
+    assert numeric_request("Analytics Agent", "Change from -3 to -8") == (
+        "Change",
+        "calculator",
+        {"expression": "(-8) - (-3)"},
+    )
+    for goal in ("Total 3 EUR and 4 USD", "Total 1 and 2 then send mail", "Total 3 and NaN"):
+        assert numeric_request("Finance Agent", goal) is None
+    assert numeric_request("Coding Agent", "Total 1 and 2") is None
+    assert numeric_request("Finance Agent", "Total 2.05, 1.50") == (
+        "Total",
+        "calculator",
+        {"expression": "2.05 + 1.50"},
+    )
+    assert numeric_request("Data Science Agent", "Median of 1, 5, 8") == (
+        "median",
+        "analyze_dataset",
+        {"input": {"values": [1, 5, 8]}},
+    )
+    assert unsupported_contact_fields("Pat requests a demo.", "Pat, 123-444-5555")
+    assert unsupported_contact_fields("Pat requests a demo.", "pat@example.invalid")
+    assert not unsupported_contact_fields("Pat, pat@example.invalid.", "pat@example.invalid")
