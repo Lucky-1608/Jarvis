@@ -59,6 +59,28 @@ async def _ensure_default_org(db: AsyncSession, name: str = "Default Organizatio
     return org
 
 
+_LOCAL_OWNER = "__jarvis_local_owner__"
+
+
+async def reserve_local_owner() -> None:
+    """Give the legacy principal real foreign keys before the first API write."""
+    from jarvis.database import core
+
+    if core.engine is None:
+        return
+    async with core.AsyncSessionLocal.begin() as db:
+        if await db.scalar(select(User.id).limit(1)) is not None:
+            return
+        if await db.scalar(select(Organization.id).limit(1)) is not None:
+            return
+        org = await _ensure_default_org(db)
+        user = User(username=_LOCAL_OWNER, role="admin", organization_id=org.id)
+        db.add(user)
+        await db.flush()
+        if (user.id, org.id) != (1, 1):
+            raise RuntimeError("Existing identity sequence requires manual owner reconciliation")
+
+
 async def _issue_session_tokens(
     db: AsyncSession,
     user: User,
@@ -111,7 +133,7 @@ async def register_user(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    """Register a user. The very first user bootstraps admin; afterwards requires admin or self-registration."""
+    """Only the trusted owner can bootstrap the initial administrator."""
     settings = get_settings().server
     count_res = await db.execute(select(func.count(User.id)))
     existing_count = int(count_res.scalar() or 0)
@@ -120,9 +142,17 @@ async def register_user(
     assigned_role = "user"
     if actor and actor.device_id:
         raise HTTPException(403, "User enrollment requires an interactive session")
-    if existing_count == 0:
-        if settings.deployment_profile != "local_dev" and not (
+    if body.username.casefold() in {_LOCAL_OWNER, "demo_user"}:
+        raise HTTPException(409, "Reserved account name")
+    reserved = await db.get(User, 1)
+    claim = bool(
+        reserved and reserved.username == _LOCAL_OWNER and reserved.password_hash is None
+        and reserved.organization_id == 1 and reserved.role == "admin" and reserved.is_active
+    )
+    if existing_count == 0 or claim:
+        if not (
             actor and actor.is_admin and actor.user_id == 1
+            and actor.auth_type in {"local_owner", "api_key"}
         ):
             raise HTTPException(403, "Owner authentication is required for initial setup")
         assigned_role = "admin"
@@ -144,16 +174,46 @@ async def register_user(
 
     if existing_count and not (actor and actor.is_admin) and body.organization_name:
         raise HTTPException(403, "Only an administrator may select an organization")
-    org = await _ensure_default_org(db, body.organization_name or "Default Organization")
-    user = User(
-        username=body.username,
-        email=body.email,
-        password_hash=hash_password(body.password),
-        role=assigned_role,
-        organization_id=org.id,
-        is_active=True,
-    )
-    db.add(user)
+    if claim and reserved is not None:
+        org = await db.get(Organization, 1)
+        if org is None:
+            raise HTTPException(409, "Owner organization is missing")
+        result = await db.execute(
+            update(User)
+            .where(
+                User.id == 1, User.username == _LOCAL_OWNER, User.password_hash.is_(None),
+                User.organization_id == 1, User.role == "admin", User.is_active.is_(True),
+            )
+            .values(
+                username=body.username, email=body.email, password_hash=hash_password(body.password)
+            )
+        )
+        if result.rowcount != 1:
+            raise HTTPException(409, "Owner has already been registered")
+        if body.organization_name:
+            org.name = body.organization_name
+        user = reserved
+        await db.refresh(user)
+    else:
+        if existing_count and actor and actor.is_admin:
+            org = await db.get(Organization, actor.organization_id) if actor.organization_id else None
+            if org is None:
+                raise HTTPException(403, "Administrator organization is missing")
+            if body.organization_name and body.organization_name != org.name:
+                if actor.user_id != 1 or actor.organization_id != 1:
+                    raise HTTPException(403, "Registration is restricted to your organization")
+                org = await _ensure_default_org(db, body.organization_name)
+        else:
+            org = await _ensure_default_org(db, body.organization_name or "Default Organization")
+        user = User(
+            username=body.username,
+            email=body.email,
+            password_hash=hash_password(body.password),
+            role=assigned_role,
+            organization_id=org.id,
+            is_active=True,
+        )
+        db.add(user)
     await db.flush()
 
     await log_action(
@@ -213,6 +273,8 @@ async def demo_login(
         raise HTTPException(status_code=403, detail="Demo login is disabled in this profile")
 
     org = await _ensure_default_org(db, "Demo Sandbox")
+    if org.id == 1:
+        raise HTTPException(403, "Demo workspace must be separate from the owner")
     res = await db.execute(select(User).where(User.username == "demo_user"))
     user = res.scalar_one_or_none()
     if user is None:
@@ -226,6 +288,8 @@ async def demo_login(
         )
         db.add(user)
         await db.flush()
+    if not user.is_active or user.role != "demo" or user.organization_id != org.id:
+        raise HTTPException(403, "Demo session unavailable")
     return await _issue_session_tokens(db, user, request)
 
 

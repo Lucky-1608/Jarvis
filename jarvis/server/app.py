@@ -119,6 +119,9 @@ async def runtime_lifespan():
             hint="Set JARVIS_AUTO_MIGRATE=true for a controlled migration after backup.",
         )
 
+    if secret_is_configured(_srv.secret_key) or not authentication_required():
+        await auth_routes.reserve_local_owner()
+
     brain = JarvisBrain()
     await brain.initialize()
     set_brain(brain)
