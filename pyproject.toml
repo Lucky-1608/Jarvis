@@ -98,6 +98,17 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["jarvis"]
+# Package the built web client and native DLL, never local build trees or sessions.
+exclude = [
+    "**/node_modules", "**/target", "**/.gradle", "**/.idea", "**/.vite",
+    "**/build", "**/release", "**/__pycache__", "**/.pytest_cache",
+    "**/.env", "**/.env.*", "**/auth_info_baileys", "**/.wwebjs_*",
+    "**/*.id", "**/*.log", "**/*.db", "**/*.sqlite*", "**/*.pem", "**/*.key",
+    "**/*.jks", "**/*.keystore", "**/key.properties", "**/local.properties",
+    "**/credentials.json", "**/token.json", "**/creds.json", "**/creds.json.bak",
+    "/jarvis/frontend/src-tauri/resources", "/jarvis/frontend/android/app/src/main/assets/public",
+]
+artifacts = ["jarvis/frontend/dist/**", "jarvis/automation/desktop/native/bin/jarvis_desktop.dll"]
 
 [tool.ruff]
 target-version = "py311"
