@@ -642,6 +642,9 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
 
     const handleEventPayload = (msg: any) => {
       if (!msg || !msg.type) return;
+      if (msg.type.startsWith('approval.') || msg.type === 'workflow.cancelled') {
+        window.dispatchEvent(new Event('jarvis:approvals-changed'));
+      }
       const workflowId = msg.data?.plan_id;
       const current = get();
       const matchesCommand = current.activeCorrelationId && msg.data?.correlation_id === current.activeCorrelationId;
@@ -660,7 +663,7 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
           else set({ aiState: 'executing' });
         }
         if (msg.type === 'approval.required') {
-          set((s) => ({ aiState: 'awaiting_approval', pendingApprovalsCount: s.pendingApprovalsCount + 1 }));
+          set({ aiState: 'awaiting_approval' });
           get().addNotification({
             title: 'Approval required',
             content: msg.data?.reason || msg.data?.tool_name || 'A protected action awaits review.',

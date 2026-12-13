@@ -27,13 +27,26 @@ import { api } from '../lib/api';
 import { toast } from '../hooks/use-toast';
 import { useJarvisStore } from '../store/jarvisStore';
 
+interface AuditEntry {
+  id: string | number;
+  action: string;
+  outcome: string;
+}
+
+interface Receipt {
+  id: string;
+  action_type: string;
+  status: string;
+  created_at: string;
+}
+
 export function TrustPage() {
   const [tab, setTab] = useState<'approvals' | 'security'>(() =>
     window.location.hash.includes('tab=security') ? 'security' : 'approvals'
   );
   const [approvals, setApprovals] = useState<any[]>([]);
-  const [receipts, setReceipts] = useState<any[]>([]);
-  const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [receipts, setReceipts] = useState<Receipt[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([]);
   const [emergency, setEmergency] = useState<any>(null);
   const [revokeToolName, setRevokeToolName] = useState('');
   const [loading, setLoading] = useState(true);
@@ -46,20 +59,26 @@ export function TrustPage() {
     setError(null);
     const [aRes, rRes, lRes, eRes] = await Promise.all([
       api.get<{ approvals?: any[] }>('/api/trust/approvals'),
-      api.get<{ receipts?: any[] }>('/api/trust/receipts'),
-      api.get<{ logs?: any[]; entries?: any[] }>('/api/trust/audit'),
+      api.get<{ receipts?: Receipt[] }>('/api/trust/receipts'),
+      api.get<{ events?: AuditEntry[]; logs?: AuditEntry[]; entries?: AuditEntry[] }>('/api/trust/audit'),
       api.get('/api/trust/emergency/status'),
     ]);
-    if (!aRes.ok && !eRes.ok) {
-      setError(aRes.detail || 'Could not load Trust & Security Center.');
+    for (const res of [aRes, rRes, lRes, eRes]) {
+      if (!res.ok) {
+        setError(res.detail || 'Some trust and security data is unavailable.');
+        break;
+      }
     }
+    if (!aRes.ok) setApprovals([]);
+    if (!rRes.ok) setReceipts([]);
+    if (!lRes.ok) setAuditLogs([]);
     if (aRes.ok) {
       const list = aRes.data.approvals || [];
       setApprovals(list);
       setPendingApprovalsCount(list.filter((x) => x.status === 'pending').length);
     }
     if (rRes.ok) setReceipts(rRes.data.receipts || []);
-    if (lRes.ok) setAuditLogs(lRes.data.logs || lRes.data.entries || []);
+    if (lRes.ok) setAuditLogs(lRes.data.events || lRes.data.logs || lRes.data.entries || []);
     if (eRes.ok) setEmergency(eRes.data);
     setLoading(false);
   }, [setPendingApprovalsCount]);
@@ -216,6 +235,11 @@ export function TrustPage() {
                           {a.status}
                         </StatusPill>
                       </div>
+                      {a.status === 'pending' && (
+                        <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all font-mono text-[var(--j-ice)]">
+                          {JSON.stringify({ target: a.target_resource, arguments: a.redacted_args }, null, 2)}
+                        </pre>
+                      )}
                       {a.reason && <div className="text-[var(--j-slate)]">{a.reason}</div>}
                       <div className="text-[10.5px] font-mono text-[var(--j-muted)]">
                         ID: {a.id} · SHA-256: {String(a.args_sha256 || '').slice(0, 16)}…
@@ -285,9 +309,9 @@ export function TrustPage() {
                     {receipts.map((r) => (
                       <div key={r.id} className="p-2.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)]">
                         <div className="flex justify-between items-center gap-2">
-                          <span className="text-[var(--j-ice)] truncate">{r.tool_name}</span>
-                          <StatusPill tone={r.verification_status === 'verified' ? 'success' : 'warning'}>
-                            {r.verification_status}
+                          <span className="text-[var(--j-ice)] truncate">{r.action_type}</span>
+                          <StatusPill tone={r.status === 'verified' ? 'success' : 'warning'}>
+                            {r.status}
                           </StatusPill>
                         </div>
                         <div className="text-[10px] text-[var(--j-muted)] truncate mt-1">

@@ -143,6 +143,8 @@ const KEYBOARD_SHORTCUTS = [
 
 interface PendingApproval {
   id: string;
+  redacted_args?: Record<string, unknown>;
+  target_resource?: string;
   tool_name: string;
   risk_level: string;
   reason?: string;
@@ -241,6 +243,8 @@ export function AppShell({
     void apiFetch('/api/health').then((res) => {
       if (!res.ok) setBackendConnected(false);
     });
+    const onRetryApprovals = () => { void refreshApprovals(); };
+    window.addEventListener('jarvis:approvals-changed', onRetryApprovals);
     const onOffline = () => setBackendConnected(false);
     const onOnline = () => {
       void apiFetch('/api/health').then((res) => setBackendConnected(res.ok));
@@ -255,6 +259,7 @@ export function AppShell({
       }
     });
     return () => {
+      window.removeEventListener('jarvis:approvals-changed', onRetryApprovals);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('online', onOnline);
     };
@@ -791,6 +796,9 @@ export function AppShell({
                             <span className="font-mono text-[var(--j-ice)] truncate">{a.tool_name}</span>
                             <StatusPill tone="warning">{a.risk_level}</StatusPill>
                           </div>
+                          <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all text-[11px]">
+                            {JSON.stringify({ target: a.target_resource, arguments: a.redacted_args }, null, 2)}
+                          </pre>
                           {a.reason && <p className="text-[11px] text-[var(--j-slate)] line-clamp-2">{a.reason}</p>}
                           <div className="flex items-center gap-1.5">
                             <ActionButton
