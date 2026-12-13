@@ -18,19 +18,18 @@ import asyncio
 import datetime
 import os
 import platform
+import re
 import subprocess
 import sys
 import time
 from pathlib import Path
-import re
 from typing import Any
 
 import psutil
 import structlog
 
-from jarvis.server.companion_manager import companion_manager
 from jarvis.security.files import MAX_READ_BYTES, allowed_file_path
-
+from jarvis.server.companion_manager import companion_manager
 from jarvis.tools.base import (
     Tool,
     ToolCategory,
@@ -52,13 +51,19 @@ class CheckSystemHealthTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="check_system_health",
-            description="Check the health of Jarvis subsystems, including external AI provider API keys (OpenAI, Gemini, Groq, etc.), memory stats, and router metrics. Use this tool when the user asks if API keys are working or if the system is healthy.",
+            description=(
+                "Check the health of Jarvis subsystems, including external AI provider API "
+                "keys (OpenAI, Gemini, Groq, etc.), memory stats, and router metrics. Use "
+                "this tool when the user asks if API keys are working or if the system is "
+                "healthy."
+            ),
             category=ToolCategory.SYSTEM,
         )
 
     async def execute(self, **params: Any) -> ToolResult:
         try:
             from jarvis.server.dependencies import get_brain
+
             brain = get_brain()
             health = await brain.get_health()
             return ToolResult(success=True, output=health)
@@ -73,7 +78,9 @@ class SystemInfoTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="system_info",
-            description="Get current system information including CPU, RAM, disk usage, and OS details.",
+            description=(
+                "Get current system information including CPU, RAM, disk usage, and OS details."
+            ),
             category=ToolCategory.SYSTEM,
         )
 
@@ -106,9 +113,9 @@ class SystemInfoTool(Tool):
                     "free_gb": round(disk.free / (1024**3), 2),
                     "usage_percent": round(disk.percent, 1),
                 },
-                "uptime_hours": round((
-                    datetime.datetime.now().timestamp() - psutil.boot_time()
-                ) / 3600, 1),
+                "uptime_hours": round(
+                    (datetime.datetime.now().timestamp() - psutil.boot_time()) / 3600, 1
+                ),
             }
             return ToolResult(success=True, output=info)
         except Exception as exc:
@@ -125,23 +132,40 @@ class OpenAppTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="open_app",
-            description="Open/launch an application by name on the user's PC or Mobile device, optionally navigating to a URL if it is a browser. CRITICAL: You MUST call this tool EVERY SINGLE TIME the user asks to explicitly 'open' an app. However, if the user asks you to find information, answer a question, or summarize search results from the internet, DO NOT use this tool. Use the `web_search` tool instead.",
+            description=(
+                "Open/launch an application by name on the user's PC or Mobile device, "
+                "optionally navigating to a URL if it is a browser. CRITICAL: You MUST call "
+                "this tool EVERY SINGLE TIME the user asks to explicitly 'open' an app. "
+                "However, if the user asks you to find information, answer a question, or "
+                "summarize search results from the internet, DO NOT use this tool. Use the "
+                "`web_search` tool instead."
+            ),
             category=ToolCategory.SYSTEM,
             parameters=[
                 ToolParameter(
                     name="app_name",
                     type="string",
-                    description="Name of the application to open (e.g., 'chrome', 'firefox', 'brave', 'edge'). If no app is specified but you want to open a website, set this to the URL.",
+                    description=(
+                        "Name of the application to open (e.g., 'chrome', 'firefox', "
+                        "'brave', 'edge'). If no app is specified but you want to open a "
+                        "website, set this to the URL."
+                    ),
                 ),
                 ToolParameter(
                     name="target_url",
                     type="string",
-                    description="(Optional) The URL to open within the application, if the app is a web browser.",
+                    description=(
+                        "(Optional) The URL to open within the application, if the app is a "
+                        "web browser."
+                    ),
                 ),
                 ToolParameter(
                     name="device",
                     type="string",
-                    description="The device to open the app on. Must be one of: 'pc', 'mobile', or 'both'. Defaults to 'pc'.",
+                    description=(
+                        "The device to open the app on. Must be one of: 'pc', 'mobile', or "
+                        "'both'. Defaults to 'pc'."
+                    ),
                 ),
             ],
         )
@@ -203,7 +227,8 @@ class OpenAppTool(Tool):
             return None
 
         start_menu_paths = [
-            Path(os.environ.get("ProgramData", "C:\\ProgramData")) / "Microsoft\\Windows\\Start Menu\\Programs",
+            Path(os.environ.get("ProgramData", "C:\\ProgramData"))
+            / "Microsoft\\Windows\\Start Menu\\Programs",
             Path(os.environ.get("APPDATA", "")) / "Microsoft\\Windows\\Start Menu\\Programs",
             Path(os.environ.get("PUBLIC", "C:\\Users\\Public")) / "Desktop",
             Path(os.environ.get("USERPROFILE", "")) / "Desktop",
@@ -224,6 +249,7 @@ class OpenAppTool(Tool):
                     return str(p)
 
         return None
+
     _WEBSITE_MAP = {
         # E-commerce & Shopping (India Focus)
         "amazon": "https://www.amazon.in",
@@ -240,20 +266,17 @@ class OpenAppTool(Tool):
         "reliancedigital": "https://www.reliancedigital.in",
         "jiomart": "https://www.jiomart.com",
         "tataneu": "https://www.tatadigital.com",
-
         # Quick Commerce & Food Delivery (India)
         "blinkit": "https://blinkit.com",
         "zepto": "https://www.zeptonow.com",
         "bigbasket": "https://www.bigbasket.com",
         "swiggy": "https://www.swiggy.com",
         "zomato": "https://www.zomato.com",
-
         # Pharmacies & Health (India)
         "pharmeasy": "https://pharmeasy.in",
         "1mg": "https://www.1mg.com",
         "netmeds": "https://www.netmeds.com",
         "apollo": "https://www.apollopharmacy.in",
-
         # Travel, Tickets & Utilities (India)
         "makemytrip": "https://www.makemytrip.com",
         "cleartrip": "https://www.cleartrip.com",
@@ -264,7 +287,6 @@ class OpenAppTool(Tool):
         "ola": "https://www.olacabs.com",
         "uber": "https://www.uber.com/in/en/",
         "urbancompany": "https://www.urbancompany.com",
-
         # Global E-commerce
         "ebay": "https://www.ebay.com",
         "walmart": "https://www.walmart.com",
@@ -291,7 +313,6 @@ class OpenAppTool(Tool):
         "instagram": "https://www.instagram.com",
         "linkedin": "https://www.linkedin.com",
         "whatsapp": "https://web.whatsapp.com",
-
         # Social Media & Messaging
         "tiktok": "https://www.tiktok.com",
         "snapchat": "https://www.snapchat.com",
@@ -307,7 +328,6 @@ class OpenAppTool(Tool):
         "viber": "https://www.viber.com",
         "line": "https://line.me",
         "signal": "https://signal.org",
-
         # AI Tools & Platforms
         "chatgpt": "https://chatgpt.com",
         "claude": "https://claude.ai",
@@ -329,7 +349,6 @@ class OpenAppTool(Tool):
         "elevenlabs": "https://elevenlabs.io",
         "suno": "https://suno.com",
         "udio": "https://www.udio.com",
-
         # Google Apps / Workspace
         "drive": "https://drive.google.com",
         "googledrive": "https://drive.google.com",
@@ -359,7 +378,6 @@ class OpenAppTool(Tool):
         "googleearth": "https://earth.google.com",
         "news": "https://news.google.com",
         "googlenews": "https://news.google.com",
-
         # Streaming Platforms
         "hotstar": "https://www.hotstar.com",
         "primevideo": "https://www.primevideo.com",
@@ -405,7 +423,7 @@ class OpenAppTool(Tool):
             "yt music": "youtube music",
         }
         app_name = app_aliases.get(app_name, app_name)
-        
+
         target_url_raw = params.get("target_url", "")
         target_url = str(target_url_raw).strip() if isinstance(target_url_raw, str) else ""
 
@@ -425,22 +443,28 @@ class OpenAppTool(Tool):
             try:
                 # Forward to connected companion
                 result = await companion_manager.send_command_and_wait(
-                    action="open_app", 
+                    action="open_app",
                     params={"app_name": app_name, "target_url": target_url},
-                    target_device=device
+                    target_device=device,
                 )
                 if result.get("status") == "success":
                     results.append(result.get("output", f"Opened {app_name} on companion device."))
                 else:
-                    errors.append(f"Companion error: {result.get('error', 'Unknown error from companion.')}")
+                    errors.append(
+                        f"Companion error: {result.get('error', 'Unknown error from companion.')}"
+                    )
             except Exception as e:
                 logger.error("companion.forward_failed", error=str(e))
                 errors.append(f"Companion forward failed: {str(e)}")
-            
-            # Since a companion is connected, we prioritize it (assuming cloud deployment) and return.
+
+            # Since a companion is connected, we prioritize it (assuming cloud deployment) and
+            # return.
             if errors and not results:
                 return ToolResult(success=False, error="; ".join(errors))
-            return ToolResult(success=True, output="\n".join(results) + ("\nErrors: " + "; ".join(errors) if errors else ""))
+            return ToolResult(
+                success=True,
+                output="\n".join(results) + ("\nErrors: " + "; ".join(errors) if errors else ""),
+            )
 
         # 2. Open on PC (Local)
         try:
@@ -473,7 +497,10 @@ class OpenAppTool(Tool):
                     else:
                         return ToolResult(
                             success=False,
-                            error=f"Application '{app_name}' is not in the supported application allowlist.",
+                            error=(
+                                f"Application '{app_name}' is not in the supported "
+                                "application allowlist."
+                            ),
                         )
             elif platform.system() == "Darwin":
                 if app_name.startswith("http"):
@@ -481,26 +508,30 @@ class OpenAppTool(Tool):
                 elif app_name in self._APP_MAP_UNIX:
                     subprocess.Popen(["open", "-a", app_name])
                 else:
-                    return ToolResult(success=False, error="Application is not in the supported allowlist.")
+                    return ToolResult(
+                        success=False, error="Application is not in the supported allowlist."
+                    )
             else:  # Linux
                 if app_name.startswith("http"):
                     subprocess.Popen(["xdg-open", app_name])
                 elif app_name in self._APP_MAP_UNIX:
                     subprocess.Popen(self._APP_MAP_UNIX[app_name])
                 else:
-                    return ToolResult(success=False, error="Application is not in the supported allowlist.")
-            
+                    return ToolResult(
+                        success=False, error="Application is not in the supported allowlist."
+                    )
+
             results.append(f"Launched '{app_name}' successfully on PC.")
         except Exception as exc:
             errors.append(f"Failed to open '{app_name}' on PC: {exc}")
 
         if errors and not results:
             return ToolResult(success=False, error="; ".join(errors))
-        
+
         final_output = "\n".join(results)
         if errors:
             final_output += f"\nErrors encountered: {'; '.join(errors)}"
-            
+
         return ToolResult(success=True, output=final_output)
 
 
@@ -514,19 +545,32 @@ class CloseAppTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="close_app",
-            description="Close a desktop application by name, or close the current active app/window when app_name is 'current', 'active', or 'this app'. CRITICAL: You MUST call this tool EVERY SINGLE TIME the user asks to close an app, even if you just closed it in the previous turn. Do NOT rely on chat history to skip calling this tool, and NEVER say you closed it without actually emitting this tool call.",
+            description=(
+                "Close a desktop application by name, or close the current active "
+                "app/window when app_name is 'current', 'active', or 'this app'. CRITICAL: "
+                "You MUST call this tool EVERY SINGLE TIME the user asks to close an app, "
+                "even if you just closed it in the previous turn. Do NOT rely on chat "
+                "history to skip calling this tool, and NEVER say you closed it without "
+                "actually emitting this tool call."
+            ),
             category=ToolCategory.SYSTEM,
             dangerous=True,
             parameters=[
                 ToolParameter(
                     name="app_name",
                     type="string",
-                    description="Name of the application to close, or 'current'/'active'/'this app' to close the foreground window.",
+                    description=(
+                        "Name of the application to close, or 'current'/'active'/'this app' "
+                        "to close the foreground window."
+                    ),
                 ),
                 ToolParameter(
                     name="device",
                     type="string",
-                    description="The device to close the app on. Must be one of: 'pc', 'mobile', or 'both'. Defaults to 'pc'.",
+                    description=(
+                        "The device to close the app on. Must be one of: 'pc', 'mobile', or "
+                        "'both'. Defaults to 'pc'."
+                    ),
                 ),
             ],
         )
@@ -607,14 +651,18 @@ class CloseAppTool(Tool):
         if companion_manager.has_companions():
             try:
                 result = await companion_manager.send_command_and_wait(
-                    action="close_app", 
-                    params={"app_name": raw_app_name},
-                    target_device=device
+                    action="close_app", params={"app_name": raw_app_name}, target_device=device
                 )
                 if result.get("status") == "success":
-                    return ToolResult(success=True, output=result.get("output", f"Closed {raw_app_name} on companion device."))
+                    return ToolResult(
+                        success=True,
+                        output=result.get("output", f"Closed {raw_app_name} on companion device."),
+                    )
                 else:
-                    return ToolResult(success=False, error=f"Companion error: {result.get('error', 'Unknown error')}")
+                    return ToolResult(
+                        success=False,
+                        error=f"Companion error: {result.get('error', 'Unknown error')}",
+                    )
             except Exception as e:
                 logger.error("companion.forward_failed", error=str(e))
                 return ToolResult(success=False, error=f"Companion forward failed: {str(e)}")
@@ -632,10 +680,21 @@ class CloseAppTool(Tool):
 
                     return ToolResult(
                         success=False,
-                        error="Could not close the active window. Install pygetwindow or pyautogui for active-window control.",
+                        error=(
+                            "Could not close the active window. Install pygetwindow or "
+                            "pyautogui for active-window control."
+                        ),
                     )
 
-                force_kill_apps = ["edge", "chrome", "firefox", "brave", "spotify", "discord", "vscode"]
+                force_kill_apps = [
+                    "edge",
+                    "chrome",
+                    "firefox",
+                    "brave",
+                    "spotify",
+                    "discord",
+                    "vscode",
+                ]
                 should_force_kill = any(fk in app_name for fk in force_kill_apps)
 
                 if not should_force_kill:
@@ -665,13 +724,21 @@ class CloseAppTool(Tool):
                 tried = ", ".join(process_names)
                 return ToolResult(
                     success=True,
-                    output=f"'{raw_app_name}' is not currently running (or was already successfully closed). Tried checking: {tried}.",
+                    output=(
+                        f"'{raw_app_name}' is not currently running (or was already "
+                        f"successfully closed). Tried checking: {tried}."
+                    ),
                 )
 
             elif platform.system() == "Darwin":
                 if not re.fullmatch(r"[a-zA-Z0-9 ._-]{1,64}", app_name) or app_name.startswith("-"):
                     return ToolResult(success=False, error="Invalid application name.")
-                proc = await asyncio.create_subprocess_exec("killall", app_name, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+                proc = await asyncio.create_subprocess_exec(
+                    "killall",
+                    app_name,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
                 stdout, stderr = await proc.communicate()
                 if proc.returncode == 0:
                     return ToolResult(success=True, output=f"Closed '{app_name}' successfully.")
@@ -679,7 +746,14 @@ class CloseAppTool(Tool):
             else:  # Linux
                 if not re.fullmatch(r"[a-zA-Z0-9 ._-]{1,64}", app_name) or app_name.startswith("-"):
                     return ToolResult(success=False, error="Invalid application name.")
-                proc = await asyncio.create_subprocess_exec("pkill", "-f", "--", app_name, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+                proc = await asyncio.create_subprocess_exec(
+                    "pkill",
+                    "-f",
+                    "--",
+                    app_name,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
                 stdout, stderr = await proc.communicate()
                 if proc.returncode == 0:
                     return ToolResult(success=True, output=f"Closed '{app_name}' successfully.")
@@ -693,7 +767,7 @@ class CloseAppTool(Tool):
         normalized = " ".join(app_name.strip().lower().split())
         for prefix in ("please close ", "close ", "quit ", "exit ", "kill ", "terminate ", "stop "):
             if normalized.startswith(prefix):
-                normalized = normalized[len(prefix):].strip()
+                normalized = normalized[len(prefix) :].strip()
         for suffix in (" app", " application", " browser", " window"):
             if normalized.endswith(suffix) and normalized not in cls._CURRENT_WINDOW_ALIASES:
                 normalized = normalized[: -len(suffix)].strip()
@@ -753,12 +827,15 @@ class CloseAppTool(Tool):
         if "not found" in combined or "no tasks" in combined:
             # If force kill says not found, it might have been gracefully closed!
             if proc_graceful.returncode == 0:
-                 return ToolResult(success=True, output=f"Closed '{process_name}' gracefully.")
+                return ToolResult(success=True, output=f"Closed '{process_name}' gracefully.")
             return ToolResult(success=False, error=f"'{process_name}' is not running.")
 
         return ToolResult(
             success=False,
-            error=f"Failed to close '{process_name}'. ReturnCode: {proc.returncode} | Error: {err_str} | Output: {out_str}",
+            error=(
+                f"Failed to close '{process_name}'. ReturnCode: {proc.returncode} | Error: "
+                f"{err_str} | Output: {out_str}"
+            ),
         )
 
     @staticmethod
@@ -801,40 +878,44 @@ class CloseAppTool(Tool):
     @staticmethod
     def _close_matching_window(app_name: str) -> str | None:
         try:
-            import pygetwindow as gw
-            import psutil
             import ctypes
+
+            import psutil
+            import pygetwindow as gw
         except ImportError:
             return None
 
         # Robust ctypes fallback for UWP apps (like Calculator) which pygetwindow often misses
         # because of IsWindowVisible filters or ApplicationFrameHost cloaking.
         if sys.platform == "win32":
-            EnumWindows = ctypes.windll.user32.EnumWindows
-            EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int))
-            GetWindowText = ctypes.windll.user32.GetWindowTextW
-            GetWindowTextLength = ctypes.windll.user32.GetWindowTextLengthW
-            SendMessage = ctypes.windll.user32.SendMessageW
-            WM_CLOSE = 0x0010
-            
+            enum_windows = ctypes.windll.user32.EnumWindows
+            enum_windows_proc = ctypes.WINFUNCTYPE(
+                ctypes.c_bool, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)
+            )
+            get_window_text = ctypes.windll.user32.GetWindowTextW
+            get_window_text_length = ctypes.windll.user32.GetWindowTextLengthW
+            send_message = ctypes.windll.user32.SendMessageW
+            wm_close = 0x0010
+
             ctypes_closed = []
-            
-            def foreach_window(hwnd, lParam):
-                length = GetWindowTextLength(hwnd)
+
+            def foreach_window(hwnd, l_param):
+                length = get_window_text_length(hwnd)
                 if length > 0:
                     buff = ctypes.create_unicode_buffer(length + 1)
-                    GetWindowText(hwnd, buff, length + 1)
+                    get_window_text(hwnd, buff, length + 1)
                     title = buff.value.strip()
                     if title and app_name in title.lower():
-                        SendMessage(hwnd, WM_CLOSE, 0, 0)
+                        send_message(hwnd, wm_close, 0, 0)
                         ctypes_closed.append(title)
                 return True
-                
-            EnumWindows(EnumWindowsProc(foreach_window), 0)
-            
+
+            enum_windows(enum_windows_proc(foreach_window), 0)
+
             if ctypes_closed:
-                # Give the OS a moment to process the WM_CLOSE messages
+                # Give the OS a moment to process the wm_close messages
                 import time
+
                 time.sleep(0.5)
 
         matches = []
@@ -936,13 +1017,18 @@ class KeyboardActionTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="press_key",
-            description="Send a keyboard shortcut or keypress to the active window. Useful for closing tabs (ctrl+w), switching tabs (ctrl+tab), or saving (ctrl+s).",
+            description=(
+                "Send a keyboard shortcut or keypress to the active window. Useful for "
+                "closing tabs (ctrl+w), switching tabs (ctrl+tab), or saving (ctrl+s)."
+            ),
             category=ToolCategory.SYSTEM,
             parameters=[
                 ToolParameter(
                     name="keys",
                     type="string",
-                    description="The keys to press, joined by '+' (e.g., 'ctrl+w', 'alt+f4', 'enter').",
+                    description=(
+                        "The keys to press, joined by '+' (e.g., 'ctrl+w', 'alt+f4', 'enter')."
+                    ),
                 ),
             ],
         )
@@ -953,7 +1039,9 @@ class KeyboardActionTool(Tool):
             return ToolResult(success=False, error="No keys provided.")
 
         if sys.platform != "win32":
-            return ToolResult(success=False, error="Keyboard automation is only supported on Windows currently.")
+            return ToolResult(
+                success=False, error="Keyboard automation is only supported on Windows currently."
+            )
 
         try:
             import pyautogui
@@ -961,7 +1049,7 @@ class KeyboardActionTool(Tool):
             # Briefly sleep to ensure any previous window activations are processed
             time.sleep(0.5)
 
-            key_list = keys.split('+')
+            key_list = keys.split("+")
             pyautogui.hotkey(*key_list)
 
             return ToolResult(
@@ -971,7 +1059,10 @@ class KeyboardActionTool(Tool):
         except ImportError:
             return ToolResult(
                 success=False,
-                error="The 'pyautogui' package is required for keyboard actions. Please run: pip install pyautogui",
+                error=(
+                    "The 'pyautogui' package is required for keyboard actions. Please run: "
+                    "pip install pyautogui"
+                ),
             )
         except Exception as exc:
             return ToolResult(success=False, error=f"Failed to send keys: {exc}")
@@ -1024,14 +1115,16 @@ class RunCommandTool(Tool):
             try:
                 # Forward to connected companion
                 result = await companion_manager.send_command_and_wait(
-                    action="run_command", 
+                    action="run_command",
                     params={"command": command, "cwd": cwd, "timeout": timeout},
-                    timeout=timeout + 5
+                    timeout=timeout + 5,
                 )
                 if result.get("status") == "success":
                     return ToolResult(success=True, output=result.get("output", {}))
                 else:
-                    return ToolResult(success=False, error=result.get("error", "Unknown error from companion."))
+                    return ToolResult(
+                        success=False, error=result.get("error", "Unknown error from companion.")
+                    )
             except Exception as e:
                 logger.error("companion.forward_failed", error=str(e))
                 # Fallback to local execution if forwarding fails
@@ -1107,19 +1200,23 @@ class ListFilesTool(Tool):
             for item in iterator:
                 try:
                     stat = item.stat()
-                    entries.append({
-                        "name": item.name,
-                        "path": str(item),
-                        "type": "directory" if item.is_dir() else "file",
-                        "size_bytes": stat.st_size if item.is_file() else None,
-                    })
+                    entries.append(
+                        {
+                            "name": item.name,
+                            "path": str(item),
+                            "type": "directory" if item.is_dir() else "file",
+                            "size_bytes": stat.st_size if item.is_file() else None,
+                        }
+                    )
                 except PermissionError:
-                    entries.append({
-                        "name": item.name,
-                        "path": str(item),
-                        "type": "unknown",
-                        "error": "permission denied",
-                    })
+                    entries.append(
+                        {
+                            "name": item.name,
+                            "path": str(item),
+                            "type": "unknown",
+                            "error": "permission denied",
+                        }
+                    )
                 if len(entries) >= 500:  # safety limit
                     break
 
@@ -1279,17 +1376,24 @@ class SearchFilesTool(Tool):
         try:
             matches = []
             for item in path.rglob(pattern):
-                matches.append({
-                    "name": item.name,
-                    "path": str(item),
-                    "type": "directory" if item.is_dir() else "file",
-                })
+                matches.append(
+                    {
+                        "name": item.name,
+                        "path": str(item),
+                        "type": "directory" if item.is_dir() else "file",
+                    }
+                )
                 if len(matches) >= 200:
                     break
 
             return ToolResult(
                 success=True,
-                output={"pattern": pattern, "directory": str(path), "count": len(matches), "matches": matches},
+                output={
+                    "pattern": pattern,
+                    "directory": str(path),
+                    "count": len(matches),
+                    "matches": matches,
+                },
             )
         except Exception as exc:
             return ToolResult(success=False, error=str(exc))
@@ -1305,7 +1409,10 @@ class PlayMusicTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="play_music",
-            description="Plays a requested song by resolving it to a YouTube Music link and sending it to the device.",
+            description=(
+                "Plays a requested song by resolving it to a YouTube Music link and sending "
+                "it to the device."
+            ),
             category=ToolCategory.SYSTEM,
             parameters=[
                 ToolParameter(
@@ -1318,7 +1425,7 @@ class PlayMusicTool(Tool):
                     type="string",
                     description="Optional browser to use on mobile (e.g., 'brave').",
                     required=False,
-                )
+                ),
             ],
         )
 
@@ -1330,7 +1437,10 @@ class PlayMusicTool(Tool):
         # In a real setup, we would query YouTube Music API here.
         # We will mock the resolution and simulate sending the command to the mobile websocket.
         yt_music_url = f"https://music.youtube.com/search?q={song.replace(' ', '+')}"
-        return ToolResult(success=True, output=f"Sent command to play '{song}' via {browser} at {yt_music_url}")
+        return ToolResult(
+            success=True, output=f"Sent command to play '{song}' via {browser} at {yt_music_url}"
+        )
+
 
 class StageSkillForReviewTool(Tool):
     """Stage a newly learned skill for human review via a Pull Request."""
@@ -1339,7 +1449,10 @@ class StageSkillForReviewTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="stage_skill_for_review",
-            description="Creates a new git branch, commits the file, pushes it, and opens a Pull Request using a GitHub Token.",
+            description=(
+                "Creates a new git branch, commits the file, pushes it, and opens a Pull "
+                "Request using a GitHub Token."
+            ),
             category=ToolCategory.SYSTEM,
             parameters=[
                 ToolParameter(
@@ -1365,10 +1478,13 @@ class StageSkillForReviewTool(Tool):
         file_path = params.get("file_path", "").strip()
         skill_name = params.get("skill_name", "").strip()
         description = params.get("description", "").strip()
-        
+
         token = os.environ.get("GITHUB_TOKEN")
         if not token:
-            return ToolResult(success=False, error="GITHUB_TOKEN environment variable is not set. Required to create PRs.")
+            return ToolResult(
+                success=False,
+                error="GITHUB_TOKEN environment variable is not set. Required to create PRs.",
+            )
 
         if not file_path or not skill_name:
             return ToolResult(success=False, error="file_path and skill_name are required.")
@@ -1378,39 +1494,53 @@ class StageSkillForReviewTool(Tool):
         try:
             relative_path = candidate_path.relative_to(repo_root)
         except ValueError:
-            return ToolResult(success=False, error="file_path must be inside the Jarvis repository.")
-        if candidate_path.suffix != ".py" or ".git" in candidate_path.parts or not candidate_path.is_file():
-            return ToolResult(success=False, error="file_path must be an existing Python file in the repository.")
+            return ToolResult(
+                success=False, error="file_path must be inside the Jarvis repository."
+            )
+        if (
+            candidate_path.suffix != ".py"
+            or ".git" in candidate_path.parts
+            or not candidate_path.is_file()
+        ):
+            return ToolResult(
+                success=False, error="file_path must be an existing Python file in the repository."
+            )
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}", skill_name):
             return ToolResult(success=False, error="skill_name contains unsupported characters.")
         if len(description) > 4_000:
             return ToolResult(success=False, error="description is too long.")
 
         import time
+
         branch_name = f"learned-skill/{skill_name.replace(' ', '-')}-{int(time.time())}"
-        
+
         try:
             # 1. Get repo owner/name from git remote
             proc = await asyncio.create_subprocess_exec(
-                "git", "config", "--get", "remote.origin.url",
+                "git",
+                "config",
+                "--get",
+                "remote.origin.url",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=str(repo_root),
             )
             stdout, _ = await proc.communicate()
-            remote_url = stdout.decode('utf-8').strip()
-            
+            remote_url = stdout.decode("utf-8").strip()
+
             if not remote_url:
                 return ToolResult(success=False, error="Could not determine git remote origin url.")
-            
+
             repo_path = ""
             if remote_url.startswith("https://github.com/"):
                 repo_path = remote_url.replace("https://github.com/", "")
             elif remote_url.startswith("git@github.com:"):
                 repo_path = remote_url.replace("git@github.com:", "")
             else:
-                return ToolResult(success=False, error=f"Unsupported remote URL format: {remote_url}")
-                
+                return ToolResult(
+                    success=False, error=f"Unsupported remote URL format: {remote_url}"
+                )
+
             if repo_path.endswith(".git"):
                 repo_path = repo_path[:-4]
 
@@ -1421,15 +1551,17 @@ class StageSkillForReviewTool(Tool):
                 ["git", "commit", "-m", f"feat(skills): Jarvis learned {skill_name}"],
                 cwd=repo_root,
             )
-            
+
             # Pass the token through Git's environment-backed config instead
             # of putting it in the remote URL or process arguments.
             git_env = os.environ.copy()
-            git_env.update({
-                "GIT_CONFIG_COUNT": "1",
-                "GIT_CONFIG_KEY_0": "http.extraheader",
-                "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: bearer {token}",
-            })
+            git_env.update(
+                {
+                    "GIT_CONFIG_COUNT": "1",
+                    "GIT_CONFIG_KEY_0": "http.extraheader",
+                    "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: bearer {token}",
+                }
+            )
             push_url = f"https://github.com/{repo_path}.git"
             await self._run_cmd(
                 ["git", "push", "-u", push_url, branch_name],
@@ -1438,36 +1570,49 @@ class StageSkillForReviewTool(Tool):
             )
 
             # 3. Create PR via GitHub API
-            import urllib.request
             import json
-            
+            import urllib.request
+
             api_url = f"https://api.github.com/repos/{repo_path}/pulls"
             pr_data = {
                 "title": f"🧠 New Skill Learned: {skill_name}",
-                "body": f"Jarvis generated this skill.\\n\\n**Description:** {description}\\n\\nPlease review the code before merging.",
+                "body": (
+                    "Jarvis generated this skill.\\n\\n**Description:** "
+                    f"{description}\\n\\nPlease review the code before merging."
+                ),
                 "head": branch_name,
-                "base": "main"
+                "base": "main",
             }
-            
-            req = urllib.request.Request(api_url, data=json.dumps(pr_data).encode('utf-8'), headers={
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/vnd.github.v3+json",
-                "Content-Type": "application/json"
-            }, method="POST")
-            
+
+            req = urllib.request.Request(
+                api_url,
+                data=json.dumps(pr_data).encode("utf-8"),
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/vnd.github.v3+json",
+                    "Content-Type": "application/json",
+                },
+                method="POST",
+            )
+
             try:
                 with urllib.request.urlopen(req) as response:
-                    res_data = json.loads(response.read().decode('utf-8'))
+                    res_data = json.loads(response.read().decode("utf-8"))
                     pr_url = res_data.get("html_url", "Unknown URL")
             except urllib.error.HTTPError as e:
-                error_body = e.read().decode('utf-8')
+                error_body = e.read().decode("utf-8")
                 await self._run_cmd(["git", "checkout", "main"], cwd=repo_root, check=False)
-                return ToolResult(success=False, error=f"Failed to create PR via API: {e.code} - {error_body}")
+                return ToolResult(
+                    success=False, error=f"Failed to create PR via API: {e.code} - {error_body}"
+                )
 
             # 4. Return to main
             await self._run_cmd(["git", "checkout", "main"], cwd=repo_root, check=False)
-            
-            return ToolResult(success=True, output=f"Successfully staged '{skill_name}' for review. PR created: {pr_url}")
+
+            return ToolResult(
+                success=True,
+                output=f"Successfully staged '{skill_name}' for review. PR created: {pr_url}",
+            )
 
         except Exception as e:
             # Attempt recovery
@@ -1519,6 +1664,7 @@ class ClaudeCodeTool(Tool):
         # Simulate triggering the Claude Code session
         return ToolResult(success=True, output=f"Triggered Claude Code session with task: {task}")
 
+
 # ---------------------------------------------------------------------------
 # Test Internal APIs
 # ---------------------------------------------------------------------------
@@ -1535,46 +1681,44 @@ class TestInternalAPIsTool(Tool):
 
     async def execute(self, **params: Any) -> ToolResult:
         try:
-            from jarvis.server.app import app
             from jarvis.config.settings import get_settings
-            
+            from jarvis.server.app import app
+
             settings = get_settings()
             api_key = settings.server.secret_key
-            
+
             routes = []
             from fastapi.routing import APIRoute
+
             for route in app.routes:
                 if isinstance(route, APIRoute):
-                    routes.append({
-                        "path": route.path,
-                        "methods": list(route.methods)
-                    })
-            
+                    routes.append({"path": route.path, "methods": list(route.methods)})
+
             results = []
-            
+
             # Use FastAPI's TestClient to test routes locally
             from fastapi.testclient import TestClient
+
             client = TestClient(app)
-            
+
             for r in routes:
                 path = r["path"]
                 methods = r["methods"]
-                # For simplicity, we just test GET endpoints since POST may require specific payloads
+                # For simplicity, we just test GET endpoints since POST may require specific
+                # payloads
                 if "GET" in methods:
                     response = client.get(path, headers={"X-API-Key": api_key})
-                    results.append({
-                        "path": path,
-                        "method": "GET",
-                        "status_code": response.status_code
-                    })
-            
+                    results.append(
+                        {"path": path, "method": "GET", "status_code": response.status_code}
+                    )
+
             return ToolResult(
                 success=True,
                 output={
                     "total_routes_discovered": len(routes),
                     "tested_get_routes": len(results),
-                    "results": results
-                }
+                    "results": results,
+                },
             )
         except Exception as exc:
             return ToolResult(success=False, error=str(exc))
@@ -1620,7 +1764,10 @@ class DesktopNotificationTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="desktop_show_notification",
-            description="Display a native operating system notification toast on the connected PC / desktop companion app.",
+            description=(
+                "Display a native operating system notification toast on the connected PC / "
+                "desktop companion app."
+            ),
             category=ToolCategory.SYSTEM,
             parameters=[
                 ToolParameter(
@@ -1653,8 +1800,12 @@ class DesktopNotificationTool(Tool):
                 timeout=5,
             )
             if res.get("status") == "success":
-                return ToolResult(success=True, output=f"Notification shown on desktop: '{title} - {message}'")
-            return ToolResult(success=False, error=res.get("error", "Failed to show notification on desktop."))
+                return ToolResult(
+                    success=True, output=f"Notification shown on desktop: '{title} - {message}'"
+                )
+            return ToolResult(
+                success=False, error=res.get("error", "Failed to show notification on desktop.")
+            )
         except Exception as e:
             logger.error("desktop_tools.notification_failed", error=str(e))
             return ToolResult(success=False, error=f"Desktop notification failed: {str(e)}")

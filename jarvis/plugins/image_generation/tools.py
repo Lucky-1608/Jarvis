@@ -13,7 +13,7 @@ class GenerateImageTool(Tool):
             dangerous=False,
             parameters=[
                 ToolParameter(name="prompt", type="string", description="Description of the image")
-            ]
+            ],
         )
 
     async def execute(self, **kwargs) -> ToolResult:
@@ -24,9 +24,12 @@ class GenerateImageTool(Tool):
         prompt = kwargs.get("prompt")
         try:
             import requests
+
             headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
             payload = {"prompt": prompt, "n": 1, "size": "1024x1024"}
-            res = requests.post("https://api.openai.com/v1/images/generations", json=payload, headers=headers)
+            res = requests.post(
+                "https://api.openai.com/v1/images/generations", json=payload, headers=headers
+            )
             if res.status_code == 200:
                 url = res.json()["data"][0]["url"]
                 return ToolResult(success=True, output={"image_url": url})

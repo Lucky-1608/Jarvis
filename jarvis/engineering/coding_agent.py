@@ -65,8 +65,11 @@ _ENV_ALLOWLIST = (
 )
 
 
-class CodingAgentUnavailable(RuntimeError):
+class CodingAgentUnavailableError(RuntimeError):
     """No authorized coding-agent executable is available."""
+
+
+CodingAgentUnavailable = CodingAgentUnavailableError
 
 
 class CodingAgentError(RuntimeError):

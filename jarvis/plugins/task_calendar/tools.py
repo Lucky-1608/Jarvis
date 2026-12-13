@@ -30,7 +30,12 @@ class TasksListTasklistsTool(Tool):
             category=ToolCategory.CUSTOM,
             dangerous=False,
             parameters=[
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -44,7 +49,9 @@ class TasksListTasklistsTool(Tool):
             async with client:
                 resp = await client.get(f"{TASKS_BASE}/users/@me/lists")
                 if resp.status_code != 200:
-                    return ToolResult(success=False, error=f"Tasks API error: {resp.status_code} - {resp.text}")
+                    return ToolResult(
+                        success=False, error=f"Tasks API error: {resp.status_code} - {resp.text}"
+                    )
 
                 items = resp.json().get("items", [])
                 if not items:
@@ -52,7 +59,9 @@ class TasksListTasklistsTool(Tool):
 
                 output = "📋 **Your Task Lists:**\n\n"
                 for i, item in enumerate(items, 1):
-                    output += f"{i}. **{item.get('title', 'Untitled')}** (ID: `{item.get('id', '')}`)\n"
+                    output += (
+                        f"{i}. **{item.get('title', 'Untitled')}** (ID: `{item.get('id', '')}`)\n"
+                    )
 
                 return ToolResult(success=True, output=output, metadata={"tasklists": items})
         finally:
@@ -68,9 +77,26 @@ class TasksGetTasksTool(Tool):
             category=ToolCategory.CUSTOM,
             dangerous=False,
             parameters=[
-                ToolParameter(name="tasklist_id", type="string", description="The ID of the task list (use '@default' for the default list)", required=False, default="@default"),
-                ToolParameter(name="show_completed", type="boolean", description="Whether to include completed tasks", required=False, default=False),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="tasklist_id",
+                    type="string",
+                    description="The ID of the task list (use '@default' for the default list)",
+                    required=False,
+                    default="@default",
+                ),
+                ToolParameter(
+                    name="show_completed",
+                    type="boolean",
+                    description="Whether to include completed tasks",
+                    required=False,
+                    default=False,
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -88,7 +114,9 @@ class TasksGetTasksTool(Tool):
                 params = {"showCompleted": str(show_completed).lower(), "showHidden": "false"}
                 resp = await client.get(f"{TASKS_BASE}/lists/{tasklist_id}/tasks", params=params)
                 if resp.status_code != 200:
-                    return ToolResult(success=False, error=f"Tasks API error: {resp.status_code} - {resp.text}")
+                    return ToolResult(
+                        success=False, error=f"Tasks API error: {resp.status_code} - {resp.text}"
+                    )
 
                 items = resp.json().get("items", [])
                 if not items:
@@ -118,10 +146,35 @@ class TasksCreateTaskTool(Tool):
             dangerous=False,
             parameters=[
                 ToolParameter(name="title", type="string", description="Task title"),
-                ToolParameter(name="notes", type="string", description="Task notes/description", required=False, default=""),
-                ToolParameter(name="due", type="string", description="Due date (RFC 3339 timestamp string, e.g., '2024-12-31T00:00:00.000Z')", required=False, default=""),
-                ToolParameter(name="tasklist_id", type="string", description="The ID of the task list (defaults to '@default')", required=False, default="@default"),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="notes",
+                    type="string",
+                    description="Task notes/description",
+                    required=False,
+                    default="",
+                ),
+                ToolParameter(
+                    name="due",
+                    type="string",
+                    description=(
+                        "Due date (RFC 3339 timestamp string, e.g., '2024-12-31T00:00:00.000Z')"
+                    ),
+                    required=False,
+                    default="",
+                ),
+                ToolParameter(
+                    name="tasklist_id",
+                    type="string",
+                    description="The ID of the task list (defaults to '@default')",
+                    required=False,
+                    default="@default",
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -145,13 +198,16 @@ class TasksCreateTaskTool(Tool):
             async with client:
                 resp = await client.post(f"{TASKS_BASE}/lists/{tasklist_id}/tasks", json=body)
                 if resp.status_code not in (200, 201):
-                    return ToolResult(success=False, error=f"Failed to create task: {resp.status_code} - {resp.text}")
+                    return ToolResult(
+                        success=False,
+                        error=f"Failed to create task: {resp.status_code} - {resp.text}",
+                    )
 
                 task = resp.json()
                 return ToolResult(
                     success=True,
                     output=f"✅ Task created: **{title}** (ID: `{task.get('id', '')}`)",
-                    metadata=task
+                    metadata=task,
                 )
         finally:
             await db.close()
@@ -166,12 +222,30 @@ class TasksUpdateTaskTool(Tool):
             category=ToolCategory.CUSTOM,
             dangerous=False,
             parameters=[
-                ToolParameter(name="task_id", type="string", description="The ID of the task to update"),
-                ToolParameter(name="tasklist_id", type="string", description="The ID of the task list (defaults to '@default')", required=False, default="@default"),
+                ToolParameter(
+                    name="task_id", type="string", description="The ID of the task to update"
+                ),
+                ToolParameter(
+                    name="tasklist_id",
+                    type="string",
+                    description="The ID of the task list (defaults to '@default')",
+                    required=False,
+                    default="@default",
+                ),
                 ToolParameter(name="title", type="string", description="New title", required=False),
                 ToolParameter(name="notes", type="string", description="New notes", required=False),
-                ToolParameter(name="status", type="string", description="Status ('needsAction' or 'completed')", required=False),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="status",
+                    type="string",
+                    description="Status ('needsAction' or 'completed')",
+                    required=False,
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -193,7 +267,9 @@ class TasksUpdateTaskTool(Tool):
                 # is better handled by getting and updating (or using PATCH directly if preferred)
                 get_resp = await client.get(f"{TASKS_BASE}/lists/{tasklist_id}/tasks/{task_id}")
                 if get_resp.status_code != 200:
-                    return ToolResult(success=False, error=f"Task not found: {get_resp.status_code}")
+                    return ToolResult(
+                        success=False, error=f"Task not found: {get_resp.status_code}"
+                    )
 
                 task = get_resp.json()
 
@@ -204,15 +280,23 @@ class TasksUpdateTaskTool(Tool):
                 if "status" in kwargs:
                     task["status"] = kwargs["status"]
 
-                resp = await client.put(f"{TASKS_BASE}/lists/{tasklist_id}/tasks/{task_id}", json=task)
+                resp = await client.put(
+                    f"{TASKS_BASE}/lists/{tasklist_id}/tasks/{task_id}", json=task
+                )
                 if resp.status_code != 200:
-                    return ToolResult(success=False, error=f"Failed to update task: {resp.status_code} - {resp.text}")
+                    return ToolResult(
+                        success=False,
+                        error=f"Failed to update task: {resp.status_code} - {resp.text}",
+                    )
 
                 updated = resp.json()
                 return ToolResult(
                     success=True,
-                    output=f"✅ Task updated: **{updated.get('title', '')}** (Status: {updated.get('status', '')})",
-                    metadata=updated
+                    output=(
+                        f"✅ Task updated: **{updated.get('title', '')}** (Status: "
+                        f"{updated.get('status', '')})"
+                    ),
+                    metadata=updated,
                 )
         finally:
             await db.close()
@@ -227,9 +311,22 @@ class TasksDeleteTaskTool(Tool):
             category=ToolCategory.CUSTOM,
             dangerous=True,
             parameters=[
-                ToolParameter(name="task_id", type="string", description="The ID of the task to delete"),
-                ToolParameter(name="tasklist_id", type="string", description="The ID of the task list (defaults to '@default')", required=False, default="@default"),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="task_id", type="string", description="The ID of the task to delete"
+                ),
+                ToolParameter(
+                    name="tasklist_id",
+                    type="string",
+                    description="The ID of the task list (defaults to '@default')",
+                    required=False,
+                    default="@default",
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -249,7 +346,10 @@ class TasksDeleteTaskTool(Tool):
             async with client:
                 resp = await client.delete(f"{TASKS_BASE}/lists/{tasklist_id}/tasks/{task_id}")
                 if resp.status_code not in (200, 204):
-                    return ToolResult(success=False, error=f"Failed to delete task: {resp.status_code} - {resp.text}")
+                    return ToolResult(
+                        success=False,
+                        error=f"Failed to delete task: {resp.status_code} - {resp.text}",
+                    )
 
                 return ToolResult(success=True, output=f"🗑️ Task {task_id} successfully deleted.")
         finally:

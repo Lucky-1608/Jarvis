@@ -4,7 +4,6 @@ Jarvis OS — Google Docs Tools.
 Provides 4 tools for Google Docs API v1 interaction.
 """
 
-
 from jarvis.database.core import AsyncSessionLocal
 from jarvis.integrations.google_client import GoogleClient, get_google_account
 from jarvis.tools.base import Tool, ToolCategory, ToolMetadata, ToolParameter, ToolResult
@@ -63,8 +62,15 @@ class DocsReadTool(Tool):
             category=ToolCategory.FILE,
             dangerous=False,
             parameters=[
-                ToolParameter(name="document_id", type="string", description="The Google Doc document ID"),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="document_id", type="string", description="The Google Doc document ID"
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -82,7 +88,9 @@ class DocsReadTool(Tool):
             async with client:
                 resp = await client.get(f"{DOCS_BASE}/{document_id}")
                 if resp.status_code != 200:
-                    return ToolResult(success=False, error=f"Docs API error: {resp.status_code} — {resp.text}")
+                    return ToolResult(
+                        success=False, error=f"Docs API error: {resp.status_code} — {resp.text}"
+                    )
 
                 doc = resp.json()
                 title = doc.get("title", "(untitled)")
@@ -107,8 +115,19 @@ class DocsCreateTool(Tool):
             dangerous=True,
             parameters=[
                 ToolParameter(name="title", type="string", description="Document title"),
-                ToolParameter(name="content", type="string", description="Initial text content to add to the document", required=False, default=""),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="content",
+                    type="string",
+                    description="Initial text content to add to the document",
+                    required=False,
+                    default="",
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -170,7 +189,12 @@ class DocsAppendTool(Tool):
             parameters=[
                 ToolParameter(name="document_id", type="string", description="The document ID"),
                 ToolParameter(name="text", type="string", description="Text to append"),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -190,7 +214,9 @@ class DocsAppendTool(Tool):
                 # Get current document to find end index
                 doc_resp = await client.get(f"{DOCS_BASE}/{document_id}")
                 if doc_resp.status_code != 200:
-                    return ToolResult(success=False, error=f"Document not found: {doc_resp.status_code}")
+                    return ToolResult(
+                        success=False, error=f"Document not found: {doc_resp.status_code}"
+                    )
 
                 doc = doc_resp.json()
                 # The end index of the document body (last content element)
@@ -214,7 +240,9 @@ class DocsAppendTool(Tool):
                     },
                 )
                 if resp.status_code != 200:
-                    return ToolResult(success=False, error=f"Append failed: {resp.status_code} — {resp.text}")
+                    return ToolResult(
+                        success=False, error=f"Append failed: {resp.status_code} — {resp.text}"
+                    )
 
                 return ToolResult(
                     success=True,
@@ -233,9 +261,22 @@ class DocsSearchTool(Tool):
             category=ToolCategory.FILE,
             dangerous=False,
             parameters=[
-                ToolParameter(name="query", type="string", description="Search query for document title"),
-                ToolParameter(name="max_results", type="integer", description="Max results (1-20)", required=False, default=10),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="query", type="string", description="Search query for document title"
+                ),
+                ToolParameter(
+                    name="max_results",
+                    type="integer",
+                    description="Max results (1-20)",
+                    required=False,
+                    default=10,
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -250,7 +291,9 @@ class DocsSearchTool(Tool):
 
         try:
             async with client:
-                drive_query = f"name contains '{query}' and mimeType='application/vnd.google-apps.document'"
+                drive_query = (
+                    f"name contains '{query}' and mimeType='application/vnd.google-apps.document'"
+                )
                 resp = await client.get(
                     f"{DRIVE_BASE}/files",
                     params={
@@ -265,11 +308,16 @@ class DocsSearchTool(Tool):
 
                 files = resp.json().get("files", [])
                 if not files:
-                    return ToolResult(success=True, output=f"No Google Docs found matching '{query}'.")
+                    return ToolResult(
+                        success=True, output=f"No Google Docs found matching '{query}'."
+                    )
 
                 output = f"📄 Found {len(files)} document(s):\n\n"
                 for i, f in enumerate(files, 1):
-                    output += f"{i}. **{f['name']}**\n   Modified: {f.get('modifiedTime', '')}\n   ID: `{f['id']}`\n   URL: {f.get('webViewLink', '')}\n\n"
+                    output += (
+                        f"{i}. **{f['name']}**\n   Modified: {f.get('modifiedTime', '')}\n  "
+                        f" ID: `{f['id']}`\n   URL: {f.get('webViewLink', '')}\n\n"
+                    )
 
                 return ToolResult(success=True, output=output, metadata={"files": files})
         finally:

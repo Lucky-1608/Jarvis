@@ -34,11 +34,18 @@ class DailyBriefingTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="daily_briefing",
-            description="Generate a comprehensive morning briefing (calendar events, unread emails).",
+            description=(
+                "Generate a comprehensive morning briefing (calendar events, unread emails)."
+            ),
             category=ToolCategory.CUSTOM,
             dangerous=False,
             parameters=[
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -71,7 +78,9 @@ class DailyBriefingTool(Tool):
                 )
 
                 # Execute concurrently
-                cal_resp, gmail_count_resp = await asyncio.gather(cal_task, gmail_count_task, return_exceptions=True)
+                cal_resp, gmail_count_resp = await asyncio.gather(
+                    cal_task, gmail_count_task, return_exceptions=True
+                )
 
                 # Process Calendar
                 agenda_text = ""
@@ -86,7 +95,7 @@ class DailyBriefingTool(Tool):
                             title = e.get("summary", "(No title)")
                             start = e.get("start", {}).get("dateTime")
                             if start:
-                                time_str = start[11:16] # extract HH:MM
+                                time_str = start[11:16]  # extract HH:MM
                                 agenda_text += f" - {time_str}: {title}\n"
                             else:
                                 agenda_text += f" - All day: {title}\n"
@@ -121,7 +130,12 @@ class MeetingPrepTool(Tool):
             dangerous=False,
             parameters=[
                 ToolParameter(name="event_id", type="string", description="The Calendar event ID"),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -138,9 +152,13 @@ class MeetingPrepTool(Tool):
         try:
             async with client:
                 # 1. Fetch the event details
-                event_resp = await client.get(f"{CALENDAR_BASE}/calendars/primary/events/{event_id}")
+                event_resp = await client.get(
+                    f"{CALENDAR_BASE}/calendars/primary/events/{event_id}"
+                )
                 if event_resp.status_code != 200:
-                    return ToolResult(success=False, error=f"Event not found: {event_resp.status_code}")
+                    return ToolResult(
+                        success=False, error=f"Event not found: {event_resp.status_code}"
+                    )
 
                 event = event_resp.json()
                 title = event.get("summary", "(No title)")
@@ -148,13 +166,15 @@ class MeetingPrepTool(Tool):
                 description = event.get("description", "No description provided.")
 
                 # Extract emails to search
-                emails_to_search = [a.get("email") for a in attendees if a.get("email") and not a.get("self")]
+                emails_to_search = [
+                    a.get("email") for a in attendees if a.get("email") and not a.get("self")
+                ]
 
                 email_context = "No attendees to search."
                 if emails_to_search:
                     # Construct a query for recent emails from these attendees
                     query_parts = [f"from:{email} OR to:{email}" for email in emails_to_search]
-                    query = f"({ ' OR '.join(query_parts) })"
+                    query = f"({' OR '.join(query_parts)})"
 
                     # 2. Search Gmail for recent interactions
                     gmail_resp = await client.get(
@@ -169,12 +189,21 @@ class MeetingPrepTool(Tool):
                             for msg_ref in messages:
                                 msg_resp = await client.get(
                                     f"{GMAIL_BASE}/messages/{msg_ref['id']}",
-                                    params={"format": "metadata", "metadataHeaders": ["Subject", "Date"]},
+                                    params={
+                                        "format": "metadata",
+                                        "metadataHeaders": ["Subject", "Date"],
+                                    },
                                 )
                                 if msg_resp.status_code == 200:
                                     msg_data = msg_resp.json()
-                                    headers = {h["name"].lower(): h["value"] for h in msg_data.get("payload", {}).get("headers", [])}
-                                    email_context += f"- {headers.get('date', '')[:10]}: {headers.get('subject', '')}\n"
+                                    headers = {
+                                        h["name"].lower(): h["value"]
+                                        for h in msg_data.get("payload", {}).get("headers", [])
+                                    }
+                                    email_context += (
+                                        f"- {headers.get('date', '')[:10]}: "
+                                        f"{headers.get('subject', '')}\n"
+                                    )
                         else:
                             email_context = "No recent emails found with attendees."
                     else:
@@ -182,7 +211,8 @@ class MeetingPrepTool(Tool):
 
                 output = (
                     f"📝 **Meeting Prep: {title}**\n\n"
-                    f"**Attendees:** {', '.join(emails_to_search) if emails_to_search else 'None'}\n\n"
+                    "**Attendees:** "
+                    f"{', '.join(emails_to_search) if emails_to_search else 'None'}\n\n"
                     f"**Description:**\n{description}\n\n"
                     f"**Context:**\n{email_context}"
                 )

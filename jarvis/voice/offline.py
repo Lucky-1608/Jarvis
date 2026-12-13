@@ -221,7 +221,8 @@ class OfflineSpeechEngine:
                     or not output_path.stat().st_size
                 ):
                     raise RuntimeError(
-                        f"Piper synthesis failed: {proc.stderr.decode('utf-8', errors='replace')[:200]}"
+                        "Piper synthesis failed: "
+                        f"{proc.stderr.decode('utf-8', errors='replace')[:200]}"
                     )
                 return output_path
 

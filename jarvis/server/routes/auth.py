@@ -146,12 +146,18 @@ async def register_user(
         raise HTTPException(409, "Reserved account name")
     reserved = await db.get(User, 1)
     claim = bool(
-        reserved and reserved.username == _LOCAL_OWNER and reserved.password_hash is None
-        and reserved.organization_id == 1 and reserved.role == "admin" and reserved.is_active
+        reserved
+        and reserved.username == _LOCAL_OWNER
+        and reserved.password_hash is None
+        and reserved.organization_id == 1
+        and reserved.role == "admin"
+        and reserved.is_active
     )
     if existing_count == 0 or claim:
         if not (
-            actor and actor.is_admin and actor.user_id == 1
+            actor
+            and actor.is_admin
+            and actor.user_id == 1
             and actor.auth_type in {"local_owner", "api_key"}
         ):
             raise HTTPException(403, "Owner authentication is required for initial setup")
@@ -181,8 +187,12 @@ async def register_user(
         result = await db.execute(
             update(User)
             .where(
-                User.id == 1, User.username == _LOCAL_OWNER, User.password_hash.is_(None),
-                User.organization_id == 1, User.role == "admin", User.is_active.is_(True),
+                User.id == 1,
+                User.username == _LOCAL_OWNER,
+                User.password_hash.is_(None),
+                User.organization_id == 1,
+                User.role == "admin",
+                User.is_active.is_(True),
             )
             .values(
                 username=body.username, email=body.email, password_hash=hash_password(body.password)
@@ -196,7 +206,9 @@ async def register_user(
         await db.refresh(user)
     else:
         if existing_count and actor and actor.is_admin:
-            org = await db.get(Organization, actor.organization_id) if actor.organization_id else None
+            org = (
+                await db.get(Organization, actor.organization_id) if actor.organization_id else None
+            )
             if org is None:
                 raise HTTPException(403, "Administrator organization is missing")
             if body.organization_name and body.organization_name != org.name:
@@ -330,13 +342,16 @@ async def refresh_session(
     # The conditional update and replacement session commit in the same transaction.
     now = datetime.now(UTC)
     claimed = await db.execute(
-        update(UserSession).where(
+        update(UserSession)
+        .where(
             UserSession.session_id == sid,
             UserSession.user_id == user.id,
             UserSession.refresh_token_hash == token_digest,
             UserSession.revoked_at.is_(None),
             UserSession.expires_at > now,
-        ).values(revoked_at=now).execution_options(synchronize_session=False)
+        )
+        .values(revoked_at=now)
+        .execution_options(synchronize_session=False)
     )
     if claimed.rowcount != 1:
         await db.rollback()
@@ -414,10 +429,18 @@ async def pair_device(
         raise HTTPException(status_code=400, detail="Authenticated user required to pair device")
 
     allowed = {"companion:read", "notifications:receive", "chat:send", "voice:use", "events:read"}
-    if (principal.device_id or not body.scopes or len(body.scopes) > 32
-            or any(scope not in allowed and not (
+    if (
+        principal.device_id
+        or not body.scopes
+        or len(body.scopes) > 32
+        or any(
+            scope not in allowed
+            and not (
                 principal.is_admin and scope.startswith("tool:") and len(scope) in range(6, 106)
-            ) for scope in body.scopes)):
+            )
+            for scope in body.scopes
+        )
+    ):
         raise HTTPException(403, "Device authorization exceeds enrollment permissions")
     # Ensure owner user row exists when pairing via legacy api_key/local_owner
     user_res = await db.execute(select(User).where(User.id == principal.user_id))
@@ -502,9 +525,12 @@ async def revoke_device(
     db: AsyncSession = Depends(get_db),
 ):
     """Revoke a paired device credential immediately."""
-    res = await db.execute(select(Device).where(
-        Device.device_id == device_id, Device.organization_id == principal.organization_id,
-    ))
+    res = await db.execute(
+        select(Device).where(
+            Device.device_id == device_id,
+            Device.organization_id == principal.organization_id,
+        )
+    )
     device = res.scalar_one_or_none()
     if device is None:
         raise HTTPException(status_code=404, detail="Device not found")

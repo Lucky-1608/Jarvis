@@ -152,7 +152,8 @@ async def live_execution_sse(
     request: Request,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
-    """Authenticated Server-Sent Events (SSE) stream for live execution traces, handoffs & approvals."""
+    """Authenticated Server-Sent Events (SSE) stream for live execution traces, handoffs &
+    approvals."""
     bus = get_event_bus()
     queue: asyncio.Queue = asyncio.Queue(maxsize=100)
 

@@ -141,8 +141,19 @@ async def test_demo_a_personal_research_assistant(tmp_path):
         user_id=user.user_id,
         organization_id=user.organization_id,
         steps=[
-            PlanStep(id=1, description="Compute sprint budget", tool_name="calculator", tool_params={"expression": "12 + 8"}),
-            PlanStep(id=2, description="Email team schedule", tool_name="send_email", tool_params={"to": "team@example.com"}, depends_on=[1]),
+            PlanStep(
+                id=1,
+                description="Compute sprint budget",
+                tool_name="calculator",
+                tool_params={"expression": "12 + 8"},
+            ),
+            PlanStep(
+                id=2,
+                description="Email team schedule",
+                tool_name="send_email",
+                tool_params={"to": "team@example.com"},
+                depends_on=[1],
+            ),
         ],
     )
     executed = await Executor(reg, Verifier()).execute_plan(
@@ -181,7 +192,9 @@ async def test_demo_b_software_engineering_assistant(tmp_path):
     # 2. Propose unified diff + test skeleton without mutating disk
     proposal = ce.propose_patch(
         relative_path="billing.py",
-        bug_description="Discount calculation subtracts raw percentage instead of percentage of price",
+        bug_description=(
+            "Discount calculation subtracts raw percentage instead of percentage of price"
+        ),
         target_text="    return price - pct",
         replacement_text="    return round(price * (1.0 - pct / 100.0), 2)",
     )
@@ -204,7 +217,10 @@ async def test_demo_b_software_engineering_assistant(tmp_path):
     class _ReviewRouter:
         async def chat(self, messages, **kwargs):
             return ChatResponse(
-                content='{"approved": true, "score": 0.94, "issues": [], "suggestions": ["Add boundary test for pct=0 and pct=100"]}',
+                content=(
+                    '{"approved": true, "score": 0.94, "issues": [], "suggestions": ["Add bo'
+                    'undary test for pct=0 and pct=100"]}'
+                ),
                 model="reviewer",
                 provider="fixture",
             )
@@ -354,7 +370,9 @@ class _HealthyFallbackProvider(AIProvider):
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, Any] | None = None,
     ) -> ChatResponse:
-        return ChatResponse(content="Fallback provider succeeded.", model="fb-1", provider=self.name)
+        return ChatResponse(
+            content="Fallback provider succeeded.", model="fb-1", provider=self.name
+        )
 
     async def chat_stream(
         self,
@@ -429,10 +447,17 @@ async def test_demo_e_safety_fallback_retry_injection_cancel_and_recovery(tmp_pa
         organization_id=user.organization_id,
         steps=[
             PlanStep(id=1, description="Flaky step", tool_name="flaky_calc", max_retries=2),
-            PlanStep(id=2, description="Follow-up calc", tool_name="calculator", tool_params={"expression": "6 * 7"}, depends_on=[1]),
+            PlanStep(
+                id=2,
+                description="Follow-up calc",
+                tool_name="calculator",
+                tool_params={"expression": "6 * 7"},
+                depends_on=[1],
+            ),
         ],
     )
-    # Simulate saving mid-execution checkpoint after step 1 completes, then resuming from fresh DB load
+    # Simulate saving mid-execution checkpoint after step 1 completes, then resuming from fresh DB
+    # load
     plan.steps[0].status = StepStatus.PENDING
     await save_plan(plan)
 
@@ -450,9 +475,18 @@ async def test_demo_e_safety_fallback_retry_injection_cancel_and_recovery(tmp_pa
     cancel_plan = ExecutionPlan(
         goal="Cancellable workflow",
         user_id=user.user_id,
-        steps=[PlanStep(id=1, description="Step 1", tool_name="calculator", tool_params={"expression": "1 + 1"})],
+        steps=[
+            PlanStep(
+                id=1,
+                description="Step 1",
+                tool_name="calculator",
+                tool_params={"expression": "1 + 1"},
+            )
+        ],
     )
     policy_engine.cancel_plan(cancel_plan.plan_id)
-    cancelled = await Executor(reg, Verifier()).execute_plan(cancel_plan, principal=user, enforce_policy=True)
+    cancelled = await Executor(reg, Verifier()).execute_plan(
+        cancel_plan, principal=user, enforce_policy=True
+    )
     assert cancelled.status == "cancelled"
     assert cancelled.steps[0].status == StepStatus.CANCELLED

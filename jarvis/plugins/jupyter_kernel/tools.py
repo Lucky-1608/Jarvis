@@ -21,12 +21,17 @@ class JupyterExecutionTool(Tool):
             side_effects="code_exec",
             idempotent=False,
             parameters=[
-                ToolParameter(name="code", type="string", description="Python code (disabled in-process)")
+                ToolParameter(
+                    name="code", type="string", description="Python code (disabled in-process)"
+                )
             ],
         )
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         return ToolResult(
             success=False,
-            error="In-process arbitrary Python execution is prohibited for security. Use approved isolated test runners.",
+            error=(
+                "In-process arbitrary Python execution is prohibited for security. Use "
+                "approved isolated test runners."
+            ),
         )

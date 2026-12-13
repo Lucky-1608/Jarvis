@@ -16,9 +16,9 @@ from typing import Any
 
 import structlog
 
-logger: Any = structlog.get_logger(__name__)
-
 from jarvis.events.bus import Event, EventTypes, get_event_bus
+
+logger: Any = structlog.get_logger(__name__)
 
 
 class WakeWordDetector:
@@ -118,7 +118,8 @@ class WakeWordDetector:
         self._active = True
         logger.info("wake_word.listening", wake_words=list(self._wake_words))
 
-        # Subscribe to external companion wake word events (e.g. from mobile or desktop companion WebSocket)
+        # Subscribe to external companion wake word events (e.g. from mobile or desktop companion
+        # WebSocket)
         if not self._subscribed_external:
 
             async def _handle_external_wake(event: Event) -> None:
@@ -152,7 +153,8 @@ class WakeWordDetector:
                     "wake_word.no_input_devices",
                     details="No microphone found on system. Wake word listener paused.",
                 )
-                # Keep active so external companion events still trigger, but skip local recording loop
+                # Keep active so external companion events still trigger, but skip local recording
+                # loop
                 while self._active:
                     await asyncio.sleep(2.0)
                 return

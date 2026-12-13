@@ -21,7 +21,9 @@ class NetworkScannerTool(Tool):
             risk_level=RiskLevel.HIGH,
             side_effects="read_external",
             parameters=[
-                ToolParameter(name="host", type="string", description="Public IP address or hostname"),
+                ToolParameter(
+                    name="host", type="string", description="Public IP address or hostname"
+                ),
                 ToolParameter(
                     name="ports",
                     type="string",

@@ -73,7 +73,8 @@ def _clean_whisper_output(text: str, segments: list[dict[str, Any]] | None = Non
     if norm_full in _WHISPER_HALLUCINATIONS:
         return ""
 
-    # Strip leading "Thank you." prefix if Whisper prepended it from initial silence before the command
+    # Strip leading "Thank you." prefix if Whisper prepended it from initial silence before the
+    # command
     cleaned = re.sub(
         r"^(?:thank you(?: very much)?|thanks(?: for watching)?)[.,!?\s]+(?=\w)",
         "",

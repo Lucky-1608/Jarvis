@@ -72,7 +72,11 @@ class Executor:
         while True:
             if policy_engine.is_plan_cancelled(plan.plan_id):
                 for s in plan.steps:
-                    if s.status in (StepStatus.PENDING, StepStatus.RUNNING, StepStatus.AWAITING_APPROVAL):
+                    if s.status in (
+                        StepStatus.PENDING,
+                        StepStatus.RUNNING,
+                        StepStatus.AWAITING_APPROVAL,
+                    ):
                         s.status = StepStatus.CANCELLED
                         s.error = "Plan cancelled by emergency/user control"
                 break
@@ -115,7 +119,8 @@ class Executor:
         awaiting_cnt = sum(1 for s in plan.steps if s.status == StepStatus.AWAITING_APPROVAL)
         plan.summary = (
             f"Plan '{plan.goal[:80]}' finished with status '{plan.status}': "
-            f"{completed_cnt} completed, {failed_cnt} failed, {skipped_cnt} skipped, {awaiting_cnt} awaiting approval."
+            f"{completed_cnt} completed, {failed_cnt} failed, {skipped_cnt} skipped, "
+            f"{awaiting_cnt} awaiting approval."
         )
         if persist_checkpoints:
             await save_plan(plan)
@@ -177,18 +182,30 @@ class Executor:
         correlation_id = plan.correlation_id if plan else correlation_id
 
         async def emit(kind: str, **data: Any) -> None:
-            payload = {"plan_id": plan.plan_id if plan else None, "step_id": reference,
-                       "agent_id": step.agent_id, "tool": step.tool_name, **data}
+            payload = {
+                "plan_id": plan.plan_id if plan else None,
+                "step_id": reference,
+                "agent_id": step.agent_id,
+                "tool": step.tool_name,
+                **data,
+            }
             if plan and plan.metadata.get("runtime"):
                 await self._bus.publish_workflow(
-                    plan, kind, f"tool:{reference}:{step.attempts}:{kind}", payload,
+                    plan,
+                    kind,
+                    f"tool:{reference}:{step.attempts}:{kind}",
+                    payload,
                 )
             else:
-                await self._bus.publish(Event(
-                    type=kind, data=payload, source="executor",
-                    user_id=principal.user_id if principal else None,
-                    organization_id=principal.organization_id if principal else None,
-                ))
+                await self._bus.publish(
+                    Event(
+                        type=kind,
+                        data=payload,
+                        source="executor",
+                        user_id=principal.user_id if principal else None,
+                        organization_id=principal.organization_id if principal else None,
+                    )
+                )
 
         if not step.tool_name:
             step.status = StepStatus.FAILED
@@ -224,9 +241,16 @@ class Executor:
 
                 if get_settings().server.deployment_profile == "public_demo":
                     raise PermissionError("Demo environment")
-                if not principal or principal.user_id != 1 or not principal.is_admin or principal.device_id:
+                if (
+                    not principal
+                    or principal.user_id != 1
+                    or not principal.is_admin
+                    or principal.device_id
+                ):
                     raise PermissionError("Interactive owner required")
-                validated_args["_binding"] = await asyncio.to_thread(snapshot_target, tool.name, validated_args)
+                validated_args["_binding"] = await asyncio.to_thread(
+                    snapshot_target, tool.name, validated_args
+                )
             except (RuntimeError, ValueError, OSError, KeyError) as exc:
                 step.status = StepStatus.FAILED
                 step.error = "Desktop target unavailable or unauthorized"
@@ -266,14 +290,18 @@ class Executor:
             await emit(EventTypes.TOOL_FAILED, error=step.error)
             return ToolResult(success=False, error=step.error, metadata={"denied": True})
         # Bounded retry loop (only retry idempotent tools or pre-execution transient errors)
-        max_attempts = max(1, (step.max_retries + 1) if tool.metadata.idempotent and not approval_id else 1)
+        max_attempts = max(
+            1, (step.max_retries + 1) if tool.metadata.idempotent and not approval_id else 1
+        )
         result = ToolResult(success=False, error="Not executed")
         start = time.perf_counter() * 1000
         retries_done = 0
 
         for attempt in range(1, max_attempts + 1):
-            if policy_engine.is_paused or policy_engine.is_plan_cancelled(plan.plan_id if plan else None) or (
-                check_cancelled and await check_cancelled()
+            if (
+                policy_engine.is_paused
+                or policy_engine.is_plan_cancelled(plan.plan_id if plan else None)
+                or (check_cancelled and await check_cancelled())
             ):
                 step.status, step.error = StepStatus.CANCELLED, "Workflow cancelled"
                 return
@@ -282,9 +310,9 @@ class Executor:
                 await emit("executor.tool_dispatched", attempt=step.attempts)
             actor_token = tool_actor.set(principal)
             try:
-                if tool.name in INPUT_TOOLS and validated_args["_binding"] != await asyncio.to_thread(
-                    snapshot_target, tool.name, validated_args
-                ):
+                if tool.name in INPUT_TOOLS and validated_args[
+                    "_binding"
+                ] != await asyncio.to_thread(snapshot_target, tool.name, validated_args):
                     raise RuntimeError("Desktop target changed after approval")
                 result = await asyncio.wait_for(
                     tool.execute(**validated_args),
@@ -336,7 +364,9 @@ class Executor:
             plan_id=plan.plan_id if plan else None,
             step_id=reference,
             user_id=principal.user_id if principal else (plan.user_id if plan else None),
-            organization_id=principal.organization_id if principal else (plan.organization_id if plan else None),
+            organization_id=principal.organization_id
+            if principal
+            else (plan.organization_id if plan else None),
             correlation_id=correlation_id,
             agent_id=step.agent_id,
         )
@@ -356,7 +386,9 @@ class Executor:
             step.error = "Tool record unavailable. Inspect the target before any retry."
             step.verification_status = "unverified"
             await emit(EventTypes.TOOL_FAILED, error=step.error)
-            return ToolResult(success=False, error=step.error, metadata={"verification_status": "unverified"})
+            return ToolResult(
+                success=False, error=step.error, metadata={"verification_status": "unverified"}
+            )
         step.evidence_id = tool_call_id
 
         if step.status == StepStatus.COMPLETED:
@@ -376,26 +408,44 @@ class Executor:
                 step.status = StepStatus.FAILED
                 step.error = "Receipt unavailable. Inspect the target before any retry."
                 await emit(EventTypes.TOOL_FAILED, error=step.error)
-                return ToolResult(success=False, error=step.error, metadata={
-                    "verification_status": "unverified", "tool_call_id": tool_call_id,
-                })
+                return ToolResult(
+                    success=False,
+                    error=step.error,
+                    metadata={
+                        "verification_status": "unverified",
+                        "tool_call_id": tool_call_id,
+                    },
+                )
             result.metadata["truth_seal"] = receipt["receipt_id"]
             result.metadata["receipt"] = receipt
 
         event_type = (
-            EventTypes.TOOL_COMPLETED if step.status == StepStatus.COMPLETED else EventTypes.TOOL_FAILED
+            EventTypes.TOOL_COMPLETED
+            if step.status == StepStatus.COMPLETED
+            else EventTypes.TOOL_FAILED
         )
-        await emit(event_type, success=step.status == StepStatus.COMPLETED,
-                   verification_status=step.verification_status, tool_call_id=tool_call_id,
-                   duration_ms=round(duration_ms, 1))
+        await emit(
+            event_type,
+            success=step.status == StepStatus.COMPLETED,
+            verification_status=step.verification_status,
+            tool_call_id=tool_call_id,
+            duration_ms=round(duration_ms, 1),
+        )
         if plan and plan.metadata.get("runtime"):
-            await emit("verification.completed", status=outcome.status, tool_call_id=tool_call_id,
-                       independent_check=outcome.independent_check)
+            await emit(
+                "verification.completed",
+                status=outcome.status,
+                tool_call_id=tool_call_id,
+                independent_check=outcome.independent_check,
+            )
         result.success = step.status == StepStatus.COMPLETED
         result.error = step.error
         result.metadata.update(
-            verification_status=outcome.status, independent_verification=outcome.independent_check,
-            tool_call_id=tool_call_id, evidence=tool_call_id, risk_level=step.risk_level,
+            verification_status=outcome.status,
+            independent_verification=outcome.independent_check,
+            tool_call_id=tool_call_id,
+            evidence=tool_call_id,
+            risk_level=step.risk_level,
         )
         return result
 
@@ -415,18 +465,29 @@ class Executor:
         tool = self._tools.get(tool_name)
         if tool is None:
             return ToolResult(success=False, error=f"Tool '{tool_name}' not found.")
-        step = PlanStep(0, f"Run {tool_name}", tool_name, params or {},
-                        timeout_s=tool.metadata.timeout_s, max_retries=0)
+        step = PlanStep(
+            0,
+            f"Run {tool_name}",
+            tool_name,
+            params or {},
+            timeout_s=tool.metadata.timeout_s,
+            max_retries=0,
+        )
         result = await self.execute_step(
-            step, confirmed=confirmed, principal=principal,
-            approval_id=approval_id, enforce_policy=enforce_policy,
-            target_resource=target_resource, correlation_id=correlation_id,
+            step,
+            confirmed=confirmed,
+            principal=principal,
+            approval_id=approval_id,
+            enforce_policy=enforce_policy,
+            target_resource=target_resource,
+            correlation_id=correlation_id,
         )
         if result is not None:
             return result
         return ToolResult(
             success=step.status == StepStatus.COMPLETED,
-            output=step.result, error=step.error,
+            output=step.result,
+            error=step.error,
             untrusted_data=tool.metadata.side_effects == "read_external",
             metadata={
                 "requires_confirmation": step.status == StepStatus.AWAITING_APPROVAL,

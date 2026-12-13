@@ -152,21 +152,36 @@ async def credential_active(principal: AuthPrincipal, path: str) -> bool:
                     return False
             elif path not in {"/api/auth/me", "/api/auth/ws-ticket"} and needed not in scopes:
                 return False
-            return bool(await db.scalar(select(Device.device_id).join(User, User.id == Device.user_id).where(
-                User.is_active.is_(True), User.organization_id == principal.organization_id,
-                User.role == principal.role,
-                Device.device_id == principal.device_id, Device.user_id == principal.user_id,
-                Device.organization_id == principal.organization_id, Device.is_revoked.is_(False),
-            )))
-        return bool(await db.scalar(
-            select(UserSession.id).join(User, User.id == UserSession.user_id).where(
-                UserSession.session_id == principal.session_id,
-                UserSession.user_id == principal.user_id,
-                UserSession.revoked_at.is_(None), UserSession.expires_at > datetime.now(UTC),
-                User.is_active.is_(True), User.role == principal.role,
-                User.organization_id == principal.organization_id,
+            return bool(
+                await db.scalar(
+                    select(Device.device_id)
+                    .join(User, User.id == Device.user_id)
+                    .where(
+                        User.is_active.is_(True),
+                        User.organization_id == principal.organization_id,
+                        User.role == principal.role,
+                        Device.device_id == principal.device_id,
+                        Device.user_id == principal.user_id,
+                        Device.organization_id == principal.organization_id,
+                        Device.is_revoked.is_(False),
+                    )
+                )
             )
-        ))
+        return bool(
+            await db.scalar(
+                select(UserSession.id)
+                .join(User, User.id == UserSession.user_id)
+                .where(
+                    UserSession.session_id == principal.session_id,
+                    UserSession.user_id == principal.user_id,
+                    UserSession.revoked_at.is_(None),
+                    UserSession.expires_at > datetime.now(UTC),
+                    User.is_active.is_(True),
+                    User.role == principal.role,
+                    User.organization_id == principal.organization_id,
+                )
+            )
+        )
 
 
 async def resolve_principal_from_connection(connection: HTTPConnection) -> AuthPrincipal | None:
@@ -203,8 +218,10 @@ async def resolve_principal_from_connection(connection: HTTPConnection) -> AuthP
     # 3. Owner X-API-Key (backward compatibility for CLI, bridges, existing tests)
     supplied_key = connection.headers.get("x-api-key", "")
     expected = get_settings().server.secret_key
-    if supplied_key and secret_is_configured(expected) and hmac.compare_digest(
-        supplied_key.encode("utf-8"), expected.encode("utf-8")
+    if (
+        supplied_key
+        and secret_is_configured(expected)
+        and hmac.compare_digest(supplied_key.encode("utf-8"), expected.encode("utf-8"))
     ):
         return AuthPrincipal(
             user_id=1,

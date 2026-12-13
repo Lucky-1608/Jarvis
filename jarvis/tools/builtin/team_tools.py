@@ -32,7 +32,10 @@ class DelegateTaskTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="delegate_task",
-            description="Delegate a sub-task to a registered specialist agent (e.g. 'Coding Agent', 'Research Agent', 'Reviewer Agent').",
+            description=(
+                "Delegate a sub-task to a registered specialist agent (e.g. 'Coding Agent', "
+                "'Research Agent', 'Reviewer Agent')."
+            ),
             category=ToolCategory.SYSTEM,
             risk_level=RiskLevel.LOW,
             side_effects="none",
@@ -40,7 +43,9 @@ class DelegateTaskTool(Tool):
                 ToolParameter(
                     name="agent_name",
                     type="string",
-                    description="Name or ID of a registered agent (e.g. 'Research Agent', 'Coding Agent').",
+                    description=(
+                        "Name or ID of a registered agent (e.g. 'Research Agent', 'Coding Agent')."
+                    ),
                     required=True,
                 ),
                 ToolParameter(
@@ -82,7 +87,9 @@ class DelegateTaskTool(Tool):
         if agent_cls is not None:
             agent = agent_cls(router=self._router)
         else:
-            agent = SubAgent(name=agent_name or "DelegatedExpert", persona=persona, router=self._router)
+            agent = SubAgent(
+                name=agent_name or "DelegatedExpert", persona=persona, router=self._router
+            )
 
         agent_entry: dict[str, Any] = {
             "id": f"agent_{int(time.time())}_{len(_agent_history)}",

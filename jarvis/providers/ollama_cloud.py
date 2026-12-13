@@ -149,7 +149,9 @@ class OllamaCloudProvider(AIProvider):
 
             except (httpx.HTTPStatusError, httpx.ConnectError, httpx.TimeoutException) as exc:
                 last_error = exc
-                status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                status = (
+                    exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                )
                 if status == 429:
                     cooldown = self.handle_rate_limit(exc.response, key_rotator=self._key_rotator)
                     logger.warning(
@@ -185,9 +187,7 @@ class OllamaCloudProvider(AIProvider):
                 if attempt == total_attempts:
                     break
 
-        raise ConnectionError(
-            f"Ollama Cloud chat failed after {attempt} attempts: {last_error}"
-        )
+        raise ConnectionError(f"Ollama Cloud chat failed after {attempt} attempts: {last_error}")
 
     # -- Chat (streaming) ---------------------------------------------------
 

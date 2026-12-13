@@ -341,7 +341,10 @@ class TravelTool(DomainWorkflowTool):
     tool_name = "draft_travel_itinerary"
     tool_description = "Draft a travel itinerary for human confirmation before booking."
     category = ToolCategory.BUSINESS
-    notice = "Draft only. Prices and availability require confirmation; purchases require explicit approval."
+    notice = (
+        "Draft only. Prices and availability require confirmation; purchases require "
+        "explicit approval."
+    )
 
     def run(self, payload: dict[str, Any]) -> dict[str, Any]:
         destination = str(payload["destination"]).strip()

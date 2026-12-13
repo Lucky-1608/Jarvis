@@ -67,7 +67,9 @@ async def login_google(
     if os.getenv("GOOGLE_CLIENT_ID", "stub_client_id") == "stub_client_id":
         return {
             "error": "Not Configured",
-            "message": "Please configure GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in your .env file.",
+            "message": (
+                "Please configure GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in your .env file."
+            ),
         }
     user_id = await _ensure_user_row(db, principal)
     request.session["oauth_user_id"] = user_id
@@ -81,7 +83,9 @@ async def auth_google_callback(request: Request, db: AsyncSession = Depends(get_
     frontend_url = os.getenv("FRONTEND_URL", "http://localhost:5173")
     user_id = request.session.pop("oauth_user_id", None)
     if not user_id:
-        raise HTTPException(status_code=403, detail="OAuth session missing initiating owner context")
+        raise HTTPException(
+            status_code=403, detail="OAuth session missing initiating owner context"
+        )
 
     try:
         token = await oauth.google.authorize_access_token(request)
@@ -229,7 +233,9 @@ async def login_notion(
     if os.getenv("NOTION_CLIENT_ID", "stub_client_id") == "stub_client_id":
         return {
             "error": "Not Configured",
-            "message": "Please configure NOTION_CLIENT_ID and NOTION_CLIENT_SECRET in your .env file.",
+            "message": (
+                "Please configure NOTION_CLIENT_ID and NOTION_CLIENT_SECRET in your .env file."
+            ),
         }
     user_id = await _ensure_user_row(db, principal)
     request.session["oauth_user_id"] = user_id
@@ -242,7 +248,9 @@ async def auth_notion_callback(request: Request, db: AsyncSession = Depends(get_
     frontend_url = os.getenv("FRONTEND_URL", "http://localhost:5173")
     user_id = request.session.pop("oauth_user_id", None)
     if not user_id:
-        raise HTTPException(status_code=403, detail="OAuth session missing initiating owner context")
+        raise HTTPException(
+            status_code=403, detail="OAuth session missing initiating owner context"
+        )
     try:
         token = await oauth.notion.authorize_access_token(request)
         bot_id = token.get("bot_id", "default_notion_bot")
@@ -281,7 +289,9 @@ async def login_github(
     if os.getenv("GITHUB_CLIENT_ID", "stub_client_id") == "stub_client_id":
         return {
             "error": "Not Configured",
-            "message": "Please configure GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET in your .env file.",
+            "message": (
+                "Please configure GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET in your .env file."
+            ),
         }
     user_id = await _ensure_user_row(db, principal)
     request.session["oauth_user_id"] = user_id
@@ -294,7 +304,9 @@ async def auth_github_callback(request: Request, db: AsyncSession = Depends(get_
     frontend_url = os.getenv("FRONTEND_URL", "http://localhost:5173")
     user_id = request.session.pop("oauth_user_id", None)
     if not user_id:
-        raise HTTPException(status_code=403, detail="OAuth session missing initiating owner context")
+        raise HTTPException(
+            status_code=403, detail="OAuth session missing initiating owner context"
+        )
     try:
         token = await oauth.github.authorize_access_token(request)
         resp = await oauth.github.get("user", token=token)

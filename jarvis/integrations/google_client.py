@@ -31,6 +31,7 @@ GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 
 class GoogleAuthError(Exception):
     """Raised when Google authentication fails irrecoverably."""
+
     pass
 
 
@@ -89,7 +90,9 @@ class GoogleClient:
 
     async def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
         """Execute an authenticated request with automatic token refresh and retry."""
-        assert self._client is not None, "Client not initialized. Use `async with GoogleClient(...):`"
+        assert self._client is not None, (
+            "Client not initialized. Use `async with GoogleClient(...):`"
+        )
 
         # Proactively refresh if token is known to be expired
         if self._is_token_expired():
@@ -120,7 +123,7 @@ class GoogleClient:
 
             if response.status_code == 429:
                 # Rate limited — exponential backoff
-                wait = min(2 ** attempt * 1.0, 30.0)
+                wait = min(2**attempt * 1.0, 30.0)
                 logger.warning(
                     "google_client.rate_limited",
                     account=self._account.account_id,
@@ -153,8 +156,9 @@ class GoogleClient:
         Updates the DB and in-memory account object.
         """
         import os
+
         from dotenv import load_dotenv
-        
+
         load_dotenv(".env")
 
         if not self._account.refresh_token:
@@ -198,9 +202,7 @@ class GoogleClient:
 
             # Update in-memory (encrypted at rest)
             self._account.access_token = security_manager.encrypt_key(new_token)
-            self._account.token_expires_at = datetime.now(UTC) + timedelta(
-                seconds=expires_in
-            )
+            self._account.token_expires_at = datetime.now(UTC) + timedelta(seconds=expires_in)
 
             # Google sometimes issues a new refresh token
             if data.get("refresh_token"):
@@ -228,6 +230,7 @@ class GoogleClient:
 # ---------------------------------------------------------------------------
 # Account helpers
 # ---------------------------------------------------------------------------
+
 
 async def get_google_account(
     db: AsyncSession,
@@ -275,9 +278,11 @@ async def get_all_google_accounts(
     if actor:
         user_id = actor.user_id
     result = await db.execute(
-        select(OAuthAccount).where(
+        select(OAuthAccount)
+        .where(
             OAuthAccount.user_id == user_id,
             OAuthAccount.provider == "google",
-        ).order_by(OAuthAccount.created_at.asc())
+        )
+        .order_by(OAuthAccount.created_at.asc())
     )
     return list(result.scalars().all())

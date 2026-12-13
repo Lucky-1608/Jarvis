@@ -27,7 +27,8 @@ from jarvis.tools.registry import ToolRegistry
 
 
 class _DeterministicEvalRouter:
-    """Deterministic LLM router modeling realistic initial draft gaps fixed after reviewer critique."""
+    """Deterministic LLM router modeling realistic initial draft gaps fixed after reviewer
+    critique."""
 
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
@@ -42,7 +43,8 @@ class _DeterministicEvalRouter:
             return ChatResponse(
                 content=(
                     '{"reasoning": "Decompose upgrade safely", "requires_confirmation": false, '
-                    '"steps": [{"id": 1, "description": "Draft upgrade plan with verification and rollback"}]}'
+                    '"steps": [{"id": 1, "description": "Draft upgrade plan with verific'
+                    'ation and rollback"}]}'
                 ),
                 model="eval-planner",
                 provider="eval",
@@ -56,7 +58,8 @@ class _DeterministicEvalRouter:
                     content=(
                         '{"approved": false, "score": 0.55, '
                         '"issues": ["Missing rollback plan", "Missing verification test step"], '
-                        '"suggestions": ["Add explicit rollback procedure", "Include automated verification criteria"], '
+                        '"suggestions": ["Add explicit rollback procedure", "Include '
+                        'automated verification criteria"], '
                         '"summary": "Needs rollback and verification details."}'
                     ),
                     model="eval-reviewer",
@@ -72,14 +75,22 @@ class _DeterministicEvalRouter:
             )
 
         # Specialist revision call (incorporating reviewer feedback)
-        if "revise" in user_txt or "feedback" in user_txt or "issues" in user_txt or "critique" in user_txt:
+        if (
+            "revise" in user_txt
+            or "feedback" in user_txt
+            or "issues" in user_txt
+            or "critique" in user_txt
+        ):
             return ChatResponse(
                 content=(
                     "Revised Architecture Plan:\n"
                     "1. Risk Assessment: High-risk write operations gated by ApprovalService.\n"
-                    "2. Implementation Steps: Migrate schema additively with versioned Alembic revision.\n"
-                    "3. Verification: Run automated pytest regression and cross-user isolation tests.\n"
-                    "4. Rollback: Restore pre-migration SQLite/PostgreSQL snapshot and revert release tag."
+                    "2. Implementation Steps: Migrate schema additively with versioned "
+                    "Alembic revision.\n"
+                    "3. Verification: Run automated pytest regression and cross-user "
+                    "isolation tests.\n"
+                    "4. Rollback: Restore pre-migration SQLite/PostgreSQL snapshot and "
+                    "revert release tag."
                 ),
                 model="eval-specialist",
                 provider="eval",
@@ -142,7 +153,8 @@ async def test_multi_agent_collaboration_improves_rubric_score_over_single_agent
     single_res = await specialist.execute_structured(goal, principal=principal)
     single_score, single_missing = score_rubric(single_res.content)
 
-    # 2. Multi-agent bounded collaboration (Planner -> Specialist -> Reviewer -> Revised -> Verifier)
+    # 2. Multi-agent bounded collaboration (Planner -> Specialist -> Reviewer -> Revised ->
+    # Verifier)
     collab = await orchestrator.collaborate(
         goal=goal,
         specialist_name="Architecture Agent",

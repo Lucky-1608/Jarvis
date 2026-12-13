@@ -3,8 +3,10 @@ Jarvis OS — Unified 9-Step Multimodal Processing Pipeline (Theme 11).
 
 Pipeline stages:
 1. Accept input (text, image, document, audio, screenshot, camera with explicit opt-in)
-2. Validate & normalize input (image inspection via Pillow, doc text extraction, STT with text fallback)
-3. Extract structured understanding (intent, requirements, dates/deadlines, prompt-injection scan, suggested tools)
+2. Validate & normalize input (image inspection via Pillow, doc text extraction, STT with text
+fallback)
+3. Extract structured understanding (intent, requirements, dates/deadlines, prompt-injection scan,
+suggested tools)
 4. Display what JARVIS understood (persisted session with editable understanding)
 5. Allow user correction (`correct_understanding`)
 6. Generate structured task plan (`Planner`)
@@ -92,7 +94,8 @@ class MultimodalSession:
 
 
 class MultimodalPipeline:
-    """Coordinates multimodal ingestion, editable understanding, planning, tool execution, and verification."""
+    """Coordinates multimodal ingestion, editable understanding, planning, tool execution, and
+    verification."""
 
     def __init__(self) -> None:
         self._sessions: dict[str, MultimodalSession] = {}
@@ -126,7 +129,8 @@ class MultimodalPipeline:
         opt_in_confirmed: bool = False,
         response_modality: str = "text",
     ) -> MultimodalSession:
-        """Stages 1–4: Accept, validate/normalize, extract structured understanding, store editable session."""
+        """Stages 1–4: Accept, validate/normalize, extract structured understanding, store
+        editable session."""
         mod = (modality or "text").strip().lower()
         if mod not in {"text", "image", "document", "audio", "screenshot", "camera"}:
             raise ValueError(f"Unsupported modality: {modality}")
@@ -160,7 +164,9 @@ class MultimodalPipeline:
             if caption_hint and caption_hint.strip():
                 normalized_parts.append(caption_hint.strip())
             if content_b64:
-                vision_summary = await self._try_vision_analysis(content_b64, text or "Extract visible text and requirements.")
+                vision_summary = await self._try_vision_analysis(
+                    content_b64, text or "Extract visible text and requirements."
+                )
                 if vision_summary:
                     normalized_parts.append(vision_summary)
                 else:
@@ -203,7 +209,9 @@ class MultimodalPipeline:
             raw_summary=f"{mod} input ({filename or 'inline'}, {len(normalized_text)} chars)",
             normalized_text=normalized_text,
             extracted_understanding=understanding,
-            response_modality=response_modality if response_modality in {"text", "audio"} else "text",
+            response_modality=response_modality
+            if response_modality in {"text", "audio"}
+            else "text",
             fallback_used=fallback_used,
             fallback_reason=fallback_reason,
             opt_in_sensors={
@@ -214,11 +222,18 @@ class MultimodalPipeline:
         self._sessions[session.session_id] = session
         return session
 
-    def get_session(self, session_id: str, user_id: int | None, is_admin: bool = False) -> MultimodalSession | None:
+    def get_session(
+        self, session_id: str, user_id: int | None, is_admin: bool = False
+    ) -> MultimodalSession | None:
         session = self._sessions.get(session_id)
         if session is None:
             return None
-        if not is_admin and session.user_id is not None and user_id is not None and session.user_id != user_id:
+        if (
+            not is_admin
+            and session.user_id is not None
+            and user_id is not None
+            and session.user_id != user_id
+        ):
             return None
         return session
 
@@ -249,9 +264,13 @@ class MultimodalPipeline:
         if corrected_goal is not None and corrected_goal.strip():
             session.extracted_understanding["goal"] = corrected_goal.strip()
         if requirements is not None:
-            session.extracted_understanding["requirements"] = [r.strip() for r in requirements if r.strip()]
+            session.extracted_understanding["requirements"] = [
+                r.strip() for r in requirements if r.strip()
+            ]
         if deadlines is not None:
-            session.extracted_understanding["deadlines"] = [d.strip() for d in deadlines if d.strip()]
+            session.extracted_understanding["deadlines"] = [
+                d.strip() for d in deadlines if d.strip()
+            ]
 
         session.corrected = True
         return session
@@ -270,7 +289,8 @@ class MultimodalPipeline:
         response_modality: str | None = None,
         brain=None,
     ) -> dict[str, Any]:
-        """Stages 6–9: Build plan, execute >=2 real authorized tools via Executor+Policy, verify, and respond."""
+        """Stages 6–9: Build plan, execute >=2 real authorized tools via Executor+Policy,
+        verify, and respond."""
         session = self.get_session(session_id, user_id, is_admin=is_admin)
         if session is None:
             raise KeyError("Multimodal session not found")
@@ -291,17 +311,25 @@ class MultimodalPipeline:
 
             evidence = wrap_untrusted_content("attachment or transcript", session.normalized_text)
             unified_response = await brain.process(
-                f"{goal}\n\n{evidence}", principal=actor,
+                f"{goal}\n\n{evidence}",
+                principal=actor,
                 channel="voice" if session.modality == "audio" else session.modality,
             )
-            executed_plan = await load_plan(unified_response.plan["id"]) if unified_response.plan else None
+            executed_plan = (
+                await load_plan(unified_response.plan["id"]) if unified_response.plan else None
+            )
         else:
             registry = tool_registry or self._build_default_registry()
-            plan = self._build_multimodal_plan(goal, understanding, registry, user_id=user_id, org_id=org_id)
+            plan = self._build_multimodal_plan(
+                goal, understanding, registry, user_id=user_id, org_id=org_id
+            )
             await save_plan(plan)
             exec_engine = executor or Executor(tool_registry=registry, verifier=Verifier())
             executed_plan = await exec_engine.execute_plan(
-                plan, principal=actor, persist_checkpoints=True, enforce_policy=True,
+                plan,
+                principal=actor,
+                persist_checkpoints=True,
+                enforce_policy=True,
                 untrusted_context=bool(understanding.get("injection_warnings")),
             )
         session.plan_id = executed_plan.plan_id if executed_plan else None
@@ -310,7 +338,7 @@ class MultimodalPipeline:
         # Collect step results and verification statuses generated by Executor + Verifier
         step_results: list[dict[str, Any]] = []
         verifications: list[dict[str, Any]] = []
-        for step in (executed_plan.steps if executed_plan else []):
+        for step in executed_plan.steps if executed_plan else []:
             step_results.append(
                 {
                     "step_id": step.id,
@@ -338,8 +366,14 @@ class MultimodalPipeline:
         fallback_used = session.fallback_used
         fallback_reason = session.fallback_reason
 
-        summary_text = unified_response.content if unified_response else self._render_response(
-            session, executed_plan, step_results,
+        summary_text = (
+            unified_response.content
+            if unified_response
+            else self._render_response(
+                session,
+                executed_plan,
+                step_results,
+            )
         )
         if target_mod == "audio":
             audio_b64, tts_err = await self._try_tts(summary_text)
@@ -483,12 +517,16 @@ class MultimodalPipeline:
         deadlines = list(dict.fromkeys(_DATE_RE.findall(normalized_text)))[:10]
         req_matches = [m.group(1).strip() for m in _REQ_LINE_RE.finditer(normalized_text)]
         if not req_matches:
-            sentences = [s.strip() for s in re.split(r"[.\n]+", normalized_text) if len(s.strip()) > 12]
+            sentences = [
+                s.strip() for s in re.split(r"[.\n]+", normalized_text) if len(s.strip()) > 12
+            ]
             req_matches = sentences[:5]
         math_match = None
         for m in _MATH_EXPR_RE.finditer(normalized_text):
             # Skip ISO-style date fragments like 2026-05-15
-            span_txt = normalized_text[max(0, m.start() - 5) : min(len(normalized_text), m.end() + 5)]
+            span_txt = normalized_text[
+                max(0, m.start() - 5) : min(len(normalized_text), m.end() + 5)
+            ]
             if _DATE_RE.search(span_txt):
                 continue
             math_match = m
@@ -501,7 +539,9 @@ class MultimodalPipeline:
         suggested_tools: list[str] = ["calculator", "unit_converter"]
         if any(k in normalized_text.lower() for k in ("weather", "temperature", "forecast")):
             suggested_tools.append("weather")
-        if any(k in normalized_text.lower() for k in ("search", "research", "hackathon", "deadline")):
+        if any(
+            k in normalized_text.lower() for k in ("search", "research", "hackathon", "deadline")
+        ):
             suggested_tools.append("web_search")
 
         return {
@@ -509,7 +549,11 @@ class MultimodalPipeline:
             "modality": modality,
             "requirements": req_matches[:10],
             "deadlines": deadlines,
-            "detected_calculation": f"{math_match.group(1)} {math_match.group(2)} {math_match.group(3)}" if math_match else None,
+            "detected_calculation": (
+                f"{math_match.group(1)} {math_match.group(2)} {math_match.group(3)}"
+            )
+            if math_match
+            else None,
             "detected_unit_conversion": (
                 {
                     "value": float(unit_match.group(1)),
@@ -591,14 +635,18 @@ class MultimodalPipeline:
         step_results: list[dict[str, Any]],
     ) -> str:
         lines = [
-            f"Multimodal session {session.session_id} ({session.modality}) completed with status={executed_plan.status}.",
+            f"Multimodal session {session.session_id} ({session.modality}) completed "
+            f"with status={executed_plan.status}.",
             f"Goal: {session.extracted_understanding.get('goal', '')}",
         ]
         for sr in step_results:
             val = sr["output"] if sr["success"] else sr["error"]
             if isinstance(val, (dict, list)):
                 val = json.dumps(val, default=str)[:200]
-            lines.append(f"- Step {sr['step_id']} ({sr['tool']}): {'OK' if sr['success'] else 'FAILED'} -> {val}")
+            lines.append(
+                f"- Step {sr['step_id']} ({sr['tool']}): "
+                f"{'OK' if sr['success'] else 'FAILED'} -> {val}"
+            )
         return "\n".join(lines)
 
 

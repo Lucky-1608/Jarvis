@@ -100,7 +100,9 @@ def api(tmp_path, monkeypatch):
 
     @asynccontextmanager
     async def fake_runtime():
-        engine = core.configure_database(f"sqlite+aiosqlite:///{(tmp_path / 'workflow.db').as_posix()}")
+        engine = core.configure_database(
+            f"sqlite+aiosqlite:///{(tmp_path / 'workflow.db').as_posix()}"
+        )
         brain = JarvisBrain()
         await brain.initialize()
         app_module.set_brain(brain)
@@ -125,8 +127,12 @@ def api(tmp_path, monkeypatch):
 
 def schedule(client, **overrides):
     update = {
-        "sender_id": OWNER, "chat_id": OWNER, "message_id": "100",
-        "chat_type": "private", "text": MESSAGE, **overrides,
+        "sender_id": OWNER,
+        "chat_id": OWNER,
+        "message_id": "100",
+        "chat_type": "private",
+        "text": MESSAGE,
+        **overrides,
     }
     return client.post("/api/telegram/reminders", headers=BRIDGE_HEADERS, json=update)
 
@@ -141,7 +147,7 @@ def test_demo_telegram_reminder_survives_restart(api, tmp_path):
         assert saved["saved_verified_at"] == NOW
         assert schedule(client).json() == saved
         assert schedule(client, text=MESSAGE + " changed").status_code == 400
-        assert client.get(f'/api/reminders/{saved["id"]}', headers=OWNER_HEADERS).json() == saved
+        assert client.get(f"/api/reminders/{saved['id']}", headers=OWNER_HEADERS).json() == saved
 
     db_path = tmp_path / "reminders.db"
     outbox = tmp_path / "fake-outbox.jsonl"
@@ -149,9 +155,13 @@ def test_demo_telegram_reminder_survives_restart(api, tmp_path):
     for _ in range(2):
         subprocess.run(
             [
-                sys.executable, "-c",
+                sys.executable,
+                "-c",
                 "import runpy, sys; runpy.run_path(sys.argv.pop(1), run_name='__main__')",
-                str(test_script), str(db_path), str(outbox), "verify",
+                str(test_script),
+                str(db_path),
+                str(outbox),
+                "verify",
             ],
             cwd=test_script.parent.parent,
             check=True,
@@ -160,7 +170,7 @@ def test_demo_telegram_reminder_survives_restart(api, tmp_path):
     assert [json.loads(line)["id"] for line in outbox.read_text().splitlines()] == [saved["id"]]
 
     with TestClient(api) as client:
-        response = client.get(f'/api/reminders/{saved["id"]}', headers=OWNER_HEADERS)
+        response = client.get(f"/api/reminders/{saved['id']}", headers=OWNER_HEADERS)
         receipt = response.json()
         assert receipt["state"] == "verified"
         assert receipt["attempt"] == 1
@@ -169,7 +179,7 @@ def test_demo_telegram_reminder_survives_restart(api, tmp_path):
         assert api.state.telegram_reminders.store.receipt("43", saved["id"]) is None
         print(f"Saved and read back {saved['id']} at {saved['offset_time']}")
         print(json.dumps(receipt, indent=2))
-        command = f'/reminder {saved["id"]}'
+        command = f"/reminder {saved['id']}"
         assert client.post("/api/chat", json={"message": command}).status_code == 403
         reply = client.post("/api/chat", headers=OWNER_HEADERS, json={"message": command}).json()
         assert reply["provider"] == "deterministic"
@@ -178,14 +188,17 @@ def test_demo_telegram_reminder_survives_restart(api, tmp_path):
             "/api/auth/ws-ticket", headers=OWNER_HEADERS, json={"audience": "/api/chat/stream"}
         ).json()["ticket"]
         path = f"/api/chat/stream?ticket={ticket}"
-        with pytest.raises(WebSocketDisconnect), client.websocket_connect(
-            f"/api/ws/companion?ticket={ticket}"
+        with (
+            pytest.raises(WebSocketDisconnect),
+            client.websocket_connect(f"/api/ws/companion?ticket={ticket}"),
         ):
             pass
         with client.websocket_connect(path) as socket:
             socket.send_json({"message": command})
             assert socket.receive_json() == {
-                "chunk": reply["content"], "provider": "deterministic", "done": True,
+                "chunk": reply["content"],
+                "provider": "deterministic",
+                "done": True,
             }
         with pytest.raises(WebSocketDisconnect), client.websocket_connect(path):
             pass
@@ -201,12 +214,20 @@ def test_identity_and_ingress_scope(api):
             "/api/health/details", headers={"Origin": "https://untrusted.invalid", **OWNER_HEADERS}
         )
         assert untrusted.status_code == 403
-        assert client.post(
-            "/api/telegram/reminders",
-            headers=OWNER_HEADERS,
-            json={"sender_id": OWNER, "chat_id": OWNER, "message_id": "100",
-                  "chat_type": "private", "text": MESSAGE},
-        ).status_code == 401
+        assert (
+            client.post(
+                "/api/telegram/reminders",
+                headers=OWNER_HEADERS,
+                json={
+                    "sender_id": OWNER,
+                    "chat_id": OWNER,
+                    "message_id": "100",
+                    "chat_type": "private",
+                    "text": MESSAGE,
+                },
+            ).status_code
+            == 401
+        )
         assert client.get("/api/tools", headers={"X-API-Key": BRIDGE_TOKEN}).status_code == 403
         assert schedule(client, sender_id="43").status_code == 403
         assert schedule(client, chat_id="-123", chat_type="group").status_code == 403
@@ -242,17 +263,23 @@ def test_expired_ticket_and_local_peer_boundary(api, monkeypatch):
         assert client.post("/api/chat", json={"message": "/reminder"}).status_code == 403
     with TestClient(api, base_url="http://127.0.0.1", client=("127.0.0.1", 3456)) as client:
         assert client.post("/api/chat", json={"message": "/reminder"}).status_code == 200
-        assert client.post(
-            "/api/chat", headers={"Host": "unknown.invalid"}, json={"message": "/reminder"}
-        ).status_code == 403
+        assert (
+            client.post(
+                "/api/chat", headers={"Host": "unknown.invalid"}, json={"message": "/reminder"}
+            ).status_code
+            == 403
+        )
 
 
-@pytest.mark.parametrize(("mode", "state", "evidence", "sent"), [
-    ("reject", "failed", "bridge_rejected_before_send", False),
-    ("lost-reply", "unknown", "delivery_transport_error", True),
-    ("readback-error", "unknown", "delivery_readback_error", True),
-    ("provider-ack", "unknown", "provider_accepted", True),
-])
+@pytest.mark.parametrize(
+    ("mode", "state", "evidence", "sent"),
+    [
+        ("reject", "failed", "bridge_rejected_before_send", False),
+        ("lost-reply", "unknown", "delivery_transport_error", True),
+        ("readback-error", "unknown", "delivery_readback_error", True),
+        ("provider-ack", "unknown", "provider_accepted", True),
+    ],
+)
 @pytest.mark.asyncio
 async def test_delivery_outcome(tmp_path, mode, state, evidence, sent):
     store = ReminderStore(tmp_path / "reminders.db", clock=lambda: NOW)

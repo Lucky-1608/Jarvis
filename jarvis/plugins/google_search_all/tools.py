@@ -34,7 +34,12 @@ class GlobalSearchTool(Tool):
             dangerous=False,
             parameters=[
                 ToolParameter(name="query", type="string", description="The search query"),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -67,7 +72,9 @@ class GlobalSearchTool(Tool):
                 )
 
                 # Execute concurrently
-                gmail_resp, drive_resp = await asyncio.gather(gmail_task, drive_task, return_exceptions=True)
+                gmail_resp, drive_resp = await asyncio.gather(
+                    gmail_task, drive_task, return_exceptions=True
+                )
 
                 output_parts = [f"🔍 **Search Results for '{query}':**\n"]
 
@@ -84,11 +91,17 @@ class GlobalSearchTool(Tool):
                             # Fetch headers for summary
                             msg_resp = await client.get(
                                 f"{GMAIL_BASE}/messages/{msg_ref['id']}",
-                                params={"format": "metadata", "metadataHeaders": ["Subject", "From"]},
+                                params={
+                                    "format": "metadata",
+                                    "metadataHeaders": ["Subject", "From"],
+                                },
                             )
                             if msg_resp.status_code == 200:
                                 msg_data = msg_resp.json()
-                                headers = {h["name"].lower(): h["value"] for h in msg_data.get("payload", {}).get("headers", [])}
+                                headers = {
+                                    h["name"].lower(): h["value"]
+                                    for h in msg_data.get("payload", {}).get("headers", [])
+                                }
                                 subject = headers.get("subject", "(no subject)")
                                 from_addr = headers.get("from", "")
                                 output_parts.append(f"  {i}. {subject} (From: {from_addr})")
@@ -106,8 +119,15 @@ class GlobalSearchTool(Tool):
                     else:
                         output_parts.append(f"📁 **Drive ({len(files)} result(s)):**")
                         for i, f in enumerate(files, 1):
-                            is_folder = "📁" if f.get("mimeType") == "application/vnd.google-apps.folder" else "📄"
-                            output_parts.append(f"  {i}. {is_folder} {f.get('name')} (Link: {f.get('webViewLink', 'N/A')})")
+                            is_folder = (
+                                "📁"
+                                if f.get("mimeType") == "application/vnd.google-apps.folder"
+                                else "📄"
+                            )
+                            output_parts.append(
+                                f"  {i}. {is_folder} {f.get('name')} (Link: "
+                                f"{f.get('webViewLink', 'N/A')})"
+                            )
 
                 return ToolResult(success=True, output="\n".join(output_parts))
         finally:

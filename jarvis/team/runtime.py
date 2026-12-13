@@ -43,7 +43,10 @@ SPECIALIST_TOKENS = 2400
 SPECIALIST_TURNS = 3
 ASSISTANCE = ToolMetadata(
     name="request_assistance",
-    description="Ask a registered JARVIS capability for a specific piece of evidence. The orchestrator authorizes the request.",
+    description=(
+        "Ask a registered JARVIS capability for a specific piece of evidence. The "
+        "orchestrator authorizes the request."
+    ),
     parameters=[
         ToolParameter("agent", "string", "Registered specialist name"),
         ToolParameter("objective", "string", "Specific assistance needed"),
@@ -168,7 +171,9 @@ class UnifiedOrchestrator:
                 update(ExecutionPlanRecord)
                 .where(
                     ExecutionPlanRecord.id == plan.plan_id,
-                    ExecutionPlanRecord.status.in_(("pending", "running", "paused", "awaiting_approval")),
+                    ExecutionPlanRecord.status.in_(
+                        ("pending", "running", "paused", "awaiting_approval")
+                    ),
                     ExecutionPlanRecord.cancelled_at.is_(None),
                 )
                 .values(cancelled_at=datetime.now(UTC))
@@ -192,13 +197,15 @@ class UnifiedOrchestrator:
         """Pause a running or pending plan cleanly at the next wave boundary."""
         async with core.AsyncSessionLocal() as db:
             changed = await db.execute(
-                update(ExecutionPlanRecord).where(
+                update(ExecutionPlanRecord)
+                .where(
                     ExecutionPlanRecord.id == plan.plan_id,
                     ExecutionPlanRecord.user_id == plan.user_id,
                     ExecutionPlanRecord.organization_id == plan.organization_id,
                     ExecutionPlanRecord.cancelled_at.is_(None),
                     ExecutionPlanRecord.status.in_(("pending", "running", "awaiting_approval")),
-                ).values(status="paused")
+                )
+                .values(status="paused")
             )
             await db.commit()
         if cast(CursorResult[Any], changed).rowcount == 1:
@@ -273,11 +280,15 @@ class UnifiedOrchestrator:
             if resume and plan.status == "paused" and not policy_engine.is_paused:
                 plan.metadata.pop("paused", None)
                 async with core.AsyncSessionLocal() as db:
-                    await db.execute(update(ExecutionPlanRecord).where(
-                        ExecutionPlanRecord.id == plan.plan_id,
-                        ExecutionPlanRecord.lease_token == lease,
-                        ExecutionPlanRecord.status == "paused",
-                    ).values(status="pending", metadata_=plan.metadata))
+                    await db.execute(
+                        update(ExecutionPlanRecord)
+                        .where(
+                            ExecutionPlanRecord.id == plan.plan_id,
+                            ExecutionPlanRecord.lease_token == lease,
+                            ExecutionPlanRecord.status == "paused",
+                        )
+                        .values(status="pending", metadata_=plan.metadata)
+                    )
                     await db.commit()
                 plan.status = "pending"
                 await self.event(plan, "workflow.resumed", f"resumed:{lease}")
@@ -308,7 +319,9 @@ class UnifiedOrchestrator:
     async def _schedule(self, plan, principal, context, context_references) -> None:
         if plan.status in ("completed", "failed", "cancelled"):
             return
-        if (plan.status == "paused" or plan.metadata.get("paused")) and not await self.cancelled(plan.plan_id):
+        if (plan.status == "paused" or plan.metadata.get("paused")) and not await self.cancelled(
+            plan.plan_id
+        ):
             return
         if not 1 <= len(plan.steps) <= MAX_PLAN_STEPS:
             raise ValueError("Invalid workflow size")
@@ -401,7 +414,8 @@ class UnifiedOrchestrator:
                 if remaining_delegations <= 0:
                     return False
                 remaining_delegations -= 1
-                # Append a durable reservation before the child can run. Parallel tasks share this budget.
+                # Append a durable reservation before the child can run. Parallel tasks share this
+                # budget.
                 await self.event(
                     plan,
                     "workflow.delegation_reserved",
@@ -440,7 +454,8 @@ class UnifiedOrchestrator:
             if step.tool_name or step.status == StepStatus.COMPLETED or step.attempts >= 2:
                 await checkpoint_step(plan.plan_id, step)
 
-        # Read the reservation ledger once per lease, including reservations interrupted before checkpoint.
+        # Read the reservation ledger once per lease, including reservations interrupted before
+        # checkpoint.
         from sqlalchemy import func
 
         from jarvis.database.models import WorkflowEvent
@@ -454,7 +469,9 @@ class UnifiedOrchestrator:
                     WorkflowEvent.type == "workflow.delegation_reserved",
                 )
             )
-        remaining_delegations = max(0, min(remaining_delegations, MAX_DELEGATIONS - (reserved or 0)))
+        remaining_delegations = max(
+            0, min(remaining_delegations, MAX_DELEGATIONS - (reserved or 0))
+        )
 
         while True:
             if await cancelled():
@@ -465,9 +482,9 @@ class UnifiedOrchestrator:
                         step.status, step.error = StepStatus.CANCELLED, "Workflow cancelled."
                 break
             fresh_plan = await load_plan(plan.plan_id)
-            if policy_engine.is_paused or (fresh_plan and (
-                fresh_plan.status == "paused" or fresh_plan.metadata.get("paused")
-            )):
+            if policy_engine.is_paused or (
+                fresh_plan and (fresh_plan.status == "paused" or fresh_plan.metadata.get("paused"))
+            ):
                 plan.metadata["paused"] = True
                 plan.status = "paused"
                 break
@@ -502,8 +519,12 @@ class UnifiedOrchestrator:
                 for step in wave:
                     group.create_task(dispatch(step))
             for step in wave:
-                if (step.status == StepStatus.FAILED and not step.tool_name and step.attempts == 1
-                        and step.verification_status != "failed_verification"):
+                if (
+                    step.status == StepStatus.FAILED
+                    and not step.tool_name
+                    and step.attempts == 1
+                    and step.verification_status != "failed_verification"
+                ):
                     step.status = StepStatus.PENDING
                     await self.event(
                         plan,
@@ -514,8 +535,11 @@ class UnifiedOrchestrator:
                     )
             if len(wave) == 1 and self._revise_rejected_work(plan, wave[0]):
                 await self.event(
-                    plan, "workflow.replanned", f"revision:{plan.version}",
-                    strategy="revise_with_critique", version=plan.version,
+                    plan,
+                    "workflow.replanned",
+                    f"revision:{plan.version}",
+                    strategy="revise_with_critique",
+                    version=plan.version,
                 )
             plan.metadata["delegations"] = MAX_DELEGATIONS - remaining_delegations
             await save_plan(plan)
@@ -523,13 +547,23 @@ class UnifiedOrchestrator:
         plan.propagate_blocked_dependencies()
         plan.status = plan.compute_status()
         if plan.status in {"completed", "failed", "cancelled"}:
-            verified = all(s.status == StepStatus.COMPLETED and s.verification_status == "verified"
-                           and s.evidence_id for s in plan.steps)
-            plan.metadata["verification"] = (
-                "failed_verification" if plan.status == "failed" else
-                "verified" if verified else "unverified"
+            verified = all(
+                s.status == StepStatus.COMPLETED
+                and s.verification_status == "verified"
+                and s.evidence_id
+                for s in plan.steps
             )
-            plan.summary = f"{sum(s.status == StepStatus.COMPLETED for s in plan.steps)} of {len(plan.steps)} steps completed"
+            plan.metadata["verification"] = (
+                "failed_verification"
+                if plan.status == "failed"
+                else "verified"
+                if verified
+                else "unverified"
+            )
+            plan.summary = (
+                f"{sum(s.status == StepStatus.COMPLETED for s in plan.steps)} of "
+                f"{len(plan.steps)} steps completed"
+            )
         await save_plan(plan)
         if plan.status == "cancelled":
             await self.event(plan, "workflow.cancelled", "cancelled")
@@ -539,14 +573,23 @@ class UnifiedOrchestrator:
         """Only revise the dedicated read-only worker/reviewer pair. Never replay writes."""
         limit = min(5, int(plan.metadata.get("review_turns", 0)))
         if (
-            plan.version >= limit or len(plan.steps) != 2 or review is not plan.steps[1]
-            or review.status != StepStatus.FAILED or review.agent_id != "Reviewer Agent"
-            or not isinstance(review.result, dict) or not review.result.get("revision_requested")
-            or review.depends_on != [0] or any(step.tool_name for step in plan.steps)
+            plan.version >= limit
+            or len(plan.steps) != 2
+            or review is not plan.steps[1]
+            or review.status != StepStatus.FAILED
+            or review.agent_id != "Reviewer Agent"
+            or not isinstance(review.result, dict)
+            or not review.result.get("revision_requested")
+            or review.depends_on != [0]
+            or any(step.tool_name for step in plan.steps)
         ):
             return False
         worker = plan.steps[0]
-        if worker.id != 0 or worker.status != StepStatus.COMPLETED or not isinstance(worker.result, dict):
+        if (
+            worker.id != 0
+            or worker.status != StepStatus.COMPLETED
+            or not isinstance(worker.result, dict)
+        ):
             return False
         plan.metadata["review_revision"] = {
             "inputs": [worker.result["artifact_id"], review.result["artifact_id"]],
@@ -557,8 +600,12 @@ class UnifiedOrchestrator:
         }
         plan.version += 1
         plan.steps = [
-            PlanStep(0, "Revise the draft using the review feedback and original goal",
-                     agent_id=worker.agent_id, expected_output=worker.expected_output),
+            PlanStep(
+                0,
+                "Revise the draft using the review feedback and original goal",
+                agent_id=worker.agent_id,
+                expected_output=worker.expected_output,
+            ),
             PlanStep(1, review.description, agent_id=review.agent_id, depends_on=[0]),
         ]
         plan.validate_dag()
@@ -625,11 +672,17 @@ class UnifiedOrchestrator:
             }
         definition = agent.get_definition() if agent else None
         name = agent.name if agent else "JARVIS"
-        if definition and "*" not in principal.scopes and (
-            set(definition.required_permissions) - set(principal.scopes)
+        if (
+            definition
+            and "*" not in principal.scopes
+            and (set(definition.required_permissions) - set(principal.scopes))
         ):
-            return {"status": "denied", "error": "Missing specialist permission",
-                    "verification_status": "failed_verification", "tool_calls": []}
+            return {
+                "status": "denied",
+                "error": "Missing specialist permission",
+                "verification_status": "failed_verification",
+                "tool_calls": [],
+            }
         permitted = set(definition.allowed_tools if definition else ()) | CAPABILITY_TOOLS.get(
             name, set()
         )
@@ -715,7 +768,9 @@ class UnifiedOrchestrator:
                 return ToolResult(
                     success=result["status"] == "completed",
                     output=result.get("content"),
-                    error=(result.get("content") or result["error"]) if result["status"] != "completed" else None,
+                    error=(result.get("content") or result["error"])
+                    if result["status"] != "completed"
+                    else None,
                     metadata={"evidence": result.get("artifact_id")},
                     untrusted_data=True,
                 )
@@ -751,7 +806,8 @@ class UnifiedOrchestrator:
 
         supplied = wrap_untrusted_content(
             "workflow context and artifacts",
-            f"{context[:8000]}\nDependency results:\n{json.dumps(observations, default=str)[:8500]}",
+            f"{context[:8000]}\nDependency "
+            f"results:\n{json.dumps(observations, default=str)[:8500]}",
         )
         task = f"Goal: {plan.goal[:3000]}\nObjective: {objective}\nDeliverable: {expected}"
         if agent:
@@ -797,7 +853,9 @@ class UnifiedOrchestrator:
                     output.strip().removeprefix("```json").removesuffix("```").strip()
                 )
                 if not critique.approved:
-                    revision_requested = not any(c.get("status") in {"failed", "denied"} for c in calls)
+                    revision_requested = not any(
+                        c.get("status") in {"failed", "denied"} for c in calls
+                    )
                     status, error = "failed", "Independent reviewer rejected this result."
                     verification = "failed_verification"
                 else:

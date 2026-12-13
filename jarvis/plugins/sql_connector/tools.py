@@ -11,21 +11,33 @@ class SQLQueryTool(Tool):
             dangerous=True,
             parameters=[
                 ToolParameter(name="query", type="string", description="The SQL query to execute."),
-                ToolParameter(name="fetch", type="boolean", description="Whether to fetch results (true for SELECT)."),
-                ToolParameter(name="connection_string", type="string", description="The database connection URL. Required.")
-            ]
+                ToolParameter(
+                    name="fetch",
+                    type="boolean",
+                    description="Whether to fetch results (true for SELECT).",
+                ),
+                ToolParameter(
+                    name="connection_string",
+                    type="string",
+                    description="The database connection URL. Required.",
+                ),
+            ],
         )
 
     async def execute(self, **kwargs) -> ToolResult:
         db_url = kwargs.get("connection_string")
         if not db_url:
-            return ToolResult(success=False, error="No database connection string provided. You must pass 'connection_string'.")
+            return ToolResult(
+                success=False,
+                error="No database connection string provided. You must pass 'connection_string'.",
+            )
 
         query = kwargs.get("query")
         fetch = kwargs.get("fetch", True)
 
         try:
             from sqlalchemy import create_engine, text
+
             engine = create_engine(db_url)
             with engine.connect() as conn:
                 result = conn.execute(text(query))

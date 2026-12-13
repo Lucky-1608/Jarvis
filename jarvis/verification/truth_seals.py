@@ -98,7 +98,9 @@ class TruthSealManager:
         correlation_id: str | None = None,
     ) -> dict[str, Any]:
         """Persist a durable, redacted VerificationReceipt row in the database."""
-        if status not in VALID_VERIFICATION_STATES or (status == "verified" and not independent_check):
+        if status not in VALID_VERIFICATION_STATES or (
+            status == "verified" and not independent_check
+        ):
             status = "unverified"
         evidence = redact_sensitive_data(
             {
@@ -108,7 +110,10 @@ class TruthSealManager:
                 "note": (
                     "Independently verified against downstream state."
                     if independent_check
-                    else "Tool reported completion; no independent downstream verification performed."
+                    else (
+                        "Tool reported completion; no independent downstream verification "
+                        "performed."
+                    )
                 ),
             }
         )
@@ -150,7 +155,9 @@ class TruthSealManager:
                 )
                 await db.commit()
         except Exception as exc:
-            logger.error("receipt.persistence_failed", action=action_type, error_type=type(exc).__name__)
+            logger.error(
+                "receipt.persistence_failed", action=action_type, error_type=type(exc).__name__
+            )
             return {"receipt_id": None, "status": "unverified", "independent_check": False}
 
         if len(cls._seals) >= 1024:

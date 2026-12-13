@@ -19,9 +19,12 @@ class GetCryptoPriceTool(Tool):
                 ToolParameter(
                     name="coin_id",
                     type="string",
-                    description="The CoinGecko ID of the cryptocurrency (e.g., 'bitcoin', 'ethereum', 'dogecoin')."
+                    description=(
+                        "The CoinGecko ID of the cryptocurrency (e.g., 'bitcoin', "
+                        "'ethereum', 'dogecoin')."
+                    ),
                 )
-            ]
+            ],
         )
 
     async def execute(self, **kwargs) -> ToolResult:
@@ -37,12 +40,22 @@ class GetCryptoPriceTool(Tool):
                 data = response.json()
 
                 if coin_id not in data:
-                    return ToolResult(success=False, error=f"Could not find price data for '{coin_id}'. Ensure you are using the correct CoinGecko ID.")
+                    return ToolResult(
+                        success=False,
+                        error=(
+                            f"Could not find price data for '{coin_id}'. Ensure you are "
+                            "using the correct CoinGecko ID."
+                        ),
+                    )
 
                 price = data[coin_id].get("usd")
-                return ToolResult(success=True, output=f"The current price of {coin_id.capitalize()} is ${price:,.2f} USD.")
+                return ToolResult(
+                    success=True,
+                    output=f"The current price of {coin_id.capitalize()} is ${price:,.2f} USD.",
+                )
         except Exception as e:
             return ToolResult(success=False, error=f"Error fetching crypto price: {str(e)}")
+
 
 def setup(registry: ToolRegistry, bus: EventBus) -> None:
     """Register the market ticker tools."""

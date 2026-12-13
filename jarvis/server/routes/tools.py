@@ -21,7 +21,10 @@ from jarvis.database.core import get_db
 from jarvis.database.models import ToolCallRecord
 from jarvis.security.policy import policy_engine
 from jarvis.server.auth import (
-    AuthPrincipal, get_current_principal, require_roles, workspace_owner,
+    AuthPrincipal,
+    get_current_principal,
+    require_roles,
+    workspace_owner,
 )
 from jarvis.server.dependencies import get_brain
 from jarvis.tools.base import RiskLevel
@@ -37,7 +40,9 @@ class ExecuteToolRequest(BaseModel):
         default=None,
         description="Server-issued durable approval ID for medium/high-risk tools",
     )
-    target_resource: str = Field(default="", description="Optional explicit target resource or device")
+    target_resource: str = Field(
+        default="", description="Optional explicit target resource or device"
+    )
 
 
 class RegisterMCPServerRequest(BaseModel):
@@ -134,7 +139,10 @@ async def local_mcp_host(
         if catalog.get(name) is None or catalog.get(name) is not brain.tools.get(name):
             raise PermissionError("Tool unavailable")
         result = await brain._executor.execute_single_tool(
-            name, args, principal=actor, enforce_policy=True,
+            name,
+            args,
+            principal=actor,
+            enforce_policy=True,
         )
         return result.to_dict()
 
@@ -187,7 +195,9 @@ async def mcp_list_resources(
     try:
         return {"server_id": server_id, "resources": await client.list_resources()}
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"MCP resource discovery failed: {exc}") from exc
+        raise HTTPException(
+            status_code=502, detail=f"MCP resource discovery failed: {exc}"
+        ) from exc
 
 
 @router.get("/tools/mcp/{server_id}/prompts")
@@ -246,9 +256,7 @@ async def mcp_get_prompt(
 
 
 @router.post("/tools/mcp/{server_id}/connect")
-async def mcp_connect(
-    server_id: str, principal: AuthPrincipal = Depends(require_roles("admin"))
-):
+async def mcp_connect(server_id: str, principal: AuthPrincipal = Depends(require_roles("admin"))):
     """Run the MCP initialize handshake and report real negotiated capabilities."""
     try:
         info = await mcp_manager.connect(server_id)
@@ -260,9 +268,7 @@ async def mcp_connect(
 
 
 @router.post("/tools/mcp/{server_id}/recover")
-async def mcp_recover(
-    server_id: str, principal: AuthPrincipal = Depends(require_roles("admin"))
-):
+async def mcp_recover(server_id: str, principal: AuthPrincipal = Depends(require_roles("admin"))):
     """Re-handshake a dropped server; failures are reported, never hidden."""
     try:
         return await mcp_manager.recover(server_id)
@@ -303,14 +309,21 @@ async def execute_tool(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     result = await brain._executor.execute_single_tool(
-        body.tool_name, validated_args, principal=principal, enforce_policy=True,
-        approval_id=body.approval_id, target_resource=body.target_resource, correlation_id=correlation_id,
+        body.tool_name,
+        validated_args,
+        principal=principal,
+        enforce_policy=True,
+        approval_id=body.approval_id,
+        target_resource=body.target_resource,
+        correlation_id=correlation_id,
     )
     if result.metadata.get("denied"):
         raise HTTPException(403, result.error)
     if result.metadata.get("requires_confirmation"):
         return {
-            **result.to_dict(), "status": "awaiting_approval",
-            "approval_id": result.metadata["approval_id"], "risk_level": result.metadata["risk_level"],
+            **result.to_dict(),
+            "status": "awaiting_approval",
+            "approval_id": result.metadata["approval_id"],
+            "risk_level": result.metadata["risk_level"],
         }
     return result.to_dict()

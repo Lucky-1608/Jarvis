@@ -57,7 +57,11 @@ def _eval_math_node(node: ast.AST) -> float:
         if isinstance(node.op, ast.Pow) and abs(right) > 1000:
             raise ValueError("Exponent magnitude exceeds safety limit (1000)")
         return float(_SAFE_BIN_OPS[type(node.op)](left, right))
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _SAFE_FUNCS:
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in _SAFE_FUNCS
+    ):
         args = [_eval_math_node(arg) for arg in node.args]
         return float(_SAFE_FUNCS[node.func.id](*args))
     raise ValueError(f"Unsupported expression element: {type(node).__name__}")
@@ -70,7 +74,9 @@ class CalculatorTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="calculator",
-            description="Safely evaluate mathematical expressions (arithmetic, sqrt, log, trig, pi, e).",
+            description=(
+                "Safely evaluate mathematical expressions (arithmetic, sqrt, log, trig, pi, e)."
+            ),
             category=ToolCategory.ANALYTICS,
             risk_level=RiskLevel.LOW,
             side_effects="none",
@@ -79,7 +85,9 @@ class CalculatorTool(Tool):
                 ToolParameter(
                     name="expression",
                     type="string",
-                    description="Mathematical expression to evaluate, e.g. '(1250 * 0.18) + sqrt(144)'.",
+                    description=(
+                        "Mathematical expression to evaluate, e.g. '(1250 * 0.18) + sqrt(144)'."
+                    ),
                 )
             ],
             output_schema={
@@ -193,8 +201,12 @@ class UnitConverterTool(Tool):
             idempotent=True,
             parameters=[
                 ToolParameter(name="value", type="number", description="Numeric value to convert."),
-                ToolParameter(name="from_unit", type="string", description="Source unit (e.g. km, c, kg)."),
-                ToolParameter(name="to_unit", type="string", description="Target unit (e.g. mi, f, lb)."),
+                ToolParameter(
+                    name="from_unit", type="string", description="Source unit (e.g. km, c, kg)."
+                ),
+                ToolParameter(
+                    name="to_unit", type="string", description="Target unit (e.g. mi, f, lb)."
+                ),
             ],
         )
 
@@ -204,7 +216,9 @@ class UnitConverterTool(Tool):
         src = validated["from_unit"].strip().lower()
         dst = validated["to_unit"].strip().lower()
         if src == dst:
-            return ToolResult(success=True, output={"value": val, "unit": dst}, untrusted_data=False)
+            return ToolResult(
+                success=True, output={"value": val, "unit": dst}, untrusted_data=False
+            )
         if (src, dst) == ("c", "f"):
             out = round((val * 9 / 5) + 32, 4)
         elif (src, dst) == ("f", "c"):

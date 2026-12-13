@@ -62,7 +62,9 @@ class User(Base):
     username = Column(String(80), unique=True, index=True, nullable=False)
     email = Column(String(160), unique=True, index=True, nullable=True)
     password_hash = Column(String(256), nullable=True)
-    role = Column(String(32), default="user", nullable=False)  # admin|manager|employee|user|customer|demo|viewer
+    role = Column(
+        String(32), default="user", nullable=False
+    )  # admin|manager|employee|user|customer|demo|viewer
     organization_id = Column(Integer, ForeignKey("organizations.id"), nullable=True, index=True)
     is_active = Column(Boolean, default=True, nullable=False)
     memory_retention_enabled = Column(Boolean, default=True, nullable=False)
@@ -141,7 +143,9 @@ class APIKey(Base):
 class OAuthAccount(Base):
     __tablename__ = "oauth_accounts"
     __table_args__ = (
-        UniqueConstraint("user_id", "provider", "account_id", name="uq_oauth_user_provider_account"),
+        UniqueConstraint(
+            "user_id", "provider", "account_id", name="uq_oauth_user_provider_account"
+        ),
     )
 
     id = Column(Integer, primary_key=True, index=True)
@@ -195,7 +199,9 @@ class Conversation(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
-    messages = relationship("ConversationMessage", back_populates="conversation", cascade="all, delete-orphan")
+    messages = relationship(
+        "ConversationMessage", back_populates="conversation", cascade="all, delete-orphan"
+    )
 
 
 class ConversationMessage(Base):
@@ -213,9 +219,7 @@ class ConversationMessage(Base):
 
 class MemoryNode(Base):
     __tablename__ = "memory_nodes"
-    __table_args__ = (
-        Index("ix_memory_scope", "organization_id", "user_id", "category"),
-    )
+    __table_args__ = (Index("ix_memory_scope", "organization_id", "user_id", "category"),)
 
     id = Column(String(64), primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
@@ -245,7 +249,9 @@ class Goal(Base):
     project_id = Column(String(80), nullable=True, index=True)
     title = Column(String(240), nullable=False)
     description = Column(Text, default="")
-    status = Column(String(32), default="active", index=True)  # active|in_progress|completed|paused|cancelled
+    status = Column(
+        String(32), default="active", index=True
+    )  # active|in_progress|completed|paused|cancelled
     priority = Column(String(16), default="medium")
     progress_pct = Column(Float, default=0.0)
     due_at = Column(DateTime(timezone=True), nullable=True, index=True)
@@ -264,7 +270,9 @@ class ExecutionPlanRecord(Base):
     correlation_id = Column(String(64), nullable=True, index=True)
     goal_text = Column(Text, nullable=False)
     reasoning = Column(Text, default="")
-    status = Column(String(32), default="pending", index=True)  # pending|running|awaiting_approval|completed|failed|cancelled
+    status = Column(
+        String(32), default="pending", index=True
+    )  # pending|running|awaiting_approval|completed|failed|cancelled
     requires_confirmation = Column(Boolean, default=False, nullable=False)
     summary = Column(Text, default="")
     version = Column(Integer, default=1, nullable=False)
@@ -291,7 +299,9 @@ class ExecutionStepRecord(Base):
     dependencies = Column(JSON, default=list)
     expected_output = Column(Text, default="")
     risk_level = Column(String(16), default="low")  # low|medium|high|prohibited
-    status = Column(String(32), default="pending", index=True)  # pending|running|awaiting_approval|completed|failed|skipped|cancelled
+    status = Column(
+        String(32), default="pending", index=True
+    )  # pending|running|awaiting_approval|completed|failed|skipped|cancelled
     timeout_s = Column(Integer, default=60)
     max_retries = Column(Integer, default=1)
     attempts = Column(Integer, default=0)
@@ -348,7 +358,9 @@ class ToolCallRecord(Base):
     tool_name = Column(String(120), nullable=False, index=True)
     redacted_args = Column(JSON, default=dict)
     output_summary = Column(JSON, nullable=True)
-    status = Column(String(32), nullable=False, index=True)  # success|failed|blocked|awaiting_approval|cancelled
+    status = Column(
+        String(32), nullable=False, index=True
+    )  # success|failed|blocked|awaiting_approval|cancelled
     risk_level = Column(String(16), default="low")
     duration_ms = Column(Float, default=0.0)
     retries = Column(Integer, default=0)
@@ -373,7 +385,9 @@ class ApprovalRecord(Base):
     target_resource = Column(String(255), default="")
     risk_level = Column(String(16), nullable=False)  # medium|high
     reason = Column(Text, default="")
-    status = Column(String(32), default="pending", index=True)  # pending|approved|rejected|consumed|expired|cancelled
+    status = Column(
+        String(32), default="pending", index=True
+    )  # pending|approved|rejected|consumed|expired|cancelled
     decided_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     decided_at = Column(DateTime(timezone=True), nullable=True)
     consumed_at = Column(DateTime(timezone=True), nullable=True)
@@ -390,7 +404,9 @@ class VerificationReceipt(Base):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     correlation_id = Column(String(64), nullable=True, index=True)
     action_type = Column(String(120), nullable=False)
-    status = Column(String(32), nullable=False, index=True)  # verified|failed_verification|unverified|partially_verified
+    status = Column(
+        String(32), nullable=False, index=True
+    )  # verified|failed_verification|unverified|partially_verified
     independent_check = Column(Boolean, default=False, nullable=False)
     evidence = Column(JSON, default=dict)
     integrity_hash = Column(String(64), nullable=False)
@@ -437,11 +453,15 @@ class BusinessWorkflowRun(Base):
     __tablename__ = "workflow_runs"
 
     id = Column(String(64), primary_key=True)
-    workflow_id = Column(String(64), ForeignKey("business_workflows.id"), nullable=False, index=True)
+    workflow_id = Column(
+        String(64), ForeignKey("business_workflows.id"), nullable=False, index=True
+    )
     organization_id = Column(Integer, ForeignKey("organizations.id"), nullable=True, index=True)
     triggered_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     trigger_source = Column(String(64), default="manual")
-    status = Column(String(32), default="pending", index=True)  # pending|running|awaiting_approval|processed|failed|escalated
+    status = Column(
+        String(32), default="pending", index=True
+    )  # pending|running|awaiting_approval|processed|failed|escalated
     input_payload = Column(JSON, default=dict)
     decision_output = Column(JSON, default=dict)
     step_logs = Column(JSON, default=list)
@@ -457,14 +477,18 @@ class ScheduledJob(Base):
     id = Column(String(64), primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     organization_id = Column(Integer, ForeignKey("organizations.id"), nullable=True, index=True)
-    job_type = Column(String(64), nullable=False, index=True)  # reminder|goal_check|workflow|briefing
+    job_type = Column(
+        String(64), nullable=False, index=True
+    )  # reminder|goal_check|workflow|briefing
     title = Column(String(200), nullable=False)
     payload = Column(JSON, default=dict)
     timezone = Column(String(64), default="UTC")
     cron_expr = Column(String(64), nullable=True)
     next_run_at = Column(DateTime(timezone=True), nullable=False, index=True)
     last_run_at = Column(DateTime(timezone=True), nullable=True)
-    status = Column(String(32), default="scheduled", index=True)  # scheduled|running|completed|failed|paused|cancelled
+    status = Column(
+        String(32), default="scheduled", index=True
+    )  # scheduled|running|completed|failed|paused|cancelled
     idempotency_key = Column(String(128), unique=True, nullable=True)
     attempts = Column(Integer, default=0)
     last_error = Column(Text, nullable=True)
@@ -590,7 +614,9 @@ class SupportTicket(Base):
     customer_id = Column(String(64), ForeignKey("customers.id"), nullable=False, index=True)
     assigned_to = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     subject = Column(String(240), nullable=False)
-    status = Column(String(32), default="open", index=True)  # open|pending|resolved|unresolved|escalated
+    status = Column(
+        String(32), default="open", index=True
+    )  # open|pending|resolved|unresolved|escalated
     priority = Column(String(16), default="medium")
     messages = Column(JSON, default=list)
     escalation_summary = Column(Text, default="")
@@ -607,7 +633,9 @@ class SalesLead(Base):
     contact_email = Column(String(160), nullable=False, index=True)
     company = Column(String(160), default="")
     enquiry = Column(Text, nullable=False)
-    qualification = Column(String(32), default="unqualified", index=True)  # hot|warm|cold|disqualified|escalated
+    qualification = Column(
+        String(32), default="unqualified", index=True
+    )  # hot|warm|cold|disqualified|escalated
     score = Column(Float, default=0.0)
     recommended_products = Column(JSON, default=list)
     follow_up_draft = Column(Text, default="")
@@ -665,7 +693,9 @@ class ExperienceRecord(Base):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     organization_id = Column(Integer, ForeignKey("organizations.id"), nullable=True, index=True)
     project_id = Column(String(80), nullable=True, index=True)
-    kind = Column(String(48), nullable=False, index=True)  # outcome|correction|decision|error_pattern|convention
+    kind = Column(
+        String(48), nullable=False, index=True
+    )  # outcome|correction|decision|error_pattern|convention
     subject = Column(String(240), nullable=False)
     summary = Column(Text, nullable=False)
     outcome = Column(String(32), default="success", index=True)  # success|failed|partial|corrected

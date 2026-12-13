@@ -12,9 +12,23 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-from datetime import UTC, datetime, timedelta, timezone as dt_timezone
+from datetime import UTC, datetime, timedelta
+from datetime import timezone as dt_timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from apscheduler.triggers.cron import CronTrigger
+from sqlalchemy import desc, select, update
+
+from jarvis.database import core as db_core
+from jarvis.database.models import (
+    Goal,
+    NotificationRecord,
+    ProactiveSubscription,
+    ScheduledJob,
+    WorkflowEvent,
+)
+from jarvis.events.bus import Event, get_event_bus
 
 _FALLBACK_TZ_OFFSETS: dict[str, int] = {
     "UTC": 0,
@@ -38,13 +52,6 @@ def _resolve_tz(tz_name: str):
         if tz_name in _FALLBACK_TZ_OFFSETS:
             return dt_timezone(timedelta(minutes=_FALLBACK_TZ_OFFSETS[tz_name]))
         return UTC
-
-from apscheduler.triggers.cron import CronTrigger
-from sqlalchemy import desc, select, update
-
-from jarvis.database import core as db_core
-from jarvis.database.models import Goal, NotificationRecord, ProactiveSubscription, ScheduledJob, WorkflowEvent
-from jarvis.events.bus import Event, get_event_bus
 
 
 def _next_run(expression: str, zone: str, now: datetime) -> datetime:
@@ -92,7 +99,9 @@ class PersonalAssistantService:
             await db.commit()
             return self._goal_dict(row)
 
-    async def list_goals(self, *, user_id: int | None, is_admin: bool = False) -> list[dict[str, Any]]:
+    async def list_goals(
+        self, *, user_id: int | None, is_admin: bool = False
+    ) -> list[dict[str, Any]]:
         async with db_core.AsyncSessionLocal() as db:
             stmt = select(Goal).order_by(desc(Goal.created_at))
             if not is_admin and user_id is not None:
@@ -177,7 +186,9 @@ class PersonalAssistantService:
             await db.commit()
             return self._job_dict(job)
 
-    async def list_jobs(self, *, user_id: int | None, is_admin: bool = False) -> list[dict[str, Any]]:
+    async def list_jobs(
+        self, *, user_id: int | None, is_admin: bool = False
+    ) -> list[dict[str, Any]]:
         async with db_core.AsyncSessionLocal() as db:
             stmt = select(ScheduledJob).order_by(ScheduledJob.next_run_at.asc())
             if not is_admin and user_id is not None:
@@ -186,7 +197,10 @@ class PersonalAssistantService:
             return [self._job_dict(j) for j in res.scalars().all()]
 
     async def process_due_jobs(
-        self, *, now: datetime | None = None, user_id: int | None = None,
+        self,
+        *,
+        now: datetime | None = None,
+        user_id: int | None = None,
         organization_id: int | None = None,
     ) -> list[dict[str, Any]]:
         """Commit the scheduled state change and its in-app delivery in one transaction."""
@@ -194,18 +208,34 @@ class PersonalAssistantService:
         processed: list[dict[str, Any]] = []
         events = []
         async with db_core.AsyncSessionLocal() as db:
-            stmt = select(ScheduledJob).where(
-                ScheduledJob.status == "scheduled", ScheduledJob.next_run_at <= current,
-            ).order_by(ScheduledJob.next_run_at).limit(30)
+            stmt = (
+                select(ScheduledJob)
+                .where(
+                    ScheduledJob.status == "scheduled",
+                    ScheduledJob.next_run_at <= current,
+                )
+                .order_by(ScheduledJob.next_run_at)
+                .limit(30)
+            )
             if user_id is not None:
-                stmt = stmt.where(ScheduledJob.user_id == user_id, ScheduledJob.organization_id == organization_id)
+                stmt = stmt.where(
+                    ScheduledJob.user_id == user_id, ScheduledJob.organization_id == organization_id
+                )
             jobs = (await db.scalars(stmt)).all()
             for job in jobs:
                 attempt = (job.attempts or 0) + 1
                 payload = job.payload or {}
-                subscription_id = payload.get("subscription") if job.job_type == "recommendation" else None
-                subscription = await db.get(ProactiveSubscription, subscription_id) if subscription_id else None
-                permitted = bool(job.user_id and (not subscription_id or subscription and subscription.enabled))
+                subscription_id = (
+                    payload.get("subscription") if job.job_type == "recommendation" else None
+                )
+                subscription = (
+                    await db.get(ProactiveSubscription, subscription_id)
+                    if subscription_id
+                    else None
+                )
+                permitted = bool(
+                    job.user_id and (not subscription_id or subscription and subscription.enabled)
+                )
                 next_run = job.next_run_at
                 if job.cron_expr:
                     try:
@@ -215,35 +245,70 @@ class PersonalAssistantService:
                         job.status = "failed"
                         job.last_run_at = current
                         continue
-                status = ("scheduled" if job.cron_expr else "completed") if permitted else "cancelled"
-                result = await db.execute(update(ScheduledJob).where(
-                    ScheduledJob.id == job.id, ScheduledJob.status == "scheduled",
-                    ScheduledJob.next_run_at == job.next_run_at,
-                ).values(status=status, attempts=attempt, last_run_at=current, next_run_at=next_run))
+                status = (
+                    ("scheduled" if job.cron_expr else "completed") if permitted else "cancelled"
+                )
+                result = await db.execute(
+                    update(ScheduledJob)
+                    .where(
+                        ScheduledJob.id == job.id,
+                        ScheduledJob.status == "scheduled",
+                        ScheduledJob.next_run_at == job.next_run_at,
+                    )
+                    .values(
+                        status=status, attempts=attempt, last_run_at=current, next_run_at=next_run
+                    )
+                )
                 if result.rowcount != 1 or not permitted:
                     continue
                 dedup = f"job:{job.id}:{attempt}"
-                event_type = "reminder.triggered" if job.job_type == "reminder" else "recommendation.available"
+                event_type = (
+                    "reminder.triggered"
+                    if job.job_type == "reminder"
+                    else "recommendation.available"
+                )
                 message = str(payload.get("message") or job.title)
-                db.add(NotificationRecord(
-                    id=f"ntf_{secrets.token_hex(6)}", user_id=job.user_id,
-                    organization_id=job.organization_id, channel="web_ui", priority="medium",
-                    title=job.title, content=message, dedup_key=dedup, status="available",
-                ))
+                db.add(
+                    NotificationRecord(
+                        id=f"ntf_{secrets.token_hex(6)}",
+                        user_id=job.user_id,
+                        organization_id=job.organization_id,
+                        channel="web_ui",
+                        priority="medium",
+                        title=job.title,
+                        content=message,
+                        dedup_key=dedup,
+                        status="available",
+                    )
+                )
                 event = WorkflowEvent(
-                    event_key=dedup, workflow_id=job.id, user_id=job.user_id,
-                    organization_id=job.organization_id, correlation_id=job.id, type=event_type,
-                    payload={"title": job.title, "message": message, "level": "info", "job_id": job.id},
+                    event_key=dedup,
+                    workflow_id=job.id,
+                    user_id=job.user_id,
+                    organization_id=job.organization_id,
+                    correlation_id=job.id,
+                    type=event_type,
+                    payload={
+                        "title": job.title,
+                        "message": message,
+                        "level": "info",
+                        "job_id": job.id,
+                    },
                 )
                 db.add(event)
                 events.append(event)
                 processed.append(self._job_dict(job))
             await db.commit()
         for event in events:
-            await get_event_bus().publish(Event(
-                type=event.type, id=str(event.id), data=event.payload,
-                user_id=event.user_id, organization_id=event.organization_id,
-            ))
+            await get_event_bus().publish(
+                Event(
+                    type=event.type,
+                    id=str(event.id),
+                    data=event.payload,
+                    user_id=event.user_id,
+                    organization_id=event.organization_id,
+                )
+            )
         return processed
 
     async def generate_briefing(
@@ -272,7 +337,8 @@ class PersonalAssistantService:
                     urgent_deadlines.append({**g, "hours_remaining": round(hours_left, 1)})
                     if g["progress_pct"] < 80:
                         proactive_suggestions.append(
-                            f"Prioritize '{g['title']}' ({g['progress_pct']:.0f}% done, due in {round(hours_left, 1)}h)."
+                            f"Prioritize '{g['title']}' ({g['progress_pct']:.0f}% done, "
+                            f"due in {round(hours_left, 1)}h)."
                         )
             elif g["progress_pct"] < 25:
                 proactive_suggestions.append(
@@ -281,11 +347,15 @@ class PersonalAssistantService:
 
         upcoming_jobs = [j for j in jobs if j["status"] == "scheduled"][:10]
         if not proactive_suggestions and not goals:
-            proactive_suggestions.append("No active goals yet — add a goal to enable adaptive daily planning.")
+            proactive_suggestions.append(
+                "No active goals yet — add a goal to enable adaptive daily planning."
+            )
 
         return {
             "generated_at": now.isoformat(),
-            "active_goals_count": len([g for g in goals if g["status"] not in ("completed", "cancelled")]),
+            "active_goals_count": len(
+                [g for g in goals if g["status"] not in ("completed", "cancelled")]
+            ),
             "urgent_deadlines": urgent_deadlines,
             "upcoming_reminders": upcoming_jobs,
             "proactive_suggestions": proactive_suggestions,
@@ -317,7 +387,8 @@ class PersonalAssistantService:
             "cron_expr": j.cron_expr,
             "next_run_at": (
                 j.next_run_at.replace(tzinfo=j.next_run_at.tzinfo or UTC).isoformat()
-                if j.next_run_at else None
+                if j.next_run_at
+                else None
             ),
             "last_run_at": j.last_run_at.isoformat() if j.last_run_at else None,
             "status": j.status,

@@ -27,7 +27,9 @@ class CreateGoalRequest(BaseModel):
 
 class UpdateGoalRequest(BaseModel):
     progress_pct: float | None = Field(default=None, ge=0.0, le=100.0)
-    status: str | None = Field(default=None, pattern="^(active|in_progress|completed|paused|cancelled)$")
+    status: str | None = Field(
+        default=None, pattern="^(active|in_progress|completed|paused|cancelled)$"
+    )
 
 
 class ScheduleJobRequest(BaseModel):
@@ -52,7 +54,9 @@ class ObservationRequest(BaseModel):
 
 
 @router.put("/event-subscriptions")
-async def event_subscription(body: SubscriptionRequest, principal: AuthPrincipal = Depends(get_current_principal)):
+async def event_subscription(
+    body: SubscriptionRequest, principal: AuthPrincipal = Depends(get_current_principal)
+):
     if principal.device_id:
         raise HTTPException(403, "Use your user session to manage subscriptions")
     try:
@@ -63,26 +67,43 @@ async def event_subscription(body: SubscriptionRequest, principal: AuthPrincipal
 
 
 @router.post("/observations")
-async def ingest_observation(body: ObservationRequest, principal: AuthPrincipal = Depends(get_current_principal)):
+async def ingest_observation(
+    body: ObservationRequest, principal: AuthPrincipal = Depends(get_current_principal)
+):
     if body.event_type not in OBSERVATIONS:
         raise HTTPException(422, "Unknown observation type")
     if "*" not in principal.scopes and not (
-        f"events:publish:{body.event_type}" in principal.scopes or principal.is_admin and not principal.device_id
+        f"events:publish:{body.event_type}" in principal.scopes
+        or principal.is_admin
+        and not principal.device_id
     ):
         raise HTTPException(403, "Credential cannot submit this observation")
-    queued = await observe(body.event_type, body.event_id, principal.user_id, principal.organization_id, body.summary)
+    queued = await observe(
+        body.event_type, body.event_id, principal.user_id, principal.organization_id, body.summary
+    )
     return {"recommendation_queued": queued}
 
 
 @router.get("/notifications")
 async def list_notifications(principal: AuthPrincipal = Depends(get_current_principal)):
     async with core.AsyncSessionLocal() as db:
-        rows = (await db.scalars(select(NotificationRecord).where(
-            NotificationRecord.user_id == principal.user_id,
-            NotificationRecord.organization_id == principal.organization_id,
-        ).order_by(NotificationRecord.created_at.desc()).limit(100))).all()
-    return {"notifications": [{"id": row.id, "title": row.title, "content": row.content,
-                                "status": row.status} for row in rows]}
+        rows = (
+            await db.scalars(
+                select(NotificationRecord)
+                .where(
+                    NotificationRecord.user_id == principal.user_id,
+                    NotificationRecord.organization_id == principal.organization_id,
+                )
+                .order_by(NotificationRecord.created_at.desc())
+                .limit(100)
+            )
+        ).all()
+    return {
+        "notifications": [
+            {"id": row.id, "title": row.title, "content": row.content, "status": row.status}
+            for row in rows
+        ]
+    }
 
 
 @router.post("/goals")
@@ -103,7 +124,9 @@ async def create_goal(
 
 @router.get("/goals")
 async def list_goals(principal: AuthPrincipal = Depends(get_current_principal)):
-    goals = await personal_service.list_goals(user_id=principal.user_id, is_admin=principal.is_admin)
+    goals = await personal_service.list_goals(
+        user_id=principal.user_id, is_admin=principal.is_admin
+    )
     return {"count": len(goals), "goals": goals}
 
 
@@ -157,7 +180,8 @@ async def list_jobs(principal: AuthPrincipal = Depends(get_current_principal)):
 @router.post("/jobs/run-due")
 async def run_due_jobs(principal: AuthPrincipal = Depends(get_current_principal)):
     processed = await personal_service.process_due_jobs(
-        user_id=principal.user_id, organization_id=principal.organization_id,
+        user_id=principal.user_id,
+        organization_id=principal.organization_id,
     )
     return {"processed_count": len(processed), "processed": processed}
 
@@ -201,10 +225,14 @@ async def get_personal_trackers(principal: AuthPrincipal = Depends(get_current_p
 
 
 @router.post("/habits")
-async def create_habit(body: HabitCreateRequest, principal: AuthPrincipal = Depends(get_current_principal)):
+async def create_habit(
+    body: HabitCreateRequest, principal: AuthPrincipal = Depends(get_current_principal)
+):
     from jarvis.personal.trackers import personal_trackers
 
-    return personal_trackers.add_habit(user_id=principal.user_id or 1, name=body.name, cadence=body.cadence)
+    return personal_trackers.add_habit(
+        user_id=principal.user_id or 1, name=body.name, cadence=body.cadence
+    )
 
 
 @router.post("/habits/{habit_id}/complete")
@@ -218,7 +246,9 @@ async def complete_habit(habit_id: str, principal: AuthPrincipal = Depends(get_c
 
 
 @router.post("/subscriptions")
-async def add_subscription(body: SubscriptionCreateRequest, principal: AuthPrincipal = Depends(get_current_principal)):
+async def add_subscription(
+    body: SubscriptionCreateRequest, principal: AuthPrincipal = Depends(get_current_principal)
+):
     from jarvis.personal.trackers import personal_trackers
 
     return personal_trackers.add_subscription(
@@ -231,7 +261,9 @@ async def add_subscription(body: SubscriptionCreateRequest, principal: AuthPrinc
 
 
 @router.post("/invoices")
-async def add_invoice(body: InvoiceCreateRequest, principal: AuthPrincipal = Depends(get_current_principal)):
+async def add_invoice(
+    body: InvoiceCreateRequest, principal: AuthPrincipal = Depends(get_current_principal)
+):
     from jarvis.personal.trackers import personal_trackers
 
     return personal_trackers.add_invoice(
@@ -244,7 +276,9 @@ async def add_invoice(body: InvoiceCreateRequest, principal: AuthPrincipal = Dep
 
 
 @router.post("/meetings/extract")
-async def extract_meeting_actions(body: MeetingExtractRequest, principal: AuthPrincipal = Depends(get_current_principal)):
+async def extract_meeting_actions(
+    body: MeetingExtractRequest, principal: AuthPrincipal = Depends(get_current_principal)
+):
     from jarvis.personal.trackers import personal_trackers
 
     return personal_trackers.extract_meeting_actions(body.transcript)

@@ -52,7 +52,8 @@ def _default_sql_for_column(col, dialect: str) -> str:
             safe_default = default_val.replace("'", "''")
             return f" DEFAULT '{safe_default}'"
     if col.server_default is not None and dialect == "postgresql":
-        # PostgreSQL supports non-constant DEFAULT CURRENT_TIMESTAMP in ALTER TABLE ADD COLUMN; SQLite does not.
+        # PostgreSQL supports non-constant DEFAULT CURRENT_TIMESTAMP in ALTER TABLE ADD COLUMN;
+        # SQLite does not.
         arg_text = str(getattr(col.server_default, "arg", "")).lower()
         if "now" in arg_text or "current_timestamp" in arg_text:
             return " DEFAULT CURRENT_TIMESTAMP"
@@ -66,29 +67,49 @@ def _apply_safe_backfills(sync_conn, existing_tables: set[str], dialect: str) ->
 
     backfills: list[tuple[str, str, str]] = [
         ("users", "users.role_backfill", "UPDATE users SET role = 'user' WHERE role IS NULL"),
-        ("users", "users.is_active_backfill", f"UPDATE users SET is_active = {true_lit} WHERE is_active IS NULL"),
+        (
+            "users",
+            "users.is_active_backfill",
+            f"UPDATE users SET is_active = {true_lit} WHERE is_active IS NULL",
+        ),
         (
             "users",
             "users.memory_retention_backfill",
-            f"UPDATE users SET memory_retention_enabled = {true_lit} WHERE memory_retention_enabled IS NULL",
+            f"UPDATE users SET memory_retention_enabled = {true_lit} WHERE "
+            "memory_retention_enabled IS NULL",
         ),
-        ("projects", "projects.description_backfill", "UPDATE projects SET description = '' WHERE description IS NULL"),
-        ("audit_logs", "audit_logs.outcome_backfill", "UPDATE audit_logs SET outcome = 'success' WHERE outcome IS NULL"),
+        (
+            "projects",
+            "projects.description_backfill",
+            "UPDATE projects SET description = '' WHERE description IS NULL",
+        ),
+        (
+            "audit_logs",
+            "audit_logs.outcome_backfill",
+            "UPDATE audit_logs SET outcome = 'success' WHERE outcome IS NULL",
+        ),
         (
             "memory_nodes",
             "memory_nodes.category_backfill",
-            """
-            UPDATE memory_nodes
-            SET category = CASE
-                WHEN memory_type = 'conversations' THEN 'conversation'
-                WHEN memory_type = 'knowledge' THEN 'semantic'
-                WHEN memory_type IN ('conversation','preferences','goals','project','episodic','procedural','semantic','working')
-                    THEN memory_type
-                ELSE 'semantic'
-            END
-            WHERE category IS NULL
-               OR (category = 'semantic' AND memory_type IN ('conversations','conversation','preferences','goals','project','episodic','procedural','working'))
-            """,
+            (
+                "\n"
+                "            UPDATE memory_nodes\n"
+                "            SET category = CASE\n"
+                "                WHEN memory_type = 'conversations' THEN "
+                "'conversation'\n"
+                "                WHEN memory_type = 'knowledge' THEN 'semantic'\n"
+                "                WHEN memory_type IN "
+                "('conversation','preferences','goals','project','episodic','procedur"
+                "al','semantic','working')\n"
+                "                    THEN memory_type\n"
+                "                ELSE 'semantic'\n"
+                "            END\n"
+                "            WHERE category IS NULL\n"
+                "               OR (category = 'semantic' AND memory_type IN "
+                "('conversations','conversation','preferences','goals','project','epi"
+                "sodic','procedural','working'))\n"
+                "            "
+            ),
         ),
         (
             "memory_nodes",
@@ -164,12 +185,40 @@ def _apply_postgres_widenings_and_constraints(sync_conn, existing_tables: set[st
 
     # 3. Ensure critical lookup indexes exist on upgraded baseline tables
     safe_indexes = [
-        ("memory_nodes", "ix_memory_scope", 'CREATE INDEX IF NOT EXISTS ix_memory_scope ON "memory_nodes" (organization_id, user_id, category)'),
-        ("memory_nodes", "ix_memory_nodes_user_id", 'CREATE INDEX IF NOT EXISTS ix_memory_nodes_user_id ON "memory_nodes" (user_id)'),
-        ("memory_nodes", "ix_memory_nodes_content_hash", 'CREATE INDEX IF NOT EXISTS ix_memory_nodes_content_hash ON "memory_nodes" (content_hash)'),
-        ("users", "ix_users_email", 'CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email ON "users" (email) WHERE email IS NOT NULL'),
-        ("users", "ix_users_organization_id", 'CREATE INDEX IF NOT EXISTS ix_users_organization_id ON "users" (organization_id)'),
-        ("audit_logs", "ix_audit_logs_correlation_id", 'CREATE INDEX IF NOT EXISTS ix_audit_logs_correlation_id ON "audit_logs" (correlation_id)'),
+        (
+            "memory_nodes",
+            "ix_memory_scope",
+            'CREATE INDEX IF NOT EXISTS ix_memory_scope ON "memory_nodes" '
+            "(organization_id, user_id, category)",
+        ),
+        (
+            "memory_nodes",
+            "ix_memory_nodes_user_id",
+            'CREATE INDEX IF NOT EXISTS ix_memory_nodes_user_id ON "memory_nodes" (user_id)',
+        ),
+        (
+            "memory_nodes",
+            "ix_memory_nodes_content_hash",
+            'CREATE INDEX IF NOT EXISTS ix_memory_nodes_content_hash ON "memory_nodes" '
+            "(content_hash)",
+        ),
+        (
+            "users",
+            "ix_users_email",
+            'CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email ON "users" (email) WHERE '
+            "email IS NOT NULL",
+        ),
+        (
+            "users",
+            "ix_users_organization_id",
+            'CREATE INDEX IF NOT EXISTS ix_users_organization_id ON "users" (organization_id)',
+        ),
+        (
+            "audit_logs",
+            "ix_audit_logs_correlation_id",
+            'CREATE INDEX IF NOT EXISTS ix_audit_logs_correlation_id ON "audit_logs" '
+            "(correlation_id)",
+        ),
     ]
     for table_name, idx_name, ddl in safe_indexes:
         if table_name in existing_tables:
@@ -195,7 +244,8 @@ def _apply_postgres_widenings_and_constraints(sync_conn, existing_tables: set[st
             if dup_count == 0:
                 sync_conn.execute(
                     text(
-                        'ALTER TABLE "oauth_accounts" ADD CONSTRAINT uq_oauth_user_provider_account '
+                        'ALTER TABLE "oauth_accounts" ADD CONSTRAINT '
+                        "uq_oauth_user_provider_account "
                         "UNIQUE (user_id, provider, account_id)"
                     )
                 )
@@ -204,14 +254,18 @@ def _apply_postgres_widenings_and_constraints(sync_conn, existing_tables: set[st
                 logger.warning(
                     "db.oauth_duplicates_detected_constraint_deferred",
                     duplicate_groups=dup_count,
-                    hint="Deduplicate oauth_accounts (user_id, provider, account_id) before adding uq_oauth_user_provider_account.",
+                    hint=(
+                        "Deduplicate oauth_accounts (user_id, provider, account_id) before "
+                        "adding uq_oauth_user_provider_account."
+                    ),
                 )
 
     return applied
 
 
 def _sync_upgrade_schema(sync_conn) -> list[str]:
-    """Create missing tables, add missing columns with safe defaults, backfill legacy rows, and record revision."""
+    """Create missing tables, add missing columns with safe defaults, backfill legacy rows, and
+    record revision."""
     applied: list[str] = []
     dialect = sync_conn.dialect.name
 
@@ -231,9 +285,15 @@ def _sync_upgrade_schema(sync_conn) -> list[str]:
             col_type_sql = col.type.compile(dialect=sync_conn.dialect)
             default_clause = _default_sql_for_column(col, dialect)
             if dialect == "postgresql":
-                ddl = f'ALTER TABLE "{table_name}" ADD COLUMN IF NOT EXISTS "{col.name}" {col_type_sql}{default_clause}'
+                ddl = (
+                    f'ALTER TABLE "{table_name}" ADD COLUMN IF NOT EXISTS "{col.name}" '
+                    f"{col_type_sql}{default_clause}"
+                )
             else:
-                ddl = f'ALTER TABLE "{table_name}" ADD COLUMN "{col.name}" {col_type_sql}{default_clause}'
+                ddl = (
+                    f'ALTER TABLE "{table_name}" ADD COLUMN "{col.name}" '
+                    f"{col_type_sql}{default_clause}"
+                )
             sync_conn.execute(text(ddl))
             applied.append(f"{table_name}.{col.name}")
 
@@ -276,7 +336,8 @@ async def run_migrations(target_engine: AsyncEngine | None = None) -> list[str]:
     active_engine = target_engine or default_engine
     async with active_engine.begin() as conn:
         if conn.dialect.name == "postgresql":
-            # Use SAVEPOINT (begin_nested) so an unprivileged CREATE EXTENSION never aborts the outer transaction
+            # Use SAVEPOINT (begin_nested) so an unprivileged CREATE EXTENSION never aborts the
+            # outer transaction
             try:
                 async with conn.begin_nested():
                     await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))

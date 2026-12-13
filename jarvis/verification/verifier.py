@@ -5,7 +5,8 @@ Distinguishes:
 - `verified`: independent verification succeeded (tool overrides `verify()` and returns True)
 - `partially_verified`: tool succeeded with non-fatal warnings or deterministic local check
 - `unverified`: tool reported success without independent downstream verification
-- `failed_verification`: tool failed, output showed critical failure, or `verify()` returned False / raised
+- `failed_verification`: tool failed, output showed critical failure, or `verify()` returned False
+/ raised
 """
 
 from __future__ import annotations

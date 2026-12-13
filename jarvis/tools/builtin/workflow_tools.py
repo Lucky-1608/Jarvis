@@ -38,7 +38,10 @@ class AnalyzeCSVTool(Tool):
         return ToolMetadata(
             name="analyze_csv",
             category=ToolCategory.ANALYTICS,
-            description="Analyze supplied CSV using the read-only analytics engine and return actual query results.",
+            description=(
+                "Analyze supplied CSV using the read-only analytics engine and return "
+                "actual query results."
+            ),
             parameters=[
                 ToolParameter("csv_text", "string", "CSV content with column headers"),
                 ToolParameter("question", "string", "Question about the data"),
@@ -63,7 +66,9 @@ class ScheduleReminderTool(Tool):
         return ToolMetadata(
             name="schedule_reminder",
             category=ToolCategory.CUSTOM,
-            description="Schedule an in-app reminder for the authenticated user at a specific time.",
+            description=(
+                "Schedule an in-app reminder for the authenticated user at a specific time."
+            ),
             side_effects="write_local",
             idempotent=False,
             parameters=[

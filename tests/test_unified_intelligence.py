@@ -77,7 +77,8 @@ class ScriptedRouter:
             return await self.workers[agent](messages)
         if agent == "Reviewer Agent":
             return message(
-                '{"approved":true,"score":0.9,"issues":[],"suggestions":[],"summary":"Reviewed evidence"}'
+                '{"approved":true,"score":0.9,"issues":[],"suggestions":[],"summary":"Re'
+                'viewed evidence"}'
             )
         return message(f"{agent} finding from its authorized inputs.")
 

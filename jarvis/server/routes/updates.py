@@ -14,7 +14,7 @@ import os
 import re
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 import httpx
 import structlog
@@ -29,13 +29,13 @@ VERSION_FILE = Path(__file__).resolve().parent.parent.parent / "version.json"
 GITHUB_REPO = os.getenv("JARVIS_GITHUB_REPO", "Lucky-1608/Jarvis")
 
 # In-memory cache for GitHub release checks (120 seconds TTL)
-_release_cache: Dict[str, Any] = {
+_release_cache: dict[str, Any] = {
     "timestamp": 0.0,
     "data": None,
 }
 
 
-def _parse_version(v_str: str) -> Tuple[int, ...]:
+def _parse_version(v_str: str) -> tuple[int, ...]:
     """Parse version string like '1.2.3' or 'v1.2.3' into a comparable tuple."""
     cleaned = re.sub(r"^[^\d]*", "", str(v_str).strip())
     parts = []
@@ -50,11 +50,11 @@ def _parse_version(v_str: str) -> Tuple[int, ...]:
     return tuple(parts[:4])
 
 
-def _load_local_version_config() -> Dict[str, Any]:
+def _load_local_version_config() -> dict[str, Any]:
     """Read local version.json metadata."""
     if VERSION_FILE.exists():
         try:
-            with open(VERSION_FILE, "r", encoding="utf-8") as f:
+            with open(VERSION_FILE, encoding="utf-8") as f:
                 return json.load(f)
         except Exception as e:
             logger.warning("failed_reading_version_file", error=str(e))
@@ -69,7 +69,7 @@ def _load_local_version_config() -> Dict[str, Any]:
     }
 
 
-async def _fetch_github_latest_release() -> Optional[Dict[str, Any]]:
+async def _fetch_github_latest_release() -> dict[str, Any] | None:
     """Fetch the latest release info from GitHub API with caching."""
     now = time.time()
     if _release_cache["data"] and (now - _release_cache["timestamp"] < 120):
@@ -98,13 +98,15 @@ class UpdateCheckResponse(BaseModel):
     title: str
     release_notes: str
     download_url: str
-    published_at: Optional[str] = None
+    published_at: str | None = None
 
 
 @router.get("/updates/check", response_model=UpdateCheckResponse)
 async def check_for_updates(
     current_version: str = Query("1.0.0", description="Current client application version"),
-    platform: str = Query("windows", description="Client OS platform (windows, macos, linux, android)"),
+    platform: str = Query(
+        "windows", description="Client OS platform (windows, macos, linux, android)"
+    ),
 ):
     """
     Check if a mandatory update is available for the given client version.
@@ -113,7 +115,9 @@ async def check_for_updates(
     local_cfg = _load_local_version_config()
     latest_ver_str = os.getenv("JARVIS_LATEST_VERSION", local_cfg.get("latest_version", "1.0.0"))
     release_notes = local_cfg.get("release_notes", "Important frontend and system updates.")
-    download_url = local_cfg.get("download_url", f"https://github.com/{GITHUB_REPO}/releases/latest")
+    download_url = local_cfg.get(
+        "download_url", f"https://github.com/{GITHUB_REPO}/releases/latest"
+    )
     title = local_cfg.get("title", f"Jarvis OS v{latest_ver_str} Update Required")
     published_at = None
 
@@ -133,7 +137,9 @@ async def check_for_updates(
             plat_lower = platform.lower()
             for asset in assets:
                 name = asset.get("name", "").lower()
-                if plat_lower == "windows" and (name.endswith(".exe") or name.endswith("-setup.exe") or name.endswith(".msi")):
+                if plat_lower == "windows" and (
+                    name.endswith(".exe") or name.endswith("-setup.exe") or name.endswith(".msi")
+                ):
                     download_url = asset.get("browser_download_url", download_url)
                     break
                 elif plat_lower == "android" and name.endswith(".apk"):
@@ -188,7 +194,9 @@ async def get_tauri_updater_manifest(
     """
     local_cfg = _load_local_version_config()
     latest_ver = local_cfg.get("latest_version", "1.0.0")
-    download_url = local_cfg.get("download_url", f"https://github.com/{GITHUB_REPO}/releases/latest")
+    download_url = local_cfg.get(
+        "download_url", f"https://github.com/{GITHUB_REPO}/releases/latest"
+    )
     notes = local_cfg.get("release_notes", "Jarvis OS update available.")
 
     return {
@@ -202,4 +210,3 @@ async def get_tauri_updater_manifest(
             }
         },
     }
-

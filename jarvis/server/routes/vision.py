@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import base64
 
+import structlog
 from fastapi import APIRouter, Depends, File, Query, UploadFile
 from pydantic import BaseModel, Field
-import structlog
 
 from jarvis.server.auth import AuthPrincipal, get_current_principal
 
@@ -60,12 +60,14 @@ class VisionResponse(BaseModel):
 # ---------------------------------------------------------------------------
 try:
     import python_multipart  # noqa: F401
+
     HAS_MULTIPART = True
 except ImportError:
     HAS_MULTIPART = False
 
 
 if HAS_MULTIPART:
+
     @router.post("/vision/analyze", response_model=VisionResponse)
     async def analyze_image(
         query: str = Query("Describe what's in this image.", max_length=2_000),
@@ -73,8 +75,8 @@ if HAS_MULTIPART:
         principal: AuthPrincipal = Depends(get_current_principal),
     ):
         """Upload an image file and analyze it with AI vision."""
-        from jarvis.vision.analyzer import VisionAnalyzer
         from jarvis.server.limits import read_upload_limited
+        from jarvis.vision.analyzer import VisionAnalyzer
 
         try:
             content = await read_upload_limited(file)
@@ -92,6 +94,7 @@ if HAS_MULTIPART:
                 confidence=0.0,
             )
 else:
+
     @router.post("/vision/analyze", response_model=VisionResponse)
     async def analyze_image(
         request: AnalyzeImageRequest,
@@ -124,7 +127,14 @@ async def analyze_screen(
 
     try:
         analyzer = VisionAnalyzer()
-        query = request.query if request and request.query else "What application is open? What's happening on screen? Describe all visible elements."
+        query = (
+            request.query
+            if request and request.query
+            else (
+                "What application is open? What's happening on screen? Describe all visible "
+                "elements."
+            )
+        )
         result = await analyzer.read_screen(query=query)
         return VisionResponse(**result.to_dict())
     except Exception as exc:
@@ -210,7 +220,8 @@ async def track_object(
         status_code=501,
         detail=(
             f"Continuous background object tracking for '{desc}' is not enabled. "
-            "Covert monitoring is disabled; submit explicit opt-in frames via /api/multimodal/ingest "
+            "Covert monitoring is disabled; submit explicit opt-in frames via "
+            "/api/multimodal/ingest "
             "or /api/vision/analyze."
         ),
     )
@@ -223,6 +234,7 @@ async def compare_scenes(
 ):
     """Compare two base64-encoded images using real pixel-level structural diff."""
     import io
+
     from fastapi import HTTPException
     from PIL import Image, ImageChops, ImageStat
 
@@ -260,13 +272,11 @@ async def compare_scenes(
             "changed_bbox": list(bbox) if bbox else None,
         }
     ]
-    summary = (
-        f"Real pixel comparison complete: {diff_pct}% mean pixel difference"
-        + (f", changed region bbox={list(bbox)}." if bbox else ", images are pixel-identical.")
+    summary = f"Real pixel comparison complete: {diff_pct}% mean pixel difference" + (
+        f", changed region bbox={list(bbox)}." if bbox else ", images are pixel-identical."
     )
     return VisionResponse(
         summary=summary,
         elements=elements,
         confidence=1.0,
     )
-

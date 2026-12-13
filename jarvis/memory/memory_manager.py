@@ -23,7 +23,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Any
 
 import structlog
@@ -51,7 +51,8 @@ VALID_MEMORY_CATEGORIES = {
 }
 
 
-class MemoryType(str, Enum):
+class MemoryType(StrEnum):
+    __str__ = Enum.__str__
     CONVERSATION = "conversations"
     DOCUMENT = "documents"
     PREFERENCE = "preferences"
@@ -98,7 +99,9 @@ class MemoryEntry:
         return {
             "id": self.id,
             "content": self.content,
-            "memory_type": self.memory_type.value if isinstance(self.memory_type, MemoryType) else str(self.memory_type),
+            "memory_type": self.memory_type.value
+            if isinstance(self.memory_type, MemoryType)
+            else str(self.memory_type),
             "category": self.category,
             "user_id": self.user_id,
             "organization_id": self.organization_id,
@@ -129,7 +132,7 @@ def active_memory_filter() -> ColumnElement[bool]:
 
 def _content_hash(user_id: int | None, category: str, text: str) -> str:
     norm = " ".join(text.strip().lower().split())
-    return hashlib.sha256(f"{user_id}:{category}:{norm}".encode("utf-8")).hexdigest()
+    return hashlib.sha256(f"{user_id}:{category}:{norm}".encode()).hexdigest()
 
 
 def _coerce_memory_type(val: MemoryType | str) -> MemoryType:
@@ -214,12 +217,16 @@ class MemoryManager:
 
     def add_to_conversation(self, role: str, content: str, *, scope: str | None = None) -> None:
         entry = {"role": role, "content": content, "timestamp": time.time()}
-        buf = self._scoped_conversations.setdefault(scope, []) if scope else self._conversation_buffer
+        buf = (
+            self._scoped_conversations.setdefault(scope, []) if scope else self._conversation_buffer
+        )
         buf.append(entry)
         if len(buf) > self._max_buffer:
-            del buf[:-self._max_buffer]
+            del buf[: -self._max_buffer]
 
-    def get_conversation(self, limit: int = 20, *, scope: str | None = None) -> list[dict[str, Any]]:
+    def get_conversation(
+        self, limit: int = 20, *, scope: str | None = None
+    ) -> list[dict[str, Any]]:
         buf = self._scoped_conversations.get(scope, []) if scope else self._conversation_buffer
         return buf[-limit:]
 
@@ -257,13 +264,17 @@ class MemoryManager:
         if not content or not content.strip():
             return []
 
-        # Guard: Never auto-convert untrusted external content or injection payloads into personal memory
+        # Guard: Never auto-convert untrusted external content or injection payloads into personal
+        # memory
         if source_trust == "untrusted_external":
-            raise PermissionError("Untrusted external content cannot be persisted as personal memory")
+            raise PermissionError(
+                "Untrusted external content cannot be persisted as personal memory"
+            )
         scan = scan_for_prompt_injection(content)
         if scan.suspicious and scan.severity == "high":
             raise PermissionError(
-                f"Blocked suspected memory poisoning / prompt injection ({', '.join(scan.matched_rules)})"
+                "Blocked suspected memory poisoning / prompt injection "
+                f"({', '.join(scan.matched_rules)})"
             )
 
         mt = _coerce_memory_type(memory_type)
@@ -288,7 +299,12 @@ class MemoryManager:
             for idx, (text_chunk, emb) in enumerate(zip(texts, embeddings)):
                 c_hash = _content_hash(user_id, resolved_cat, text_chunk)
                 if meta.get("kind") == "knowledge_document":
-                    identity = [c_hash, meta.get("path"), meta.get("content_hash"), meta.get("chunk_index")]
+                    identity = [
+                        c_hash,
+                        meta.get("path"),
+                        meta.get("content_hash"),
+                        meta.get("chunk_index"),
+                    ]
                     c_hash = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
                 # Duplicate detection within same user+category
                 dup_stmt = select(MemoryNode).where(
@@ -357,7 +373,12 @@ class MemoryManager:
         await self._bus.publish(
             Event(
                 type=EventTypes.MEMORY_STORED,
-                data={"memory_type": mt.value, "category": resolved_cat, "ids": stored_ids, "user_id": user_id},
+                data={
+                    "memory_type": mt.value,
+                    "category": resolved_cat,
+                    "ids": stored_ids,
+                    "user_id": user_id,
+                },
                 source="memory_manager",
             )
         )
@@ -480,7 +501,11 @@ class MemoryManager:
                 timestamp=row.timestamp,
                 importance=float(row.importance or 0.5),
             )
-            scored.append(SearchResult(entry=entry, score=round(combined, 4), distance=round(1.0 - vec_sim, 4)))
+            scored.append(
+                SearchResult(
+                    entry=entry, score=round(combined, 4), distance=round(1.0 - vec_sim, 4)
+                )
+            )
 
         scored.sort(key=lambda r: r.score, reverse=True)
         return scored[:limit]
@@ -503,9 +528,7 @@ class MemoryManager:
             stmt = select(MemoryNode).where(~is_document())
             if not include_expired:
                 stmt = stmt.where(active_memory_filter())
-            stmt = stmt.order_by(MemoryNode.timestamp.desc()).limit(
-                min(200, max(1, limit))
-            )
+            stmt = stmt.order_by(MemoryNode.timestamp.desc()).limit(min(200, max(1, limit)))
             if not is_admin and user_id is not None:
                 stmt = stmt.where(MemoryNode.user_id == user_id)
             elif user_id is not None:
@@ -555,7 +578,8 @@ class MemoryManager:
             if node is None:
                 return False
             if (not is_admin and node.user_id != user_id) or (
-                (strict_scope or organization_id is not None) and node.organization_id != organization_id
+                (strict_scope or organization_id is not None)
+                and node.organization_id != organization_id
             ):
                 raise PermissionError("Cannot modify another user's memory")
             scan = scan_for_prompt_injection(new_content)
@@ -571,7 +595,9 @@ class MemoryManager:
             node.source_trust = "trusted_user"
             if category and category.lower() in VALID_MEMORY_CATEGORIES:
                 node.category = category.lower()
-            node.content_hash = _content_hash(node.user_id, node.category or "semantic", new_content)
+            node.content_hash = _content_hash(
+                node.user_id, node.category or "semantic", new_content
+            )
             node.timestamp = time.time()
             vecs = await self._embed_async([new_content])
             node.embedding = vecs[0] or None
@@ -592,13 +618,18 @@ class MemoryManager:
             if node is None:
                 return False
             if (not is_admin and node.user_id != user_id) or (
-                (strict_scope or organization_id is not None) and node.organization_id != organization_id
+                (strict_scope or organization_id is not None)
+                and node.organization_id != organization_id
             ):
                 raise PermissionError("Cannot delete another user's memory")
             # Delete snapshot copies in the same transaction as the live row.
-            snapshots = await session.scalars(select(MemorySnapshotRecord).where(
-                MemorySnapshotRecord.user_id == node.user_id,
-            ).with_for_update())
+            snapshots = await session.scalars(
+                select(MemorySnapshotRecord)
+                .where(
+                    MemorySnapshotRecord.user_id == node.user_id,
+                )
+                .with_for_update()
+            )
             for snapshot in snapshots:
                 payload = snapshot.state_payload or {}
                 entries = payload.get("entries", [])
@@ -648,7 +679,11 @@ class MemoryManager:
             rows = (await session.scalars(stmt)).all()
             removed = 0
             for r in rows:
-                exp = r.expires_at.replace(tzinfo=UTC) if r.expires_at.tzinfo is None else r.expires_at
+                exp = (
+                    r.expires_at.replace(tzinfo=UTC)
+                    if r.expires_at.tzinfo is None
+                    else r.expires_at
+                )
                 if exp <= now_dt:
                     await session.delete(r)
                     removed += 1
@@ -665,7 +700,8 @@ class MemoryManager:
         category: str | None = None,
         project_id: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Detect existing memories on the same topic that contain conflicting polarity or values."""
+        """Detect existing memories on the same topic that contain conflicting polarity or
+        values."""
         candidates = await self.search(
             statement,
             user_id=user_id,
@@ -693,7 +729,9 @@ class MemoryManager:
                         "existing_content": cand.entry.content,
                         "category": cand.entry.category,
                         "similarity": cand.score,
-                        "reason": "Polarity conflict" if stmt_has_neg != cand_has_neg else "Potential conflicting statement on same topic",
+                        "reason": "Polarity conflict"
+                        if stmt_has_neg != cand_has_neg
+                        else "Potential conflicting statement on same topic",
                     }
                 )
         return contradictions
@@ -707,7 +745,8 @@ class MemoryManager:
         project_id: str | None = None,
         max_items: int = 20,
     ) -> dict[str, Any]:
-        """Consolidate older redundant memories in a category into a compressed summary with provenance."""
+        """Consolidate older redundant memories in a category into a compressed summary with
+        provenance."""
         entries = await self.get_recent(
             limit=max_items,
             category=category,
@@ -716,7 +755,11 @@ class MemoryManager:
             organization_id=organization_id,
         )
         if len(entries) < 3:
-            return {"consolidated": False, "reason": "Fewer than 3 memories in scope", "count": len(entries)}
+            return {
+                "consolidated": False,
+                "reason": "Fewer than 3 memories in scope",
+                "count": len(entries),
+            }
 
         source_ids = [e.id for e in entries]
         bullets = [f"- {e.content.strip()[:200]}" for e in entries[:12]]
@@ -729,10 +772,20 @@ class MemoryManager:
             project_id=project_id,
             user_id=user_id,
             organization_id=organization_id,
-            metadata={"consolidated_from": source_ids, "compression_ratio": round(len(summary) / max(1, sum(len(e.content) for e in entries)), 3)},
+            metadata={
+                "consolidated_from": source_ids,
+                "compression_ratio": round(
+                    len(summary) / max(1, sum(len(e.content) for e in entries)), 3
+                ),
+            },
             chunk=False,
         )
-        return {"consolidated": True, "summary_ids": new_ids, "source_count": len(source_ids), "source_ids": source_ids}
+        return {
+            "consolidated": True,
+            "summary_ids": new_ids,
+            "source_count": len(source_ids),
+            "source_ids": source_ids,
+        }
 
     async def compress_memories(
         self,
@@ -767,9 +820,7 @@ class MemoryManager:
 
         source_ids = [e.id for e in entries]
         bullets = [f"- [{e.id}] {e.content.strip()[:180]}" for e in entries[:20]]
-        summary = (
-            f"Compressed {category} memory ({len(entries)} entries):\n" + "\n".join(bullets)
-        )
+        summary = f"Compressed {category} memory ({len(entries)} entries):\n" + "\n".join(bullets)
         new_ids = await self.store(
             summary,
             memory_type=MemoryType.SEMANTIC,
@@ -822,11 +873,16 @@ class MemoryManager:
     ) -> dict[str, Any] | None:
         """Walk the recorded supersedes/compressed provenance chain for a memory."""
         async with db_core.AsyncSessionLocal() as session:
-            node = await session.scalar(select(MemoryNode).where(MemoryNode.id == memory_id, ~is_document(), active_memory_filter()))
+            node = await session.scalar(
+                select(MemoryNode).where(
+                    MemoryNode.id == memory_id, ~is_document(), active_memory_filter()
+                )
+            )
             if node is None:
                 return None
             if (not is_admin and node.user_id != user_id) or (
-                (strict_scope or organization_id is not None) and node.organization_id != organization_id
+                (strict_scope or organization_id is not None)
+                and node.organization_id != organization_id
             ):
                 raise PermissionError("Cannot read another user's memory history")
 
@@ -854,13 +910,16 @@ class MemoryManager:
                 parent = meta.get("supersedes_id")
                 if not parent:
                     break
-                current = await session.scalar(select(MemoryNode).where(
-                    MemoryNode.id == str(parent), ~is_document(),
-                    MemoryNode.user_id == node.user_id,
-                    MemoryNode.organization_id == node.organization_id,
-                    MemoryNode.project_id == node.project_id,
-                    active_memory_filter(),
-                ))
+                current = await session.scalar(
+                    select(MemoryNode).where(
+                        MemoryNode.id == str(parent),
+                        ~is_document(),
+                        MemoryNode.user_id == node.user_id,
+                        MemoryNode.organization_id == node.organization_id,
+                        MemoryNode.project_id == node.project_id,
+                        active_memory_filter(),
+                    )
+                )
         return {"memory_id": memory_id, "chain": chain}
 
     async def export_memories(

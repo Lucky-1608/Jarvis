@@ -67,7 +67,11 @@ async def providers_usage(
     db: AsyncSession = Depends(get_db),
 ):
     """Return recent persisted provider usage records."""
-    stmt = select(ProviderUsageRecord).order_by(desc(ProviderUsageRecord.created_at)).limit(min(200, max(1, limit)))
+    stmt = (
+        select(ProviderUsageRecord)
+        .order_by(desc(ProviderUsageRecord.created_at))
+        .limit(min(200, max(1, limit)))
+    )
     if not principal.is_admin and principal.user_id is not None:
         stmt = stmt.where(ProviderUsageRecord.user_id == principal.user_id)
     res = await db.execute(stmt)

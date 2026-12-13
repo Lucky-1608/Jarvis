@@ -50,18 +50,22 @@ class FakeMCPServer:
     """In-memory MCP server: real JSON-RPC shapes, deterministic results."""
 
     def __init__(self, *, tools: list[dict[str, Any]] | None = None) -> None:
-        self.tools = tools if tools is not None else [
-            {
-                "name": "echo",
-                "description": "Echo text back",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {"text": {"type": "string", "description": "text"}},
-                    "required": ["text"],
+        self.tools = (
+            tools
+            if tools is not None
+            else [
+                {
+                    "name": "echo",
+                    "description": "Echo text back",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {"text": {"type": "string", "description": "text"}},
+                        "required": ["text"],
+                    },
                 },
-            },
-            {"name": "danger", "description": "Not allowlisted", "inputSchema": {}},
-        ]
+                {"name": "danger", "description": "Not allowlisted", "inputSchema": {}},
+            ]
+        )
         self.calls: list[dict[str, Any]] = []
         self.fail_times = 0
 
@@ -122,7 +126,9 @@ class FakeMCPServer:
             return {
                 "jsonrpc": "2.0",
                 "id": rid,
-                "result": {"messages": [{"role": "user", "content": {"type": "text", "text": "hi"}}]},
+                "result": {
+                    "messages": [{"role": "user", "content": {"type": "text", "text": "hi"}}]
+                },
             }
         return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "no"}}
 
@@ -199,9 +205,7 @@ async def test_mcp_client_enforces_allowlist_without_network_call() -> None:
 
     with pytest.raises(PermissionError):
         await client.call_tool("danger", {})
-    assert not any(
-        c.get("method") == "tools/call" for c in server.calls
-    )
+    assert not any(c.get("method") == "tools/call" for c in server.calls)
 
 
 async def test_mcp_client_cancellation_is_best_effort_notification() -> None:
@@ -327,7 +331,12 @@ async def test_mcp_host_surface_and_authorization() -> None:
     assert missing_arg["error"]["code"] == -32602
 
     catalog = await host.handle(
-        {"jsonrpc": "2.0", "id": 9, "method": "resources/read", "params": {"uri": "jarvis://tools/catalog"}}
+        {
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "resources/read",
+            "params": {"uri": "jarvis://tools/catalog"},
+        }
     )
     assert catalog["result"]["contents"][0]["_meta"]["untrusted"] is True
 
@@ -523,7 +532,9 @@ async def test_connector_probe_uses_mock_transport_and_reports_failure(monkeypat
     assert blocked["missing_env"] == ["SLACK_BOT_TOKEN"]
 
 
-async def test_connector_probe_refuses_oauth_and_socket_without_claiming_success(monkeypatch) -> None:
+async def test_connector_probe_refuses_oauth_and_socket_without_claiming_success(
+    monkeypatch,
+) -> None:
     registry = ConnectorRegistry()
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "id")
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "secret")
@@ -570,10 +581,7 @@ async def test_coding_agent_reports_unavailable_without_executable(tmp_path) -> 
 async def test_coding_agent_bounded_run_streams_and_summarizes(tmp_path) -> None:
     script = _write_script(
         tmp_path,
-        "import sys\n"
-        "task = sys.stdin.read().strip()\n"
-        "print('got:' + task)\n"
-        "print('done')\n",
+        "import sys\ntask = sys.stdin.read().strip()\nprint('got:' + task)\nprint('done')\n",
     )
     cfg = CodingAgentConfig(
         command=sys.executable, args=str(script), timeout_s=30, repo_root=tmp_path
@@ -651,7 +659,9 @@ async def isolated_db(tmp_path, monkeypatch):
     get_settings.cache_clear()
 
 
-async def test_memory_project_allowlist_blocks_cross_project_reads(isolated_db, monkeypatch) -> None:
+async def test_memory_project_allowlist_blocks_cross_project_reads(
+    isolated_db, monkeypatch
+) -> None:
     from jarvis.memory.memory_manager import MemoryManager
 
     mm = MemoryManager()
@@ -820,8 +830,12 @@ async def test_cron_expression_controls_recurrence(isolated_db):
 
     now = datetime(2026, 1, 5, 12, 2, tzinfo=UTC)
     kwargs = dict(
-        user_id=1, organization_id=None, title="Review results", job_type="reminder",
-        run_at_iso=now.isoformat(), timezone="Asia/Kolkata",
+        user_id=1,
+        organization_id=None,
+        title="Review results",
+        job_type="reminder",
+        run_at_iso=now.isoformat(),
+        timezone="Asia/Kolkata",
     )
     await personal_service.schedule_job(**kwargs, cron_expr="*/15 * * * *")
     await personal_service.process_due_jobs(now=now)
@@ -848,7 +862,10 @@ async def test_research_actor_and_citation_integrity(isolated_db, monkeypatch):
     monkeypatch.setattr(research, "_get_engine", lambda: engine)
     monkeypatch.setattr(engine._memory._settings, "embeddings_enabled", False)
     report = await engine.deep_research(
-        "Orbital records", user_id=1, organization_id=7, enable_web=False,
+        "Orbital records",
+        user_id=1,
+        organization_id=7,
+        enable_web=False,
         documents=[{"title": "Handbook", "content": "Orbital records use UTC."}],
     )
     owner = AuthPrincipal(1, "local", "admin", 7)

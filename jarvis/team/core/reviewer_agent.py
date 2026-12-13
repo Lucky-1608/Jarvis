@@ -24,9 +24,11 @@ class ReviewerAgent(SubAgent):
     persona = (
         "You are the independent Reviewer Agent of Jarvis OS. "
         "Critically inspect the goal, intermediate artifact, and supporting evidence. "
-        "Identify concrete flaws, missing citations, security risks, edge cases, or unverified claims. "
+        "Identify concrete flaws, missing citations, security risks, edge cases, or "
+        "unverified claims. "
         "Output ONLY valid JSON with keys: "
-        '{"approved": bool, "score": float (0.0-1.0), "issues": [str], "suggestions": [str], "summary": str}.'
+        '{"approved": bool, "score": float (0.0-1.0), "issues": [str], "suggestions": [s'
+        'tr], "summary": str}.'
     )
 
     def __init__(self, router: AIRouter | None = None) -> None:

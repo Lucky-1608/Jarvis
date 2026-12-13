@@ -1,4 +1,5 @@
-"""Explicit audit census. Run separately from regular CI with pytest tests/audit_agent_dispatch.py."""
+"""Explicit audit census. Run separately from regular CI with pytest
+tests/audit_agent_dispatch.py."""
 
 import inspect as reflection
 import json

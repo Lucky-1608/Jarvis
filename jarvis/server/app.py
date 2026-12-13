@@ -10,20 +10,17 @@ from __future__ import annotations
 import os
 import secrets
 import time
-
-from dotenv import load_dotenv
-
-load_dotenv(".env")
-
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import structlog
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
-from pydantic import BaseModel
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from starlette.middleware.sessions import SessionMiddleware
 
 from jarvis.automation.reminders import run_worker
 from jarvis.brain.jarvis_brain import JarvisBrain
@@ -43,16 +40,15 @@ from jarvis.server.dependencies import set_brain
 from jarvis.server.routes import (
     agents,
     analytics,
-    auth as auth_routes,
-    automation as automation_routes,
     chat,
+    companion,
+    desktop,
     developer,
     graph,
     health,
     hud,
     knowledge,
     memory,
-    models as model_routes,
     multimodal,
     oauth,
     observability,
@@ -65,19 +61,28 @@ from jarvis.server.routes import (
     telegram,
     tools,
     trust,
+    updates,
     vision,
     voice,
     whatsapp,
     workflows,
-    companion,
-    desktop,
-    updates,
+)
+from jarvis.server.routes import (
+    auth as auth_routes,
+)
+from jarvis.server.routes import (
+    automation as automation_routes,
+)
+from jarvis.server.routes import (
+    models as model_routes,
 )
 
+load_dotenv(".env")
 logger = structlog.get_logger(__name__)
 
 # Path to the built frontend
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+
 
 # ---------------------------------------------------------------------------
 # Lifespan
@@ -127,12 +132,13 @@ async def runtime_lifespan():
     set_brain(brain)
 
     from jarvis.notifications.router import setup_notifications
+
     setup_notifications()
 
     # Only start installed bridges. Packaged API deployments may run them separately.
     import asyncio
     import subprocess
-    
+
     base_dir = Path(__file__).resolve().parent.parent
     whatsapp_dir = base_dir / "whatsapp-bridge"
     telegram_dir = base_dir / "telegram-bridge"
@@ -141,9 +147,16 @@ async def runtime_lifespan():
     telegram_proc = None
 
     start_bridges = os.getenv("JARVIS_START_BRIDGES", "auto").lower() in {
-        "auto", "1", "true", "yes"
+        "auto",
+        "1",
+        "true",
+        "yes",
     }
-    if start_bridges and (whatsapp_dir / "index.js").is_file() and (whatsapp_dir / "node_modules").is_dir():
+    if (
+        start_bridges
+        and (whatsapp_dir / "index.js").is_file()
+        and (whatsapp_dir / "node_modules").is_dir()
+    ):
         logger.info("Starting WhatsApp bridge...")
         try:
             whatsapp_proc = subprocess.Popen(
@@ -153,7 +166,11 @@ async def runtime_lifespan():
         except Exception as e:
             logger.error("Failed to start WhatsApp bridge", error=str(e))
 
-    if start_bridges and (telegram_dir / "index.js").is_file() and (telegram_dir / "node_modules").is_dir():
+    if (
+        start_bridges
+        and (telegram_dir / "index.js").is_file()
+        and (telegram_dir / "node_modules").is_dir()
+    ):
         logger.info("Starting Telegram bridge...")
         try:
             telegram_proc = subprocess.Popen(
@@ -164,6 +181,7 @@ async def runtime_lifespan():
             logger.error("Failed to start Telegram bridge", error=str(e))
 
     from jarvis.monitoring.daemon import get_system_monitor
+
     system_monitor = get_system_monitor(interval_seconds=60)
     await system_monitor.start()
 
@@ -173,6 +191,7 @@ async def runtime_lifespan():
     if os.getenv("JARVIS_ENABLE_WAKE_WORD", "false").lower() in ("true", "1", "yes"):
         try:
             from jarvis.voice.wake_word import WakeWordDetector
+
             wake_word_detector = WakeWordDetector()
             wake_word_task = asyncio.create_task(wake_word_detector.start())
             logger.info("server.wake_word_listener_active")
@@ -204,7 +223,6 @@ async def runtime_lifespan():
 # ---------------------------------------------------------------------------
 # App factory
 # ---------------------------------------------------------------------------
-from starlette.middleware.sessions import SessionMiddleware
 
 SESSION_SECRET = os.getenv("JARVIS_SECRET_KEY") or secrets.token_urlsafe(32)
 _EXPENSIVE_REQUESTS: dict[tuple[str, str], list[float]] = {}
@@ -250,7 +268,9 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def api_key_auth(request: Request, call_next):
         path = request.url.path
-        correlation_id = (request.headers.get("x-correlation-id") or f"cor_{secrets.token_hex(8)}")[:64]
+        correlation_id = (request.headers.get("x-correlation-id") or f"cor_{secrets.token_hex(8)}")[
+            :64
+        ]
         request.state.correlation_id = correlation_id
 
         if path.startswith("/api/") and not origin_allowed(request):
@@ -280,7 +300,9 @@ def create_app() -> FastAPI:
             # Evict stale entries to prevent unbounded memory growth
             if len(_EXPENSIVE_REQUESTS) > 2048:
                 for k in list(_EXPENSIVE_REQUESTS.keys()):
-                    if not [t for t in _EXPENSIVE_REQUESTS[k] if now - t < _EXPENSIVE_REQUEST_WINDOW]:
+                    if not [
+                        t for t in _EXPENSIVE_REQUESTS[k] if now - t < _EXPENSIVE_REQUEST_WINDOW
+                    ]:
                         _EXPENSIVE_REQUESTS.pop(k, None)
             recent = [
                 timestamp
@@ -323,7 +345,8 @@ def create_app() -> FastAPI:
         public_oauth_callback = path.startswith("/api/oauth/auth/")
         public_update_route = path.startswith("/api/updates")
         if path in public_paths or public_oauth_callback or public_update_route:
-            # Opportunistically attach principal if caller supplied credentials (e.g. admin registering a user)
+            # Opportunistically attach principal if caller supplied credentials (e.g. admin
+            # registering a user)
             principal = await resolve_principal_from_connection(request)
             if principal is not None:
                 request.state.principal = principal
@@ -339,6 +362,7 @@ def create_app() -> FastAPI:
 
         if path == "/api/hud/events/stream" and (ticket := request.query_params.get("ticket")):
             from jarvis.server.auth import credential_active
+
             principal = consume_websocket_ticket_principal(ticket, path)
             if principal and not await credential_active(principal, path):
                 principal = None
@@ -346,7 +370,8 @@ def create_app() -> FastAPI:
             principal = await resolve_principal_from_connection(request)
         if principal is None:
             return JSONResponse(
-                status_code=403, content={"detail": "Invalid or missing credential"},
+                status_code=403,
+                content={"detail": "Invalid or missing credential"},
                 headers={"WWW-Authenticate": "Bearer", "X-Correlation-ID": correlation_id},
             )
         request.state.principal = principal
@@ -417,7 +442,9 @@ def create_app() -> FastAPI:
         logger.info("frontend.serving", path=str(FRONTEND_DIST))
 
         # Serve static assets
-        app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="frontend_assets")
+        app.mount(
+            "/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="frontend_assets"
+        )
 
         # Serve root-level static files (favicon.svg, robots.txt)
         @app.get("/favicon.svg", include_in_schema=False)
@@ -432,12 +459,19 @@ def create_app() -> FastAPI:
         @app.get("/{catchall:path}", include_in_schema=False)
         async def frontend_spa(catchall: str):
             # Don't interfere with API routes
-            if catchall.startswith("api/") or catchall.startswith("docs") or catchall.startswith("openapi"):
+            if (
+                catchall.startswith("api/")
+                or catchall.startswith("docs")
+                or catchall.startswith("openapi")
+            ):
                 return JSONResponse(status_code=404, content={"detail": "Not found"})
             return FileResponse(str(FRONTEND_DIST / "index.html"))
     else:
-        logger.warning("frontend.not_found", path=str(FRONTEND_DIST),
-                       hint="Run 'cd jarvis/frontend && npm run build' to build the frontend.")
+        logger.warning(
+            "frontend.not_found",
+            path=str(FRONTEND_DIST),
+            hint="Run 'cd jarvis/frontend && npm run build' to build the frontend.",
+        )
 
     return app
 

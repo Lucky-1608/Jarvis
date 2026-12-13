@@ -9,9 +9,7 @@ class WebSearchTool(Tool):
             description="Search the web for a query and return a summarized markdown report.",
             category=ToolCategory.RESEARCH,
             dangerous=False,
-            parameters=[
-                ToolParameter(name="query", type="string", description="Search query")
-            ]
+            parameters=[ToolParameter(name="query", type="string", description="Search query")],
         )
 
     async def execute(self, **kwargs) -> ToolResult:
@@ -34,12 +32,15 @@ class WebSearchTool(Tool):
                         f"https://s.jina.ai/{encoded_query}",
                         headers={
                             "Authorization": f"Bearer {jina_api_key}",
-                            "X-Return-Format": "markdown"
-                        }
+                            "X-Return-Format": "markdown",
+                        },
                     )
                     response.raise_for_status()
                     return ToolResult(success=True, output={"text": response.text[:10000]})
             else:
-                return ToolResult(success=False, error="JINA_API_KEY is required for WebSearchTool fallback is not supported.")
+                return ToolResult(
+                    success=False,
+                    error="JINA_API_KEY is required for WebSearchTool fallback is not supported.",
+                )
         except Exception as e:
             return ToolResult(success=False, error=str(e))

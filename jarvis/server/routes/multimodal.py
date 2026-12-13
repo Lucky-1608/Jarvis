@@ -21,7 +21,9 @@ router = APIRouter(prefix="/multimodal", tags=["Multimodal"])
 
 
 class MultimodalIngestRequest(BaseModel):
-    modality: str = Field("text", description="text | image | document | audio | screenshot | camera")
+    modality: str = Field(
+        "text", description="text | image | document | audio | screenshot | camera"
+    )
     text: str | None = Field(default=None, max_length=20_000)
     filename: str | None = Field(default=None, max_length=256)
     content_b64: str | None = Field(default=None, max_length=15_000_000)

@@ -3,13 +3,17 @@ Jarvis OS - Email Briefing Automation
 
 Background task for checking emails, analyzing them, and pushing summaries to mobile.
 """
+
 import datetime
+
 import structlog
+
 from jarvis.events.bus import Event, EventTypes, get_event_bus
 from jarvis.plugins.google_gmail.tools import GmailListMessagesTool, GmailReadMessageTool
 from jarvis.plugins.messenger_bridge.tools import TelegramSendMessageTool, WhatsAppSendMessageTool
 
 logger = structlog.get_logger(__name__)
+
 
 class EmailBriefingTask:
     """Collects unread emails, summarizes them, and publishes a notification."""
@@ -27,10 +31,10 @@ class EmailBriefingTask:
     async def execute(self):
         """Run the email analysis collection and publish."""
         logger.info("email_briefing.execute.started")
-        
+
         try:
-            from jarvis.integrations.google_client import get_all_google_accounts
             from jarvis.database.core import AsyncSessionLocal
+            from jarvis.integrations.google_client import get_all_google_accounts
 
             db = AsyncSessionLocal()
             try:
@@ -47,18 +51,27 @@ class EmailBriefingTask:
             if self._last_analysis_time:
                 epoch = int(self._last_analysis_time.timestamp())
                 query += f" after:{epoch}"
-                
+
             self._last_analysis_time = datetime.datetime.now()
 
             all_messages = []
             for account in accounts:
-                list_result = await self._list_tool.execute(query=query, account_email=account.account_id)
+                list_result = await self._list_tool.execute(
+                    query=query, account_email=account.account_id
+                )
                 if not list_result.success:
-                    logger.error("email_briefing.list_failed", account=account.account_id, error=list_result.error)
+                    logger.error(
+                        "email_briefing.list_failed",
+                        account=account.account_id,
+                        error=list_result.error,
+                    )
                     continue
-                
+
                 messages_str = str(list_result.output or "")
-                if "No messages found matching your query." not in messages_str and messages_str.strip():
+                if (
+                    "No messages found matching your query." not in messages_str
+                    and messages_str.strip()
+                ):
                     all_messages.append(f"=== {account.account_id} ===\n{messages_str}")
 
             if not all_messages:
@@ -66,19 +79,24 @@ class EmailBriefingTask:
                 message_count = 0
             else:
                 combined_messages = "\n\n".join(all_messages)
-                summary = f"📧 Email Briefing:\n\n{combined_messages}\n\n(Generated autonomously by Jarvis)"
+                summary = (
+                    f"📧 Email Briefing:\n\n{combined_messages}\n\n(Generated autonomously "
+                    "by Jarvis)"
+                )
                 message_count = combined_messages.count("ID:")
 
-            await self._bus.publish(Event(
-                type=EventTypes.NOTIFICATION_SEND,
-                data={
-                    "title": "Email Briefing",
-                    "content": summary,
-                    "priority": "high",
-                    "details": {"source": "gmail"}
-                },
-                source="email_briefing"
-            ))
+            await self._bus.publish(
+                Event(
+                    type=EventTypes.NOTIFICATION_SEND,
+                    data={
+                        "title": "Email Briefing",
+                        "content": summary,
+                        "priority": "high",
+                        "details": {"source": "gmail"},
+                    },
+                    source="email_briefing",
+                )
+            )
 
             logger.info("email_briefing.execute.completed", message_count=message_count)
         except Exception as e:

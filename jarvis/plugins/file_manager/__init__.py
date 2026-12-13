@@ -22,7 +22,11 @@ class ReadFileTool(Tool):
             risk_level=RiskLevel.LOW,
             side_effects="none",
             parameters=[
-                ToolParameter(name="file_path", type="string", description="Path to the file within the workspace.")
+                ToolParameter(
+                    name="file_path",
+                    type="string",
+                    description="Path to the file within the workspace.",
+                )
             ],
         )
 
@@ -36,7 +40,9 @@ class ReadFileTool(Tool):
                 return ToolResult(success=False, error=f"File not found: {file_path}")
             if path.stat().st_size > MAX_READ_BYTES:
                 return ToolResult(success=False, error="File exceeds the 1 MiB read limit.")
-            return ToolResult(success=True, output=path.read_text(encoding="utf-8", errors="replace"))
+            return ToolResult(
+                success=True, output=path.read_text(encoding="utf-8", errors="replace")
+            )
         except Exception as exc:
             return ToolResult(success=False, error=f"Error reading file: {exc}")
 
@@ -55,8 +61,14 @@ class WriteFileTool(Tool):
             side_effects="write_local",
             idempotent=True,
             parameters=[
-                ToolParameter(name="file_path", type="string", description="Path to the file within the workspace."),
-                ToolParameter(name="content", type="string", description="The text content to write."),
+                ToolParameter(
+                    name="file_path",
+                    type="string",
+                    description="Path to the file within the workspace.",
+                ),
+                ToolParameter(
+                    name="content", type="string", description="The text content to write."
+                ),
             ],
         )
 
@@ -89,7 +101,11 @@ class ListDirectoryTool(Tool):
             risk_level=RiskLevel.LOW,
             side_effects="none",
             parameters=[
-                ToolParameter(name="dir_path", type="string", description="Directory path inside the workspace.")
+                ToolParameter(
+                    name="dir_path",
+                    type="string",
+                    description="Directory path inside the workspace.",
+                )
             ],
         )
 

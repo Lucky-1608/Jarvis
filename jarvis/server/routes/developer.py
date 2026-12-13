@@ -18,7 +18,6 @@ from jarvis.server.auth import AuthPrincipal, get_current_principal, require_rol
 from jarvis.server.dependencies import get_brain
 from jarvis.team.core.reviewer_agent import ReviewerAgent
 
-
 router = APIRouter(
     prefix="/developer", tags=["Developer Studio"], dependencies=[Depends(workspace_owner)]
 )

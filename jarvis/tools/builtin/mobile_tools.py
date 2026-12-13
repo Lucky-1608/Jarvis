@@ -1,10 +1,12 @@
-import structlog
 from typing import Any
+
+import structlog
 
 from jarvis.server.companion_manager import companion_manager
 from jarvis.tools.base import Tool, ToolCategory, ToolMetadata, ToolParameter, ToolResult
 
 logger = structlog.get_logger(__name__)
+
 
 class MobileTapTool(Tool):
     """Tool to tap a specific location on the mobile screen."""
@@ -13,7 +15,9 @@ class MobileTapTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="mobile_tap",
-            description="Tap a specific (x, y) coordinate on the connected mobile companion app screen.",
+            description=(
+                "Tap a specific (x, y) coordinate on the connected mobile companion app screen."
+            ),
             category=ToolCategory.SYSTEM,
             parameters=[
                 ToolParameter(
@@ -44,15 +48,14 @@ class MobileTapTool(Tool):
 
         try:
             result = await companion_manager.send_command_and_wait(
-                action="tap",
-                params={"x": x, "y": y},
-                target_device="mobile",
-                timeout=10
+                action="tap", params={"x": x, "y": y}, target_device="mobile", timeout=10
             )
             if result.get("status") == "success":
                 return ToolResult(success=True, output=f"Successfully tapped at ({x}, {y}).")
             else:
-                return ToolResult(success=False, error=result.get("error", "Unknown error from companion."))
+                return ToolResult(
+                    success=False, error=result.get("error", "Unknown error from companion.")
+                )
         except Exception as e:
             logger.error("mobile_tools.tap_failed", error=str(e))
             return ToolResult(success=False, error=f"Tap action failed: {str(e)}")
@@ -65,7 +68,10 @@ class MobileTypeTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="mobile_type",
-            description="Type text using the connected mobile companion app. Usually requires a text field to be focused first.",
+            description=(
+                "Type text using the connected mobile companion app. Usually requires a "
+                "text field to be focused first."
+            ),
             category=ToolCategory.SYSTEM,
             parameters=[
                 ToolParameter(
@@ -88,15 +94,14 @@ class MobileTypeTool(Tool):
 
         try:
             result = await companion_manager.send_command_and_wait(
-                action="type_text",
-                params={"text": text},
-                target_device="mobile",
-                timeout=15
+                action="type_text", params={"text": text}, target_device="mobile", timeout=15
             )
             if result.get("status") == "success":
                 return ToolResult(success=True, output="Successfully typed text.")
             else:
-                return ToolResult(success=False, error=result.get("error", "Unknown error from companion."))
+                return ToolResult(
+                    success=False, error=result.get("error", "Unknown error from companion.")
+                )
         except Exception as e:
             logger.error("mobile_tools.type_failed", error=str(e))
             return ToolResult(success=False, error=f"Type action failed: {str(e)}")
@@ -133,15 +138,14 @@ class MobileScrollTool(Tool):
 
         try:
             result = await companion_manager.send_command_and_wait(
-                action="scroll",
-                params={"direction": direction},
-                target_device="mobile",
-                timeout=10
+                action="scroll", params={"direction": direction}, target_device="mobile", timeout=10
             )
             if result.get("status") == "success":
                 return ToolResult(success=True, output=f"Successfully scrolled {direction}.")
             else:
-                return ToolResult(success=False, error=result.get("error", "Unknown error from companion."))
+                return ToolResult(
+                    success=False, error=result.get("error", "Unknown error from companion.")
+                )
         except Exception as e:
             logger.error("mobile_tools.scroll_failed", error=str(e))
             return ToolResult(success=False, error=f"Scroll action failed: {str(e)}")
@@ -154,7 +158,9 @@ class MobileReadScreenTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="mobile_read_screen",
-            description="Read UI elements and text currently visible on the mobile companion app screen.",
+            description=(
+                "Read UI elements and text currently visible on the mobile companion app screen."
+            ),
             category=ToolCategory.SYSTEM,
             parameters=[],
             dangerous=False,
@@ -166,15 +172,17 @@ class MobileReadScreenTool(Tool):
 
         try:
             result = await companion_manager.send_command_and_wait(
-                action="read_screen",
-                params={},
-                target_device="mobile",
-                timeout=20
+                action="read_screen", params={}, target_device="mobile", timeout=20
             )
             if result.get("status") == "success":
-                return ToolResult(success=True, output=result.get("output", "Screen read successfully but no output provided."))
+                return ToolResult(
+                    success=True,
+                    output=result.get("output", "Screen read successfully but no output provided."),
+                )
             else:
-                return ToolResult(success=False, error=result.get("error", "Unknown error from companion."))
+                return ToolResult(
+                    success=False, error=result.get("error", "Unknown error from companion.")
+                )
         except Exception as e:
             logger.error("mobile_tools.read_screen_failed", error=str(e))
             return ToolResult(success=False, error=f"Read screen action failed: {str(e)}")
@@ -199,15 +207,14 @@ class MobileLocationTool(Tool):
 
         try:
             result = await companion_manager.send_command_and_wait(
-                action="get_location",
-                params={},
-                target_device="mobile",
-                timeout=15
+                action="get_location", params={}, target_device="mobile", timeout=15
             )
             if result.get("status") == "success":
                 return ToolResult(success=True, output=result.get("output", "Location retrieved."))
             else:
-                return ToolResult(success=False, error=result.get("error", "Unknown error from companion."))
+                return ToolResult(
+                    success=False, error=result.get("error", "Unknown error from companion.")
+                )
         except Exception as e:
             logger.error("mobile_tools.location_failed", error=str(e))
             return ToolResult(success=False, error=f"Location action failed: {str(e)}")
@@ -220,7 +227,9 @@ class MobileBatteryTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="mobile_get_battery",
-            description="Retrieve the battery level and charging status from the mobile companion app.",
+            description=(
+                "Retrieve the battery level and charging status from the mobile companion app."
+            ),
             category=ToolCategory.SYSTEM,
             parameters=[],
             dangerous=False,
@@ -232,15 +241,14 @@ class MobileBatteryTool(Tool):
 
         try:
             result = await companion_manager.send_command_and_wait(
-                action="get_battery",
-                params={},
-                target_device="mobile",
-                timeout=10
+                action="get_battery", params={}, target_device="mobile", timeout=10
             )
             if result.get("status") == "success":
                 return ToolResult(success=True, output=result.get("output", "Battery retrieved."))
             else:
-                return ToolResult(success=False, error=result.get("error", "Unknown error from companion."))
+                return ToolResult(
+                    success=False, error=result.get("error", "Unknown error from companion.")
+                )
         except Exception as e:
             logger.error("mobile_tools.battery_failed", error=str(e))
             return ToolResult(success=False, error=f"Battery action failed: {str(e)}")
@@ -286,12 +294,14 @@ class MobileSendSMSTool(Tool):
                 action="send_sms",
                 params={"number": number, "message": message},
                 target_device="mobile",
-                timeout=15
+                timeout=15,
             )
             if result.get("status") == "success":
                 return ToolResult(success=True, output=f"Successfully sent SMS to {number}.")
             else:
-                return ToolResult(success=False, error=result.get("error", "Unknown error from companion."))
+                return ToolResult(
+                    success=False, error=result.get("error", "Unknown error from companion.")
+                )
         except Exception as e:
             logger.error("mobile_tools.sms_failed", error=str(e))
             return ToolResult(success=False, error=f"SMS action failed: {str(e)}")
@@ -327,15 +337,14 @@ class MobileMakeCallTool(Tool):
 
         try:
             result = await companion_manager.send_command_and_wait(
-                action="make_call",
-                params={"number": number},
-                target_device="mobile",
-                timeout=15
+                action="make_call", params={"number": number}, target_device="mobile", timeout=15
             )
             if result.get("status") == "success":
                 return ToolResult(success=True, output=f"Successfully initiated call to {number}.")
             else:
-                return ToolResult(success=False, error=result.get("error", "Unknown error from companion."))
+                return ToolResult(
+                    success=False, error=result.get("error", "Unknown error from companion.")
+                )
         except Exception as e:
             logger.error("mobile_tools.call_failed", error=str(e))
             return ToolResult(success=False, error=f"Call action failed: {str(e)}")
@@ -381,12 +390,14 @@ class MobileNotificationTool(Tool):
                 action="show_notification",
                 params={"title": title, "message": message},
                 target_device="mobile",
-                timeout=10
+                timeout=10,
             )
             if result.get("status") == "success":
                 return ToolResult(success=True, output="Successfully showed notification.")
             else:
-                return ToolResult(success=False, error=result.get("error", "Unknown error from companion."))
+                return ToolResult(
+                    success=False, error=result.get("error", "Unknown error from companion.")
+                )
         except Exception as e:
             logger.error("mobile_tools.notification_failed", error=str(e))
             return ToolResult(success=False, error=f"Notification action failed: {str(e)}")

@@ -98,13 +98,17 @@ async def authorized_plan(plan_id: str, principal: AuthPrincipal) -> ExecutionPl
 
 @router.post("/plans")
 async def create_plan(
-    body: CreatePlanRequest, request: Request,
+    body: CreatePlanRequest,
+    request: Request,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     brain = get_brain()
     plan = await brain._planner.create_plan(
-        body.goal, user_id=principal.user_id, organization_id=principal.organization_id,
-        correlation_id=request.state.correlation_id, metadata={"runtime": True, "channel": "web"},
+        body.goal,
+        user_id=principal.user_id,
+        organization_id=principal.organization_id,
+        correlation_id=request.state.correlation_id,
+        metadata={"runtime": True, "channel": "web"},
         allowed_tools={tool.name for tool in brain.tools.list_all()},
     )
     await brain._orchestrator.event(plan, "planner.plan_created", "plan:1", steps=len(plan.steps))
@@ -151,7 +155,9 @@ async def create_tool_plan(
 
 @router.get("/plans")
 async def get_plans(limit: int = 50, principal: AuthPrincipal = Depends(get_current_principal)):
-    items = await list_plans(user_id=principal.user_id, organization_id=principal.organization_id, limit=limit)
+    items = await list_plans(
+        user_id=principal.user_id, organization_id=principal.organization_id, limit=limit
+    )
     return {"count": len(items), "plans": items}
 
 
@@ -162,7 +168,9 @@ async def get_plan(plan_id: str, principal: AuthPrincipal = Depends(get_current_
 
 @router.put("/plans/{plan_id}")
 async def edit_plan(
-    plan_id: str, body: EditPlanRequest, principal: AuthPrincipal = Depends(get_current_principal),
+    plan_id: str,
+    body: EditPlanRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
 ):
     brain = get_brain()
     plan = await authorized_plan(plan_id, principal)
@@ -182,8 +190,15 @@ async def edit_plan(
                     raise HTTPException(422, "Unknown or disabled tool")
                 item.tool_params = tool.metadata.validate_params(item.tool_params)
         plan.steps = [
-            PlanStep(s.id, s.description, s.tool_name, s.tool_params, depends_on=s.depends_on,
-                     agent_id=s.agent_id, expected_output=s.expected_output)
+            PlanStep(
+                s.id,
+                s.description,
+                s.tool_name,
+                s.tool_params,
+                depends_on=s.depends_on,
+                agent_id=s.agent_id,
+                expected_output=s.expected_output,
+            )
             for s in body.steps
         ]
         if not 1 <= len(plan.steps) <= MAX_PLAN_STEPS:
@@ -191,7 +206,11 @@ async def edit_plan(
         for step in plan.steps:
             if step.tool_name and step.tool_name not in brain.tools:
                 raise ValueError(f"Unknown tool {step.tool_name}")
-            if not step.tool_name and step.agent_id != "master_orchestrator" and not team_registry.get_agent(step.agent_id):
+            if (
+                not step.tool_name
+                and step.agent_id != "master_orchestrator"
+                and not team_registry.get_agent(step.agent_id)
+            ):
                 raise ValueError(f"Unknown capability {step.agent_id}")
         plan.goal = body.goal or plan.goal
         if body.reasoning is not None:
@@ -200,7 +219,9 @@ async def edit_plan(
         plan.validate_dag()
         brain._planner._annotate_risks(plan)
         await save_plan(plan)
-        await brain._orchestrator.event(plan, "workflow.replanned", f"edit:{plan.version}", version=plan.version)
+        await brain._orchestrator.event(
+            plan, "workflow.replanned", f"edit:{plan.version}", version=plan.version
+        )
         return plan.to_dict()
     except WorkflowBusy as exc:
         raise HTTPException(409, str(exc)) from exc
@@ -214,7 +235,8 @@ async def edit_plan(
 @router.post("/plans/{plan_id}/execute")
 @router.post("/plans/{plan_id}/resume")
 async def execute_plan_route(
-    plan_id: str, body: ExecutePlanRequest | None = None,
+    plan_id: str,
+    body: ExecutePlanRequest | None = None,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     plan = await authorized_plan(plan_id, principal)
@@ -239,7 +261,9 @@ async def pause_plan_route(plan_id: str, principal: AuthPrincipal = Depends(get_
 
 @router.post("/workflows/{plan_id}/cancel")
 @router.post("/plans/{plan_id}/cancel")
-async def cancel_plan_route(plan_id: str, principal: AuthPrincipal = Depends(get_current_principal)):
+async def cancel_plan_route(
+    plan_id: str, principal: AuthPrincipal = Depends(get_current_principal)
+):
     plan = await authorized_plan(plan_id, principal)
     brain = get_brain()
     await brain._orchestrator.cancel(plan)
@@ -254,8 +278,10 @@ async def rerun_plan_route(plan_id: str, principal: AuthPrincipal = Depends(get_
     original = await authorized_plan(plan_id, principal)
     brain = get_brain()
     plan = ExecutionPlan(
-        goal=original.goal, reasoning=original.reasoning,
-        user_id=principal.user_id, organization_id=principal.organization_id,
+        goal=original.goal,
+        reasoning=original.reasoning,
+        user_id=principal.user_id,
+        organization_id=principal.organization_id,
         correlation_id=secrets.token_hex(12),
         metadata={
             "runtime": True,
@@ -263,8 +289,15 @@ async def rerun_plan_route(plan_id: str, principal: AuthPrincipal = Depends(get_
             "explicit_tools": original.metadata.get("explicit_tools", False),
         },
         steps=[
-            PlanStep(s.id, s.description, s.tool_name, s.tool_params, depends_on=s.depends_on,
-                     agent_id=s.agent_id, expected_output=s.expected_output)
+            PlanStep(
+                s.id,
+                s.description,
+                s.tool_name,
+                s.tool_params,
+                depends_on=s.depends_on,
+                agent_id=s.agent_id,
+                expected_output=s.expected_output,
+            )
             for s in original.steps
         ],
     )
@@ -275,18 +308,27 @@ async def rerun_plan_route(plan_id: str, principal: AuthPrincipal = Depends(get_
 
 @router.post("/plans/collaborate")
 async def collaborate_route(
-    body: CollaborateRequest, request: Request,
+    body: CollaborateRequest,
+    request: Request,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     specialist = team_registry.get_agent(body.specialist)
     if not specialist or specialist.name == "Reviewer Agent" or not body.goal.strip():
         raise HTTPException(422, "Choose a worker separate from the reviewer and provide a goal")
     result = await get_brain().run_specialist(
-        (body.goal + "\n" + body.context).strip(), body.specialist, principal,
-        request.state.correlation_id, review=True, max_review_turns=body.max_review_turns,
+        (body.goal + "\n" + body.context).strip(),
+        body.specialist,
+        principal,
+        request.state.correlation_id,
+        review=True,
+        max_review_turns=body.max_review_turns,
     )
-    return {"final_output": result.content, "status": (result.plan or {}).get("status", "completed"),
-            "plan_id": (result.plan or {}).get("id"), "plan": result.plan}
+    return {
+        "final_output": result.content,
+        "status": (result.plan or {}).get("status", "completed"),
+        "plan_id": (result.plan or {}).get("id"),
+        "plan": result.plan,
+    }
 
 
 @router.get("/workflows")
@@ -299,46 +341,82 @@ async def list_workflows(principal: AuthPrincipal = Depends(get_current_principa
 async def workflow_stats(principal: AuthPrincipal = Depends(get_current_principal)):
     data = await list_workflows(principal)
     plans = data["workflows"]
-    return {"total": len(plans), **{
-        status: sum(p["status"] == status for p in plans)
-        for status in ("completed", "running", "awaiting_approval", "failed")
-    }}
+    return {
+        "total": len(plans),
+        **{
+            status: sum(p["status"] == status for p in plans)
+            for status in ("completed", "running", "awaiting_approval", "failed")
+        },
+    }
 
 
 @router.post("/workflows/{plan_id}/approve")
 async def approve_workflow(plan_id: str, principal: AuthPrincipal = Depends(get_current_principal)):
     plan = await authorized_plan(plan_id, principal)
-    pending = [s.approval_id for s in plan.steps if s.status.value == "awaiting_approval" and s.approval_id]
+    pending = [
+        s.approval_id for s in plan.steps if s.status.value == "awaiting_approval" and s.approval_id
+    ]
     if len(pending) != 1:
         raise HTTPException(409, "Select the specific action to approve")
     await authorize_decision(pending[0], principal)
     try:
-        await approval_service.decide(pending[0], decider_user_id=principal.user_id,
-                                      decider_role=principal.role, approve=True)
+        await approval_service.decide(
+            pending[0], decider_user_id=principal.user_id, decider_role=principal.role, approve=True
+        )
     except (ValueError, PermissionError) as exc:
         raise HTTPException(409, str(exc)) from exc
     return await execute_plan_route(plan_id, principal=principal)
 
 
 @router.get("/plans/{plan_id}/trace")
-async def workflow_trace(plan_id: str, after: int = 0, principal: AuthPrincipal = Depends(get_current_principal)):
+async def workflow_trace(
+    plan_id: str, after: int = 0, principal: AuthPrincipal = Depends(get_current_principal)
+):
     plan = await authorized_plan(plan_id, principal)
     async with core.AsyncSessionLocal() as db:
-        events = (await db.scalars(select(WorkflowEvent).where(
-            WorkflowEvent.workflow_id == plan_id, WorkflowEvent.id > after,
-        ).order_by(WorkflowEvent.id).limit(180))).all()
-        handoffs = (await db.scalars(select(AgentHandoffRecord).where(
-            AgentHandoffRecord.plan_id == plan_id,
-        ).order_by(AgentHandoffRecord.created_at).limit(90))).all()
-        calls = (await db.scalars(select(ToolCallRecord).where(ToolCallRecord.plan_id == plan_id)
-                                  .order_by(ToolCallRecord.created_at).limit(200))).all()
+        events = (
+            await db.scalars(
+                select(WorkflowEvent)
+                .where(
+                    WorkflowEvent.workflow_id == plan_id,
+                    WorkflowEvent.id > after,
+                )
+                .order_by(WorkflowEvent.id)
+                .limit(180)
+            )
+        ).all()
+        handoffs = (
+            await db.scalars(
+                select(AgentHandoffRecord)
+                .where(
+                    AgentHandoffRecord.plan_id == plan_id,
+                )
+                .order_by(AgentHandoffRecord.created_at)
+                .limit(90)
+            )
+        ).all()
+        calls = (
+            await db.scalars(
+                select(ToolCallRecord)
+                .where(ToolCallRecord.plan_id == plan_id)
+                .order_by(ToolCallRecord.created_at)
+                .limit(200)
+            )
+        ).all()
     return {
         "plan": plan.to_dict(),
         "events": [{"id": e.id, "type": e.type, "data": e.payload} for e in events],
         "artifacts": [{"id": h.id, "status": h.status, **h.artifact} for h in handoffs],
         "tool_calls": [
-            {"id": call.id, "tool": call.tool_name, "task_id": call.step_id, "status": call.status,
-             "parameters": call.redacted_args, "result": call.output_summary, "error": call.error}
+            {
+                "id": call.id,
+                "tool": call.tool_name,
+                "task_id": call.step_id,
+                "status": call.status,
+                "parameters": call.redacted_args,
+                "result": call.output_summary,
+                "error": call.error,
+            }
             for call in calls
         ],
     }
@@ -346,7 +424,9 @@ async def workflow_trace(plan_id: str, after: int = 0, principal: AuthPrincipal 
 
 @router.post("/plans/{plan_id}/artifacts/{artifact_id}/remember")
 async def remember_artifact(
-    plan_id: str, artifact_id: str, principal: AuthPrincipal = Depends(get_current_principal),
+    plan_id: str,
+    artifact_id: str,
+    principal: AuthPrincipal = Depends(get_current_principal),
 ):
     plan = await authorized_plan(plan_id, principal)
     async with core.AsyncSessionLocal() as db:
@@ -359,14 +439,23 @@ async def remember_artifact(
     brain = get_brain()
     try:
         ids = await brain.memory.store(
-            output[:4000], memory_type=MemoryType.SEMANTIC,
-            user_id=principal.user_id, organization_id=principal.organization_id,
-            metadata={"workflow_id": plan_id, "artifact_id": artifact_id,
-                      "confirmed_by": principal.user_id, "source_agent": artifact.from_agent},
-            source_trust="user_confirmed_artifact", chunk=False,
+            output[:4000],
+            memory_type=MemoryType.SEMANTIC,
+            user_id=principal.user_id,
+            organization_id=principal.organization_id,
+            metadata={
+                "workflow_id": plan_id,
+                "artifact_id": artifact_id,
+                "confirmed_by": principal.user_id,
+                "source_agent": artifact.from_agent,
+            },
+            source_trust="user_confirmed_artifact",
+            chunk=False,
         )
     except PermissionError as exc:
         raise HTTPException(422, str(exc)) from exc
     if ids:
-        await brain._orchestrator.event(plan, "memory.updated", f"memory:{artifact_id}", memory_ids=ids)
+        await brain._orchestrator.event(
+            plan, "memory.updated", f"memory:{artifact_id}", memory_ids=ids
+        )
     return {"memory_ids": ids}

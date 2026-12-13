@@ -36,9 +36,9 @@ class GroqProvider(AIProvider):
     def __init__(self) -> None:
         super().__init__()
         cfg = get_settings().groq
-        self._key_rotator = APIKeyRotator(cfg.api_keys.strip('"\''), cfg.api_key.strip('"\''))
+        self._key_rotator = APIKeyRotator(cfg.api_keys.strip("\"'"), cfg.api_key.strip("\"'"))
         self._base_url = cfg.base_url.rstrip("/")
-        self._default_model = cfg.model.strip('"\'')
+        self._default_model = cfg.model.strip("\"'")
         self._timeout = cfg.timeout
         self._max_retries = cfg.max_retries
 
@@ -104,7 +104,12 @@ class GroqProvider(AIProvider):
 
                 choice = choices[0]
                 message = choice.get("message", {})
-                content = message.get("content") or message.get("reasoning") or message.get("reasoning_content") or ""
+                content = (
+                    message.get("content")
+                    or message.get("reasoning")
+                    or message.get("reasoning_content")
+                    or ""
+                )
                 elapsed = self._timer() - start
 
                 return ChatResponse(
@@ -120,7 +125,9 @@ class GroqProvider(AIProvider):
 
             except (httpx.HTTPStatusError, httpx.ConnectError, httpx.TimeoutException) as exc:
                 last_error = exc
-                status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                status = (
+                    exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                )
                 if status == 429:
                     cooldown = self.handle_rate_limit(exc.response, key_rotator=self._key_rotator)
                     logger.warning(
@@ -156,9 +163,7 @@ class GroqProvider(AIProvider):
                 if attempt == total_attempts:
                     break
 
-        raise ConnectionError(
-            f"Groq chat failed after {attempt} attempts: {last_error}"
-        )
+        raise ConnectionError(f"Groq chat failed after {attempt} attempts: {last_error}")
 
     # -- Chat (streaming) ---------------------------------------------------
 

@@ -29,13 +29,29 @@ class SheetsReadRangeTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="sheets_read_range",
-            description="Read a range of cells from a Google Spreadsheet. Returns the data as a formatted table.",
+            description=(
+                "Read a range of cells from a Google Spreadsheet. Returns the data as a "
+                "formatted table."
+            ),
             category=ToolCategory.CUSTOM,
             dangerous=False,
             parameters=[
-                ToolParameter(name="spreadsheet_id", type="string", description="The spreadsheet ID (from the URL)"),
-                ToolParameter(name="range", type="string", description="Cell range in A1 notation (e.g., 'Sheet1!A1:D10', 'A1:Z100')"),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="spreadsheet_id",
+                    type="string",
+                    description="The spreadsheet ID (from the URL)",
+                ),
+                ToolParameter(
+                    name="range",
+                    type="string",
+                    description="Cell range in A1 notation (e.g., 'Sheet1!A1:D10', 'A1:Z100')",
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -54,7 +70,9 @@ class SheetsReadRangeTool(Tool):
             async with client:
                 resp = await client.get(f"{SHEETS_BASE}/{spreadsheet_id}/values/{cell_range}")
                 if resp.status_code != 200:
-                    return ToolResult(success=False, error=f"Sheets API error: {resp.status_code} — {resp.text}")
+                    return ToolResult(
+                        success=False, error=f"Sheets API error: {resp.status_code} — {resp.text}"
+                    )
 
                 data = resp.json()
                 values = data.get("values", [])
@@ -87,10 +105,25 @@ class SheetsWriteRangeTool(Tool):
             category=ToolCategory.CUSTOM,
             dangerous=True,
             parameters=[
-                ToolParameter(name="spreadsheet_id", type="string", description="The spreadsheet ID"),
-                ToolParameter(name="range", type="string", description="Cell range in A1 notation (e.g., 'Sheet1!A1')"),
-                ToolParameter(name="values", type="string", description="JSON array of arrays, e.g., '[[\"Name\",\"Age\"],[\"Alice\",30]]'"),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="spreadsheet_id", type="string", description="The spreadsheet ID"
+                ),
+                ToolParameter(
+                    name="range",
+                    type="string",
+                    description="Cell range in A1 notation (e.g., 'Sheet1!A1')",
+                ),
+                ToolParameter(
+                    name="values",
+                    type="string",
+                    description='JSON array of arrays, e.g., \'[["Name","Age"],["Alice",30]]\'',
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -99,7 +132,9 @@ class SheetsWriteRangeTool(Tool):
         cell_range = kwargs.get("range")
         values_str = kwargs.get("values")
         if not all([spreadsheet_id, cell_range, values_str]):
-            return ToolResult(success=False, error="'spreadsheet_id', 'range', and 'values' are required.")
+            return ToolResult(
+                success=False, error="'spreadsheet_id', 'range', and 'values' are required."
+            )
 
         try:
             values = json.loads(values_str)
@@ -119,12 +154,17 @@ class SheetsWriteRangeTool(Tool):
                     json={"values": values},
                 )
                 if resp.status_code != 200:
-                    return ToolResult(success=False, error=f"Write failed: {resp.status_code} — {resp.text}")
+                    return ToolResult(
+                        success=False, error=f"Write failed: {resp.status_code} — {resp.text}"
+                    )
 
                 data = resp.json()
                 return ToolResult(
                     success=True,
-                    output=f"✅ Wrote {data.get('updatedRows', 0)} row(s) × {data.get('updatedColumns', 0)} column(s) to {cell_range}.",
+                    output=(
+                        f"✅ Wrote {data.get('updatedRows', 0)} row(s) × "
+                        f"{data.get('updatedColumns', 0)} column(s) to {cell_range}."
+                    ),
                     metadata=data,
                 )
         finally:
@@ -141,8 +181,19 @@ class SheetsCreateTool(Tool):
             dangerous=False,
             parameters=[
                 ToolParameter(name="title", type="string", description="Spreadsheet title"),
-                ToolParameter(name="sheet_names", type="string", description="Comma-separated sheet (tab) names (optional)", required=False, default="Sheet1"),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="sheet_names",
+                    type="string",
+                    description="Comma-separated sheet (tab) names (optional)",
+                    required=False,
+                    default="Sheet1",
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -190,8 +241,15 @@ class SheetsListSheetsTool(Tool):
             category=ToolCategory.CUSTOM,
             dangerous=False,
             parameters=[
-                ToolParameter(name="spreadsheet_id", type="string", description="The spreadsheet ID"),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="spreadsheet_id", type="string", description="The spreadsheet ID"
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -221,7 +279,11 @@ class SheetsListSheetsTool(Tool):
                 output = f"📊 **{title}** — {len(sheets)} sheet(s):\n"
                 for s in sheets:
                     props = s.get("properties", {})
-                    output += f"  - {props.get('title', '?')} (ID: {props.get('sheetId', '?')}, {props.get('gridProperties', {}).get('rowCount', '?')} rows × {props.get('gridProperties', {}).get('columnCount', '?')} cols)\n"
+                    output += (
+                        f"  - {props.get('title', '?')} (ID: {props.get('sheetId', '?')}, "
+                        f"{props.get('gridProperties', {}).get('rowCount', '?')} rows × "
+                        f"{props.get('gridProperties', {}).get('columnCount', '?')} cols)\n"
+                    )
 
                 return ToolResult(success=True, output=output, metadata=data)
         finally:
@@ -237,10 +299,23 @@ class SheetsAppendRowTool(Tool):
             category=ToolCategory.CUSTOM,
             dangerous=True,
             parameters=[
-                ToolParameter(name="spreadsheet_id", type="string", description="The spreadsheet ID"),
-                ToolParameter(name="range", type="string", description="Sheet name or range (e.g., 'Sheet1')"),
-                ToolParameter(name="values", type="string", description="JSON array for the row, e.g., '[\"Alice\", 30, \"Engineer\"]'"),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="spreadsheet_id", type="string", description="The spreadsheet ID"
+                ),
+                ToolParameter(
+                    name="range", type="string", description="Sheet name or range (e.g., 'Sheet1')"
+                ),
+                ToolParameter(
+                    name="values",
+                    type="string",
+                    description='JSON array for the row, e.g., \'["Alice", 30, "Engineer"]\'',
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -249,7 +324,9 @@ class SheetsAppendRowTool(Tool):
         cell_range = kwargs.get("range")
         values_str = kwargs.get("values")
         if not all([spreadsheet_id, cell_range, values_str]):
-            return ToolResult(success=False, error="'spreadsheet_id', 'range', and 'values' are required.")
+            return ToolResult(
+                success=False, error="'spreadsheet_id', 'range', and 'values' are required."
+            )
 
         try:
             row = json.loads(values_str)
@@ -271,9 +348,13 @@ class SheetsAppendRowTool(Tool):
                     json={"values": [row]},
                 )
                 if resp.status_code != 200:
-                    return ToolResult(success=False, error=f"Append failed: {resp.status_code} — {resp.text}")
+                    return ToolResult(
+                        success=False, error=f"Append failed: {resp.status_code} — {resp.text}"
+                    )
 
                 data = resp.json()
-                return ToolResult(success=True, output=f"✅ Row appended to {cell_range}.", metadata=data)
+                return ToolResult(
+                    success=True, output=f"✅ Row appended to {cell_range}.", metadata=data
+                )
         finally:
             await db.close()

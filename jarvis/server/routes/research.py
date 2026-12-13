@@ -32,7 +32,9 @@ class ResearchQueryRequest(BaseModel):
 def _get_engine() -> ResearchEngine:
     try:
         brain = get_brain()
-        return ResearchEngine(router=getattr(brain, "_router", None), memory=getattr(brain, "_memory", None))
+        return ResearchEngine(
+            router=getattr(brain, "_router", None), memory=getattr(brain, "_memory", None)
+        )
     except Exception:
         return ResearchEngine()
 
@@ -47,10 +49,16 @@ async def run_research(
     if body.include_graph:
         await workspace_owner(principal)
         registry = getattr(get_brain(), "_graph_registry", None)
-        if not body.project_id or not registry or not (graph := registry.get_graph(body.project_id)):
+        if (
+            not body.project_id
+            or not registry
+            or not (graph := registry.get_graph(body.project_id))
+        ):
             raise HTTPException(404, "Graph project not found")
     if body.follow_up_session_id and not await engine.get_session(
-        body.follow_up_session_id, user_id=principal.user_id, organization_id=principal.organization_id,
+        body.follow_up_session_id,
+        user_id=principal.user_id,
+        organization_id=principal.organization_id,
     ):
         raise HTTPException(404, "Research session not found")
     return await engine.deep_research(
@@ -58,7 +66,8 @@ async def run_research(
         documents=[d.model_dump() for d in body.documents],
         enable_web=body.enable_web,
         enable_synthesis=body.enable_synthesis,
-        project_id=body.project_id, graph=graph,
+        project_id=body.project_id,
+        graph=graph,
         user_id=principal.user_id,
         organization_id=principal.organization_id,
         follow_up_session_id=body.follow_up_session_id,
@@ -71,7 +80,9 @@ async def list_research_sessions(
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     engine = _get_engine()
-    sessions = await engine.list_sessions(user_id=principal.user_id, organization_id=principal.organization_id, limit=limit)
+    sessions = await engine.list_sessions(
+        user_id=principal.user_id, organization_id=principal.organization_id, limit=limit
+    )
     return {"count": len(sessions), "sessions": sessions}
 
 
@@ -82,7 +93,9 @@ async def get_research_session(
 ):
     engine = _get_engine()
     data = await engine.get_session(
-        session_id, user_id=principal.user_id, organization_id=principal.organization_id,
+        session_id,
+        user_id=principal.user_id,
+        organization_id=principal.organization_id,
     )
     if data is None:
         raise HTTPException(status_code=404, detail="Research session not found")
@@ -96,7 +109,9 @@ async def export_research_markdown(
 ):
     engine = _get_engine()
     data = await engine.get_session(
-        session_id, user_id=principal.user_id, organization_id=principal.organization_id,
+        session_id,
+        user_id=principal.user_id,
+        organization_id=principal.organization_id,
     )
     if data is None:
         raise HTTPException(status_code=404, detail="Research session not found")
@@ -176,8 +191,8 @@ async def universal_personal_search(
 ):
     """Search authorized personal memory, past research sessions, and workspace code."""
     from jarvis.config.settings import get_settings
-    from jarvis.security.files import allowed_file_path
     from jarvis.engineering.coding_engine import CodingEngine
+    from jarvis.security.files import allowed_file_path
 
     engine = _get_engine()
     mem_hits = []
@@ -190,18 +205,33 @@ async def universal_personal_search(
             organization_id=principal.organization_id,
             strict_scope=True,
         )
-        mem_hits = [{"id": r.entry.id, "content": r.entry.content[:300], "score": r.score, "category": r.entry.category} for r in res]
+        mem_hits = [
+            {
+                "id": r.entry.id,
+                "content": r.entry.content[:300],
+                "score": r.score,
+                "category": r.entry.category,
+            }
+            for r in res
+        ]
 
-    sessions = await engine.list_sessions(user_id=principal.user_id, organization_id=principal.organization_id, limit=30)
+    sessions = await engine.list_sessions(
+        user_id=principal.user_id, organization_id=principal.organization_id, limit=30
+    )
     q_low = body.query.lower()
     session_hits = [s for s in sessions if q_low in str(s.get("query", "")).lower()][:8]
 
     code_hits = []
     if (
-        principal.user_id == 1 and principal.is_admin and not principal.device_id
-        and get_settings().server.deployment_profile != "public_demo" and not body.project_id
+        principal.user_id == 1
+        and principal.is_admin
+        and not principal.device_id
+        and get_settings().server.deployment_profile != "public_demo"
+        and not body.project_id
     ):
-        code_hits = CodingEngine(allowed_file_path(".")).search_code_evidence(body.query, max_hits=10)
+        code_hits = CodingEngine(allowed_file_path(".")).search_code_evidence(
+            body.query, max_hits=10
+        )
     if body.project_id:
         # Historical research sessions have no project column.
         session_hits = []

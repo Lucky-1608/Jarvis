@@ -17,7 +17,7 @@ logger = structlog.get_logger(__name__)
 class BackgroundAgent:
     """
     Base class for background polling/monitoring agents.
-    
+
     Subclasses must implement `run_loop()`.
     """
 
@@ -62,7 +62,9 @@ class BackgroundAgent:
         """
         raise NotImplementedError
 
-    async def notify_hud(self, title: str, message: str, level: str = "info", data: dict[str, Any] | None = None) -> None:
+    async def notify_hud(
+        self, title: str, message: str, level: str = "info", data: dict[str, Any] | None = None
+    ) -> None:
         """
         Emit a notification event intended for the HUD.
         """
@@ -74,9 +76,11 @@ class BackgroundAgent:
         if data:
             payload["data"] = data
 
-        await self._bus.publish(Event(
-            type="hud.notification",
-            data=payload,
-            source=self.name,
-        ))
+        await self._bus.publish(
+            Event(
+                type="hud.notification",
+                data=payload,
+                source=self.name,
+            )
+        )
         logger.info("background_agent.notified", agent=self.name, title=title)

@@ -44,7 +44,9 @@ async def seed_demo(principal: AuthPrincipal = Depends(require_roles("admin", "m
 
 
 @router.get("/catalog")
-async def search_catalog(query: str = "", principal: AuthPrincipal = Depends(get_current_principal)):
+async def search_catalog(
+    query: str = "", principal: AuthPrincipal = Depends(get_current_principal)
+):
     return await support_service.search_policies_and_products(query)
 
 

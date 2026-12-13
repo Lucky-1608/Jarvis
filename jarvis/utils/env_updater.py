@@ -20,7 +20,9 @@ _FORBIDDEN_RUNTIME_KEYS = {
 }
 
 
-def sanitize_env_pair(key: str, value: str, *, allow_security_keys: bool = False) -> tuple[str, str]:
+def sanitize_env_pair(
+    key: str, value: str, *, allow_security_keys: bool = False
+) -> tuple[str, str]:
     """Validate and sanitize an environment key/value pair against newline injection."""
     clean_key = str(key).strip()
     if not _VALID_KEY_RE.match(clean_key):

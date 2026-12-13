@@ -140,7 +140,10 @@ class ResearchEngine:
                                 "value_a": f"{v1} {unit}",
                                 "source_b": s2.source_id,
                                 "value_b": f"{v2} {unit}",
-                                "summary": f"[{s1.source_id}] reports {v1} {unit}, whereas [{s2.source_id}] reports {v2} {unit}.",
+                                "summary": (
+                                    f"[{s1.source_id}] reports {v1} {unit}, whereas "
+                                    f"[{s2.source_id}] reports {v2} {unit}."
+                                ),
                             }
                         )
                         break
@@ -155,7 +158,10 @@ class ResearchEngine:
                             "source_a": s1.source_id,
                             "source_b": s2.source_id,
                             "shared_terms": sorted(shared)[:5],
-                            "summary": f"[{s1.source_id}] and [{s2.source_id}] express conflicting polarity on {', '.join(sorted(shared)[:4])}.",
+                            "summary": (
+                                f"[{s1.source_id}] and [{s2.source_id}] express conflicting "
+                                f"polarity on {', '.join(sorted(shared)[:4])}."
+                            ),
                         }
                     )
         return contradictions[:10]
@@ -224,14 +230,16 @@ class ResearchEngine:
         # Graph access is opt-in and requires a project authorized by the caller.
         if graph is not None and project_id and graph.is_available():
             for ent in graph.search_entities(topic, limit=3):
-                raw_sources.append(RetrievedEvidence(
-                    source_id="",
-                    source_type="knowledge_graph",
-                    title=f"KG:{project_id}/{ent['label']}",
-                    url_or_ref=f"graphify://{project_id}/{ent['id']}",
-                    excerpt=str(ent)[:600],
-                    relevance_score=float(ent["score"]) / 100.0,
-                ))
+                raw_sources.append(
+                    RetrievedEvidence(
+                        source_id="",
+                        source_type="knowledge_graph",
+                        title=f"KG:{project_id}/{ent['label']}",
+                        url_or_ref=f"graphify://{project_id}/{ent['id']}",
+                        excerpt=str(ent)[:600],
+                        relevance_score=float(ent["score"]) / 100.0,
+                    )
+                )
 
         # 4. Source type D: Live Web Search (SSRF-guarded)
         if enable_web:
@@ -277,7 +285,12 @@ class ResearchEngine:
         contradictions = self.detect_contradictions(ranked)
         claims = self._build_grounded_claims(topic, ranked)
         report_md = await self._render_report(
-            topic, subquestions, ranked, claims, contradictions, enable_synthesis=enable_synthesis,
+            topic,
+            subquestions,
+            ranked,
+            claims,
+            contradictions,
+            enable_synthesis=enable_synthesis,
         )
 
         session_id = f"res_{secrets.token_hex(6)}"
@@ -320,7 +333,8 @@ class ResearchEngine:
             "contradictions": contradictions,
             "report_markdown": report_md,
             "follow_up_suggestions": [
-                f"Compare evidence reliability across {', '.join(source_types) or 'additional sources'}",
+                "Compare evidence reliability across "
+                f"{', '.join(source_types) or 'additional sources'}",
                 f"Investigate unresolved contradictions for '{topic[:60]}'",
             ],
         }
@@ -359,14 +373,16 @@ class ResearchEngine:
         sources: list[RetrievedEvidence],
         claims: list[dict[str, Any]],
         contradictions: list[dict[str, Any]],
-        *, enable_synthesis: bool = True,
+        *,
+        enable_synthesis: bool = True,
     ) -> str:
         # Optional LLM executive synthesis strictly constrained to provided [S1..Sn] IDs
         synthesis = ""
         if enable_synthesis and self._router and sources:
             try:
                 src_block = "\n".join(
-                    f"[{s.source_id}] ({s.source_type}) {s.title} ({s.url_or_ref}): {s.excerpt[:350]}"
+                    f"[{s.source_id}] ({s.source_type}) {s.title} ({s.url_or_ref}): "
+                    f"{s.excerpt[:350]}"
                     for s in sources[:8]
                 )
                 resp = await self._router.chat(
@@ -374,8 +390,10 @@ class ResearchEngine:
                         Message(
                             role="system",
                             content=(
-                                "Write a concise executive synthesis using ONLY the provided sources. "
-                                "Cite every factual claim inline with [S1], [S2], etc. Never fabricate citations. "
+                                "Write a concise executive synthesis using ONLY the "
+                                "provided sources. "
+                                "Cite every factual claim inline with [S1], [S2], etc. "
+                                "Never fabricate citations. "
                                 "Mark unsupported points explicitly as uncertain."
                             ),
                         ),
@@ -391,7 +409,8 @@ class ResearchEngine:
                 # source. Keep the extractive claims and retrieved excerpts intact.
                 citations = [
                     re.findall(r"\[([^\]]+)\]", line)
-                    for line in candidate.splitlines() if line.strip()
+                    for line in candidate.splitlines()
+                    if line.strip()
                 ]
                 if citations and all(ids and set(ids) <= known for ids in citations):
                     synthesis = candidate
@@ -466,7 +485,11 @@ class ResearchEngine:
             ]
 
     async def get_session(
-        self, session_id: str, *, user_id: int | None = None, organization_id: int | None = None,
+        self,
+        session_id: str,
+        *,
+        user_id: int | None = None,
+        organization_id: int | None = None,
     ) -> dict[str, Any] | None:
         async with db_core.AsyncSessionLocal() as db:
             rec = await db.get(ResearchSession, session_id)

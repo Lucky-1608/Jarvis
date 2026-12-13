@@ -360,7 +360,7 @@ class AudioPlayer:
                     )
                     try:
                         stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=30)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         if process.returncode is None:
                             process.kill()
                         await process.communicate()

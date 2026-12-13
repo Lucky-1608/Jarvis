@@ -10,6 +10,7 @@ from jarvis.tools.execution_context import tool_actor
 
 logger = structlog.get_logger(__name__)
 
+
 class CompanionManager:
     """Manages WebSocket connections from local companion apps (Desktop/Mobile)."""
 
@@ -71,8 +72,12 @@ class CompanionManager:
         }
         actor = principal or tool_actor.get() or local_owner_principal()
         for cid, ws in list(self.active_connections.items()):
-            if (target_device is None or self.device_types.get(cid) == target_device) and self._allows(
-                cid, actor, "notifications:receive" if action == "show_notification" else "companion:control"
+            if (
+                target_device is None or self.device_types.get(cid) == target_device
+            ) and self._allows(
+                cid,
+                actor,
+                "notifications:receive" if action == "show_notification" else "companion:control",
             ):
                 try:
                     await ws.send_json(payload)
@@ -90,8 +95,10 @@ class CompanionManager:
         """Send to the newest connection of the intended device type and wait for its reply."""
         actor = tool_actor.get() or local_owner_principal()
         matching = [
-            cid for cid in self.active_connections
-            if self.device_types.get(cid) == target_device and self._allows(cid, actor, "companion:control")
+            cid
+            for cid in self.active_connections
+            if self.device_types.get(cid) == target_device
+            and self._allows(cid, actor, "companion:control")
         ]
         if not matching:
             raise ConnectionError(f"No {target_device} companion is currently connected.")
@@ -108,7 +115,9 @@ class CompanionManager:
                 self.disconnect(connection_id)
                 raise ConnectionError("Companion command delivery is uncertain.") from None
             logger.debug(
-                "companion.command_sent", action=action, task_id=task_id,
+                "companion.command_sent",
+                action=action,
+                task_id=task_id,
                 connection_id=connection_id,
             )
             return await asyncio.wait_for(future, timeout=timeout)
@@ -121,8 +130,11 @@ class CompanionManager:
 
     def _allows(self, connection_id: str, actor: AuthPrincipal, scope: str) -> bool:
         device = self.actors.get(connection_id)
-        return bool(device and (device.user_id, device.organization_id) == (actor.user_id, actor.organization_id)
-                    and (not device.device_id or "*" in device.scopes or scope in device.scopes))
+        return bool(
+            device
+            and (device.user_id, device.organization_id) == (actor.user_id, actor.organization_id)
+            and (not device.device_id or "*" in device.scopes or scope in device.scopes)
+        )
 
     async def handle_response(
         self, connection_id: str, task_id: str, payload: dict[str, Any]

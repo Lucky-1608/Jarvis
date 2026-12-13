@@ -29,7 +29,9 @@ class TwitterSearchTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="twitter_search",
-            description="Search Twitter for tweets matching a query (requires twitter-cli to be installed).",
+            description=(
+                "Search Twitter for tweets matching a query (requires twitter-cli to be installed)."
+            ),
             category=ToolCategory.WEB,
             parameters=[
                 ToolParameter(
@@ -51,19 +53,18 @@ class TwitterSearchTool(Tool):
                 ["twitter-cli", "search", query, "--limit", "5"],
                 capture_output=True,
                 text=True,
-                check=True
+                check=True,
             )
             return ToolResult(
-                success=True,
-                output={
-                    "query": query,
-                    "content": result.stdout.strip()
-                }
+                success=True, output={"query": query, "content": result.stdout.strip()}
             )
         except FileNotFoundError:
             return ToolResult(
                 success=False,
-                error="twitter-cli is not installed. Please install it first (e.g., npm install -g twitter-cli or equivalent)."
+                error=(
+                    "twitter-cli is not installed. Please install it first (e.g., npm "
+                    "install -g twitter-cli or equivalent)."
+                ),
             )
         except subprocess.CalledProcessError as e:
             return ToolResult(success=False, error=f"Twitter search failed: {e.stderr}")
@@ -76,7 +77,9 @@ class RedditSearchTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="reddit_search",
-            description="Search Reddit for posts matching a query (requires rdt-cli to be installed).",
+            description=(
+                "Search Reddit for posts matching a query (requires rdt-cli to be installed)."
+            ),
             category=ToolCategory.WEB,
             parameters=[
                 ToolParameter(
@@ -94,22 +97,14 @@ class RedditSearchTool(Tool):
 
         try:
             result = subprocess.run(
-                ["rdt-cli", "search", query],
-                capture_output=True,
-                text=True,
-                check=True
+                ["rdt-cli", "search", query], capture_output=True, text=True, check=True
             )
             return ToolResult(
-                success=True,
-                output={
-                    "query": query,
-                    "content": result.stdout.strip()
-                }
+                success=True, output={"query": query, "content": result.stdout.strip()}
             )
         except FileNotFoundError:
             return ToolResult(
-                success=False,
-                error="rdt-cli is not installed. Please install it first."
+                success=False, error="rdt-cli is not installed. Please install it first."
             )
         except subprocess.CalledProcessError as e:
             return ToolResult(success=False, error=f"Reddit search failed: {e.stderr}")
@@ -122,7 +117,10 @@ class YouTubeSearchTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="youtube_search",
-            description="Search YouTube for videos matching a query and return titles and descriptions (requires yt-dlp to be installed).",
+            description=(
+                "Search YouTube for videos matching a query and return titles and "
+                "descriptions (requires yt-dlp to be installed)."
+            ),
             category=ToolCategory.WEB,
             parameters=[
                 ToolParameter(
@@ -144,19 +142,17 @@ class YouTubeSearchTool(Tool):
                 ["yt-dlp", search_query, "--get-title", "--get-id"],
                 capture_output=True,
                 text=True,
-                check=True
+                check=True,
             )
             return ToolResult(
-                success=True,
-                output={
-                    "query": query,
-                    "content": result.stdout.strip()
-                }
+                success=True, output={"query": query, "content": result.stdout.strip()}
             )
         except FileNotFoundError:
             return ToolResult(
                 success=False,
-                error="yt-dlp is not installed. Please install it first (e.g., pip install yt-dlp)."
+                error=(
+                    "yt-dlp is not installed. Please install it first (e.g., pip install yt-dlp)."
+                ),
             )
         except subprocess.CalledProcessError as e:
             return ToolResult(success=False, error=f"YouTube search failed: {e.stderr}")

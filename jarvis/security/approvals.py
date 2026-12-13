@@ -139,9 +139,14 @@ class ApprovalService:
             if exp.tzinfo is None:
                 exp = exp.replace(tzinfo=UTC)
             if exp <= now:
-                await db.execute(update(ApprovalRecord).where(
-                    ApprovalRecord.id == approval_id, ApprovalRecord.status == "pending",
-                ).values(status="expired"))
+                await db.execute(
+                    update(ApprovalRecord)
+                    .where(
+                        ApprovalRecord.id == approval_id,
+                        ApprovalRecord.status == "pending",
+                    )
+                    .values(status="expired")
+                )
                 await db.commit()
                 raise ValueError("Approval request has expired")
 
@@ -149,11 +154,14 @@ class ApprovalService:
                 raise ValueError(f"Approval is already in terminal/decided state '{rec.status}'")
 
             decided = await db.execute(
-                update(ApprovalRecord).where(
+                update(ApprovalRecord)
+                .where(
                     ApprovalRecord.id == approval_id,
                     ApprovalRecord.status == "pending",
                     ApprovalRecord.expires_at > now,
-                ).execution_options(synchronize_session="fetch").values(
+                )
+                .execution_options(synchronize_session="fetch")
+                .values(
                     status="approved" if approve else "rejected",
                     decided_by=decider_user_id,
                     decided_at=now,
@@ -179,8 +187,10 @@ class ApprovalService:
                 plan = await load_plan(rec.plan_id)
                 if plan and plan.metadata.get("runtime"):
                     await get_event_bus().publish_workflow(
-                        plan, "approval.granted" if approve else "approval.denied",
-                        f"approval:{rec.id}:decision", {"approval_id": rec.id, "tool": rec.tool_name},
+                        plan,
+                        "approval.granted" if approve else "approval.denied",
+                        f"approval:{rec.id}:decision",
+                        {"approval_id": rec.id, "tool": rec.tool_name},
                     )
             return rec
 
@@ -223,10 +233,14 @@ class ApprovalService:
             if exp.tzinfo is None:
                 exp = exp.replace(tzinfo=UTC)
             if exp <= now:
-                await db.execute(update(ApprovalRecord).where(
-                    ApprovalRecord.id == approval_id,
-                    ApprovalRecord.status.in_(("approved", "pending")),
-                ).values(status="expired"))
+                await db.execute(
+                    update(ApprovalRecord)
+                    .where(
+                        ApprovalRecord.id == approval_id,
+                        ApprovalRecord.status.in_(("approved", "pending")),
+                    )
+                    .values(status="expired")
+                )
                 await db.commit()
                 return False, "Approval has expired"
 
@@ -259,7 +273,8 @@ class ApprovalService:
                     ApprovalRecord.args_sha256 == expected_hash,
                     ApprovalRecord.user_id == actor_user_id,
                     ApprovalRecord.organization_id == organization_id,
-                    ApprovalRecord.plan_id == plan_id, ApprovalRecord.step_id == step_id,
+                    ApprovalRecord.plan_id == plan_id,
+                    ApprovalRecord.step_id == step_id,
                     ApprovalRecord.expires_at > now,
                 )
                 .values(status="consumed", consumed_at=now)

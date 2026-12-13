@@ -11,12 +11,16 @@ import asyncio
 import json
 
 import structlog
-
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
 from jarvis.providers.base import ContextWindowError
-from jarvis.server.auth import AuthPrincipal, authenticate_websocket, credential_active, get_current_principal
+from jarvis.server.auth import (
+    AuthPrincipal,
+    authenticate_websocket,
+    credential_active,
+    get_current_principal,
+)
 from jarvis.server.dependencies import get_brain
 from jarvis.server.routes.reminders import reminder_chat_reply
 
@@ -28,7 +32,9 @@ logger = structlog.get_logger(__name__)
 # Request / Response models
 # ---------------------------------------------------------------------------
 class ChatRequest(BaseModel):
-    message: str = Field(..., min_length=1, max_length=12_000_000, description="User message to Jarvis")
+    message: str = Field(
+        ..., min_length=1, max_length=12_000_000, description="User message to Jarvis"
+    )
     stream: bool = Field(False, description="Whether to stream the response")
     channel: str = Field("web", pattern="^(web|voice|desktop|mobile|telegram|whatsapp)$")
     review_plan: bool = False
@@ -47,13 +53,18 @@ class ChatResponse(BaseModel):
 # REST endpoint
 # ---------------------------------------------------------------------------
 @router.post("/chat", response_model=ChatResponse)
-async def chat(request: ChatRequest, connection: Request,
-               principal: AuthPrincipal = Depends(get_current_principal)):
+async def chat(
+    request: ChatRequest,
+    connection: Request,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
     """Send a message to Jarvis and receive a response."""
     brain = get_brain()
     try:
         result = await brain.process(
-            request.message, principal=principal, channel=request.channel,
+            request.message,
+            principal=principal,
+            channel=request.channel,
             correlation_id=getattr(connection.state, "correlation_id", None),
             deterministic_reply=lambda: reminder_chat_reply(connection, request.message),
             review_plan=request.review_plan,
@@ -74,12 +85,18 @@ async def chat(request: ChatRequest, connection: Request,
         if "rate" in error_str or "cooldown" in error_str or "429" in error_str:
             raise HTTPException(
                 status_code=429,
-                detail="All AI providers are currently rate-limited. Please wait a moment and try again.",
+                detail=(
+                    "All AI providers are currently rate-limited. Please wait a moment and "
+                    "try again."
+                ),
             )
         elif "timeout" in error_str:
             raise HTTPException(
                 status_code=504,
-                detail="AI provider request timed out. The service may be overloaded — please try again.",
+                detail=(
+                    "AI provider request timed out. The service may be overloaded — please "
+                    "try again."
+                ),
             )
         else:
             raise HTTPException(
@@ -99,13 +116,20 @@ async def chat(request: ChatRequest, connection: Request,
         )
     except Exception as e:
         error_str = str(e).lower()
-        if "api" in error_str and ("key" in error_str or "auth" in error_str or "401" in error_str or "403" in error_str):
+        if "api" in error_str and (
+            "key" in error_str or "auth" in error_str or "401" in error_str or "403" in error_str
+        ):
             raise HTTPException(
                 status_code=401,
-                detail="AI provider authentication failed. Please check your API key in the .env file.",
+                detail=(
+                    "AI provider authentication failed. Please check your API key in the .env file."
+                ),
             )
-        logger.error("chat.failed", correlation_id=getattr(connection.state, "correlation_id", None),
-                     error_type=type(e).__name__)
+        logger.error(
+            "chat.failed",
+            correlation_id=getattr(connection.state, "correlation_id", None),
+            error_type=type(e).__name__,
+        )
         raise HTTPException(
             status_code=500,
             detail="JARVIS could not complete this request.",
@@ -139,7 +163,9 @@ async def chat_stream(ws: WebSocket):
                 await ws.send_json({"error": "Provide a message within the input size limit"})
                 continue
             async for chunk in get_brain().process_stream(
-                message, principal=ws.state.principal, channel="web",
+                message,
+                principal=ws.state.principal,
+                channel="web",
                 deterministic_reply=lambda: reminder_chat_reply(ws, message),
             ):
                 if not await credential_active(ws.state.principal, ws.url.path):

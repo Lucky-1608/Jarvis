@@ -64,7 +64,7 @@ oauth.register(
 async def get_google_auth_url(request: Request, redirect_uri: str):
     """Generates the Google OAuth authorization URL."""
     return await oauth.google.authorize_redirect(
-        request, 
+        request,
         redirect_uri,
         access_type='offline',
         prompt='consent'

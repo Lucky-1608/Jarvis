@@ -178,18 +178,24 @@ class MultiAgentOrchestrator:
                 to_agent=specialist_name,
                 turn_number=1,
                 task_summary=f"Decomposed goal into {len(plan.steps)} step(s)",
-                artifact={"reasoning": plan.reasoning, "steps": [s.description for s in plan.steps]},
+                artifact={
+                    "reasoning": plan.reasoning,
+                    "steps": [s.description for s in plan.steps],
+                },
             )
         )
 
         # 2. Resolve specialist worker
         agent_cls = team_registry.get_agent(specialist_name)
-        specialist: SubAgent = agent_cls(router=self._router) if agent_cls else SubAgent(name=specialist_name, router=self._router)
+        specialist: SubAgent = (
+            agent_cls(router=self._router)
+            if agent_cls
+            else SubAgent(name=specialist_name, router=self._router)
+        )
         reviewer = ReviewerAgent(router=self._router)
 
         current_task = (
-            f"Goal: {goal}\n"
-            f"Plan outline: {json.dumps([s.description for s in plan.steps])}"
+            f"Goal: {goal}\nPlan outline: {json.dumps([s.description for s in plan.steps])}"
         )
         if context:
             current_task += f"\nProvided Context:\n{context}"
@@ -248,7 +254,10 @@ class MultiAgentOrchestrator:
                     to_agent=reviewer.name,
                     turn_number=turn,
                     task_summary=f"Draft #{turn} submitted for critique",
-                    artifact={"draft_preview": latest_output[:1000], "tool_calls": worker_res.tool_calls_executed},
+                    artifact={
+                        "draft_preview": latest_output[:1000],
+                        "tool_calls": worker_res.tool_calls_executed,
+                    },
                 )
             )
 
@@ -265,10 +274,16 @@ class MultiAgentOrchestrator:
                     plan_id=plan_id,
                     correlation_id=correlation_id,
                     from_agent=reviewer.name,
-                    to_agent="Verification Agent" if review_approved or turn == bounded_turns else specialist.name,
+                    to_agent="Verification Agent"
+                    if review_approved or turn == bounded_turns
+                    else specialist.name,
                     turn_number=turn,
                     task_summary=critique.get("summary") or f"Review turn {turn}",
-                    artifact={"approved": review_approved, "score": review_score, "issues": critique.get("issues", [])},
+                    artifact={
+                        "approved": review_approved,
+                        "score": review_score,
+                        "issues": critique.get("issues", []),
+                    },
                     critique="; ".join(critique.get("suggestions", [])),
                     status="approved" if review_approved else "revision_requested",
                 )
@@ -297,7 +312,11 @@ class MultiAgentOrchestrator:
         receipt = await TruthSealManager.persist_receipt(
             action_type=f"collaboration:{specialist.name}",
             parameters={"goal": goal[:300], "specialist": specialist.name, "turns": turns_used},
-            result={"preview": latest_output[:600], "review_score": review_score, "approved": review_approved},
+            result={
+                "preview": latest_output[:600],
+                "review_score": review_score,
+                "approved": review_approved,
+            },
             status=v_status,
             independent_check=review_approved,
             plan_id=plan_id,
@@ -346,8 +365,14 @@ class MultiAgentOrchestrator:
         async def _run(agent_name: str, task: str) -> dict[str, Any]:
             async with sem:
                 cls = team_registry.get_agent(agent_name)
-                agent = cls(router=self._router) if cls else SubAgent(name=agent_name, router=self._router)
-                res = await agent.execute_structured(task, principal=principal, correlation_id=correlation_id)
+                agent = (
+                    cls(router=self._router)
+                    if cls
+                    else SubAgent(name=agent_name, router=self._router)
+                )
+                res = await agent.execute_structured(
+                    task, principal=principal, correlation_id=correlation_id
+                )
                 return {
                     "agent_id": res.agent_id,
                     "agent_name": res.agent_name,
@@ -362,7 +387,11 @@ class MultiAgentOrchestrator:
     @staticmethod
     async def list_handoffs(plan_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         async with db_core.AsyncSessionLocal() as db:
-            stmt = select(AgentHandoffRecord).order_by(desc(AgentHandoffRecord.created_at)).limit(min(200, max(1, limit)))
+            stmt = (
+                select(AgentHandoffRecord)
+                .order_by(desc(AgentHandoffRecord.created_at))
+                .limit(min(200, max(1, limit)))
+            )
             if plan_id:
                 stmt = stmt.where(AgentHandoffRecord.plan_id == plan_id)
             res = await db.execute(stmt)

@@ -18,7 +18,13 @@ class VectorSearchTool(Tool):
             side_effects="none",
             parameters=[
                 ToolParameter(name="query", type="string", description="Search query"),
-                ToolParameter(name="limit", type="integer", description="Max results", required=False, default=5),
+                ToolParameter(
+                    name="limit",
+                    type="integer",
+                    description="Max results",
+                    required=False,
+                    default=5,
+                ),
             ],
         )
 
@@ -35,9 +41,12 @@ class VectorSearchTool(Tool):
             if not get_settings().memory.embeddings_enabled:
                 return ToolResult(success=False, error="Vector search is disabled")
             results = await get_brain().memory.search(
-                validated["query"], limit=max(1, min(50, validated.get("limit", 5))),
-                user_id=actor.user_id, organization_id=actor.organization_id,
-                mode="vector", strict_scope=True,
+                validated["query"],
+                limit=max(1, min(50, validated.get("limit", 5))),
+                user_id=actor.user_id,
+                organization_id=actor.organization_id,
+                mode="vector",
+                strict_scope=True,
             )
             return ToolResult(
                 success=True,

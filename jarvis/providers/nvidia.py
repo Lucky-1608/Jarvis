@@ -34,9 +34,9 @@ class NvidiaNimProvider(AIProvider):
     def __init__(self) -> None:
         super().__init__()
         cfg = get_settings().nvidia
-        self._key_rotator = APIKeyRotator(cfg.api_keys.strip('"\''), cfg.api_key.strip('"\''))
+        self._key_rotator = APIKeyRotator(cfg.api_keys.strip("\"'"), cfg.api_key.strip("\"'"))
         self._base_url = cfg.base_url.rstrip("/")
-        self._default_model = cfg.model.strip('"\'')
+        self._default_model = cfg.model.strip("\"'")
         self._timeout = cfg.timeout
         self._max_retries = cfg.max_retries
 
@@ -116,7 +116,9 @@ class NvidiaNimProvider(AIProvider):
 
             except (httpx.HTTPStatusError, httpx.ConnectError, httpx.TimeoutException) as exc:
                 last_error = exc
-                status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                status = (
+                    exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                )
                 if status == 429:
                     cooldown = self.handle_rate_limit(exc.response, key_rotator=self._key_rotator)
                     logger.warning(
@@ -160,9 +162,7 @@ class NvidiaNimProvider(AIProvider):
                 if attempt == total_attempts:
                     break
 
-        raise ConnectionError(
-            f"Nvidia chat failed after {attempt} attempts: {last_error}"
-        )
+        raise ConnectionError(f"Nvidia chat failed after {attempt} attempts: {last_error}")
 
     # -- Chat (streaming) ---------------------------------------------------
 

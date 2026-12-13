@@ -29,7 +29,7 @@ def _extract_video_id(video_id_or_url: str) -> str:
     """Extract video ID from a URL or return as-is if already an ID."""
     if "youtube.com" in video_id_or_url or "youtu.be" in video_id_or_url:
         # Try standard URL
-        match = re.search(r'(?:v=|youtu\.be/)([a-zA-Z0-9_-]{11})', video_id_or_url)
+        match = re.search(r"(?:v=|youtu\.be/)([a-zA-Z0-9_-]{11})", video_id_or_url)
         if match:
             return match.group(1)
     return video_id_or_url
@@ -37,7 +37,7 @@ def _extract_video_id(video_id_or_url: str) -> str:
 
 def _format_duration(iso_duration: str) -> str:
     """Convert ISO 8601 duration (PT1H2M3S) to human-readable."""
-    match = re.match(r'PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?', iso_duration)
+    match = re.match(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", iso_duration)
     if not match:
         return iso_duration
     hours, minutes, seconds = match.groups(default="0")
@@ -56,14 +56,34 @@ class YouTubeSearchTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="youtube_search",
-            description="Search YouTube for videos by query. Returns video titles, URLs, channels, and descriptions.",
+            description=(
+                "Search YouTube for videos by query. Returns video titles, URLs, channels, "
+                "and descriptions."
+            ),
             category=ToolCategory.RESEARCH,
             dangerous=False,
             parameters=[
                 ToolParameter(name="query", type="string", description="Search query"),
-                ToolParameter(name="max_results", type="integer", description="Max results (1-25)", required=False, default=5),
-                ToolParameter(name="order", type="string", description="Sort order: 'relevance', 'date', 'viewCount', 'rating'", required=False, default="relevance"),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="max_results",
+                    type="integer",
+                    description="Max results (1-25)",
+                    required=False,
+                    default=5,
+                ),
+                ToolParameter(
+                    name="order",
+                    type="string",
+                    description="Sort order: 'relevance', 'date', 'viewCount', 'rating'",
+                    required=False,
+                    default="relevance",
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -90,7 +110,9 @@ class YouTubeSearchTool(Tool):
                     },
                 )
                 if resp.status_code != 200:
-                    return ToolResult(success=False, error=f"YouTube API error: {resp.status_code} — {resp.text}")
+                    return ToolResult(
+                        success=False, error=f"YouTube API error: {resp.status_code} — {resp.text}"
+                    )
 
                 items = resp.json().get("items", [])
                 if not items:
@@ -124,12 +146,22 @@ class YouTubeGetVideoInfoTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="youtube_get_video_info",
-            description="Get detailed information about a YouTube video (title, description, duration, views, likes, channel).",
+            description=(
+                "Get detailed information about a YouTube video (title, description, "
+                "duration, views, likes, channel)."
+            ),
             category=ToolCategory.RESEARCH,
             dangerous=False,
             parameters=[
-                ToolParameter(name="video_id", type="string", description="YouTube video ID or URL"),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="video_id", type="string", description="YouTube video ID or URL"
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -193,9 +225,22 @@ class YouTubeGetTranscriptTool(Tool):
             category=ToolCategory.RESEARCH,
             dangerous=False,
             parameters=[
-                ToolParameter(name="video_id", type="string", description="YouTube video ID or URL"),
-                ToolParameter(name="language", type="string", description="Language code (e.g., 'en', 'es')", required=False, default="en"),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="video_id", type="string", description="YouTube video ID or URL"
+                ),
+                ToolParameter(
+                    name="language",
+                    type="string",
+                    description="Language code (e.g., 'en', 'es')",
+                    required=False,
+                    default="en",
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -210,7 +255,9 @@ class YouTubeGetTranscriptTool(Tool):
             from youtube_transcript_api import YouTubeTranscriptApi
 
             transcript = await asyncio.to_thread(
-                YouTubeTranscriptApi().fetch, video_id, languages=[language],
+                YouTubeTranscriptApi().fetch,
+                video_id,
+                languages=[language],
             )
 
             # Format transcript
@@ -233,12 +280,18 @@ class YouTubeGetTranscriptTool(Tool):
         except ImportError:
             return ToolResult(
                 success=False,
-                error="youtube-transcript-api is not installed. Run: pip install youtube-transcript-api",
+                error=(
+                    "youtube-transcript-api is not installed. Run: pip install "
+                    "youtube-transcript-api"
+                ),
             )
         except Exception as e:
             return ToolResult(
                 success=False,
-                error=f"Could not fetch transcript: {str(e)}. The video may not have captions available.",
+                error=(
+                    f"Could not fetch transcript: {str(e)}. The video may not have captions "
+                    "available."
+                ),
             )
 
 
@@ -251,8 +304,19 @@ class YouTubeListPlaylistsTool(Tool):
             category=ToolCategory.RESEARCH,
             dangerous=False,
             parameters=[
-                ToolParameter(name="max_results", type="integer", description="Max results (1-25)", required=False, default=10),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="max_results",
+                    type="integer",
+                    description="Max results (1-25)",
+                    required=False,
+                    default=10,
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -268,7 +332,11 @@ class YouTubeListPlaylistsTool(Tool):
             async with client:
                 resp = await client.get(
                     f"{YOUTUBE_BASE}/playlists",
-                    params={"part": "snippet,contentDetails", "mine": "true", "maxResults": max_results},
+                    params={
+                        "part": "snippet,contentDetails",
+                        "mine": "true",
+                        "maxResults": max_results,
+                    },
                 )
                 if resp.status_code != 200:
                     return ToolResult(success=False, error=f"YouTube API error: {resp.status_code}")

@@ -35,7 +35,10 @@ class GraphQueryTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="graph_query",
-            description="Search the knowledge graph for entities, concepts, and code structures matching a query",
+            description=(
+                "Search the knowledge graph for entities, concepts, and code structures "
+                "matching a query"
+            ),
             category=ToolCategory.MEMORY,
             parameters=[
                 ToolParameter(
@@ -96,7 +99,10 @@ class GraphExplainTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="graph_explain",
-            description="Get detailed information about a specific entity in the knowledge graph including its type, source file, community, and all connections",
+            description=(
+                "Get detailed information about a specific entity in the knowledge graph "
+                "including its type, source file, community, and all connections"
+            ),
             category=ToolCategory.MEMORY,
             parameters=[
                 ToolParameter(
@@ -149,7 +155,10 @@ class GraphPathTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="graph_path",
-            description="Find how two entities are connected in the knowledge graph, showing the shortest path between them",
+            description=(
+                "Find how two entities are connected in the knowledge graph, showing the "
+                "shortest path between them"
+            ),
             category=ToolCategory.MEMORY,
             parameters=[
                 ToolParameter(
@@ -184,7 +193,9 @@ class GraphPathTool(Tool):
         target = params.get("target", "").strip()
 
         if not source or not target:
-            return ToolResult(success=False, error="Both source and target entities must be provided.")
+            return ToolResult(
+                success=False, error="Both source and target entities must be provided."
+            )
 
         try:
             path = graph.find_path(source, target)
@@ -208,7 +219,10 @@ class GraphBuildTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="graph_build",
-            description="Build or rebuild the knowledge graph from a project directory. This parses all code files using AST analysis and creates a queryable knowledge graph",
+            description=(
+                "Build or rebuild the knowledge graph from a project directory. This parses "
+                "all code files using AST analysis and creates a queryable knowledge graph"
+            ),
             category=ToolCategory.MEMORY,
             dangerous=True,
             parameters=[

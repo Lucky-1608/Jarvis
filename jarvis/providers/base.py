@@ -75,7 +75,10 @@ class CircuitBreaker:
 
     @property
     def state(self) -> str:
-        if self._state == "open" and (time.monotonic() - self._opened_at) >= self.recovery_timeout_s:
+        if (
+            self._state == "open"
+            and (time.monotonic() - self._opened_at) >= self.recovery_timeout_s
+        ):
             return "half_open"
         return self._state
 
@@ -221,7 +224,6 @@ class StructuredOutputError(ValueError):
         self.errors = errors or []
 
 
-
 @dataclass
 class ProviderHealth:
     """Health status of a provider."""
@@ -302,7 +304,9 @@ class APIKeyRotator:
             self.keys = [k.strip().strip("\"'") for k in api_keys_str if k.strip().strip("\"'")]
         elif api_keys_str:
             clean_str = api_keys_str.strip().strip("\"'")
-            self.keys = [k.strip().strip("\"'") for k in clean_str.split(",") if k.strip().strip("\"'")]
+            self.keys = [
+                k.strip().strip("\"'") for k in clean_str.split(",") if k.strip().strip("\"'")
+            ]
         if not self.keys and api_key:
             clean_single = api_key.strip().strip("\"'")
             if clean_single:
@@ -373,8 +377,7 @@ class AIProvider(ABC):
         max_tokens: int = 4096,
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, Any] | None = None,
-    ) -> ChatResponse:
-        ...
+    ) -> ChatResponse: ...
 
     @abstractmethod
     def chat_stream(
@@ -386,12 +389,10 @@ class AIProvider(ABC):
         max_tokens: int = 4096,
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, Any] | None = None,
-    ) -> AsyncIterator[StreamChunk]:
-        ...
+    ) -> AsyncIterator[StreamChunk]: ...
 
     @abstractmethod
-    async def health_check(self) -> ProviderHealth:
-        ...
+    async def health_check(self) -> ProviderHealth: ...
 
     async def embed(
         self,

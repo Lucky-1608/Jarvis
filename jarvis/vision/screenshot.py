@@ -50,8 +50,14 @@ class ScreenCapture:
 
                 chosen_target = target_device
                 if not chosen_target:
-                    pc_cids = [cid for cid, dev in companion_manager.device_types.items() if dev == "pc"]
-                    mobile_cids = [cid for cid, dev in companion_manager.device_types.items() if dev == "mobile"]
+                    pc_cids = [
+                        cid for cid, dev in companion_manager.device_types.items() if dev == "pc"
+                    ]
+                    mobile_cids = [
+                        cid
+                        for cid, dev in companion_manager.device_types.items()
+                        if dev == "mobile"
+                    ]
                     if not pc_cids and mobile_cids:
                         chosen_target = "mobile"
                     else:
@@ -78,7 +84,11 @@ class ScreenCapture:
                         "timestamp": time.time(),
                     }
                 else:
-                    companion_error = res.get("error") or res.get("message") or "Companion returned non-success response"
+                    companion_error = (
+                        res.get("error")
+                        or res.get("message")
+                        or "Companion returned non-success response"
+                    )
                     logger.warning("companion.screenshot_delegation_failed", error=companion_error)
         except Exception as e:
             companion_error = str(e)
@@ -91,9 +101,16 @@ class ScreenCapture:
         is_headless_linux = sys.platform.startswith("linux") and not os.environ.get("DISPLAY")
         if is_headless_linux:
             if companion_attempted:
-                msg = f"Screen capture failed: Desktop companion error ({companion_error}). Backend server is running headless (no DISPLAY) and cannot capture local screen."
+                msg = (
+                    f"Screen capture failed: Desktop companion error ({companion_error}). "
+                    "Backend server is running headless (no DISPLAY) and cannot capture "
+                    "local screen."
+                )
             else:
-                msg = "Screen capture requires a connected desktop companion when backend is running in a headless environment (no DISPLAY found)."
+                msg = (
+                    "Screen capture requires a connected desktop companion when backend is "
+                    "running in a headless environment (no DISPLAY found)."
+                )
             logger.error("screenshot.headless_unsupported", error=msg)
             raise RuntimeError(msg)
 
@@ -101,8 +118,7 @@ class ScreenCapture:
             from PIL import ImageGrab
         except ImportError:
             raise RuntimeError(
-                "Pillow is required for screenshots. "
-                "Install with: pip install 'jarvis-os[vision]'"
+                "Pillow is required for screenshots. Install with: pip install 'jarvis-os[vision]'"
             )
 
         # Capture screen (direct call preferred on Windows to avoid GDI thread affinity blocks)
@@ -110,6 +126,7 @@ class ScreenCapture:
             screenshot = ImageGrab.grab()
         except Exception:
             import asyncio
+
             try:
                 loop = asyncio.get_running_loop()
                 screenshot = await loop.run_in_executor(None, ImageGrab.grab)
@@ -150,16 +167,15 @@ class ScreenCapture:
         return result
 
     @staticmethod
-    async def capture_region(
-        left: int, top: int, right: int, bottom: int
-    ) -> dict[str, Any]:
+    async def capture_region(left: int, top: int, right: int, bottom: int) -> dict[str, Any]:
         """Capture a specific region of the screen."""
         import os
         import sys
 
         if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
             raise RuntimeError(
-                "Region capture is not supported on a headless Linux server without a display server."
+                "Region capture is not supported on a headless Linux server without a "
+                "display server."
             )
 
         try:
@@ -168,6 +184,7 @@ class ScreenCapture:
             raise RuntimeError("Pillow is required for screenshots.")
 
         import asyncio
+
         loop = asyncio.get_event_loop()
 
         screenshot = await loop.run_in_executor(

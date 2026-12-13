@@ -122,7 +122,9 @@ class OpenCodeProvider(AIProvider):
 
             except (httpx.HTTPStatusError, httpx.ConnectError, httpx.TimeoutException) as exc:
                 last_error = exc
-                status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                status = (
+                    exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                )
                 if status == 429:
                     cooldown = self.handle_rate_limit(exc.response, key_rotator=self._key_rotator)
                     logger.warning(
@@ -166,9 +168,7 @@ class OpenCodeProvider(AIProvider):
                 if attempt == total_attempts:
                     break
 
-        raise ConnectionError(
-            f"OpenCode chat failed after {attempt} attempts: {last_error}"
-        )
+        raise ConnectionError(f"OpenCode chat failed after {attempt} attempts: {last_error}")
 
     # -- Chat (streaming) ---------------------------------------------------
 
@@ -255,7 +255,10 @@ class OpenCodeProvider(AIProvider):
                 try:
                     if exc.response.status_code == 429:
                         self.handle_rate_limit(exc.response, key_rotator=self._key_rotator)
-                    elif exc.response.status_code in (401, 402) and self._key_rotator.has_multiple_keys:
+                    elif (
+                        exc.response.status_code in (401, 402)
+                        and self._key_rotator.has_multiple_keys
+                    ):
                         self._key_rotator.rotate()
                     err_msg = f"HTTP {exc.response.status_code}: {exc.response.text}"
                 except Exception:

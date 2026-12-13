@@ -48,7 +48,11 @@ class AgentDefinition:
     responsibility: str
     system_instructions: str
     input_schema: dict[str, Any] = field(
-        default_factory=lambda: {"type": "object", "properties": {"task": {"type": "string"}}, "required": ["task"]}
+        default_factory=lambda: {
+            "type": "object",
+            "properties": {"task": {"type": "string"}},
+            "required": ["task"],
+        }
     )
     output_schema: dict[str, Any] = field(
         default_factory=lambda: {"type": "object", "properties": {"content": {"type": "string"}}}
@@ -63,7 +67,11 @@ class AgentDefinition:
     memory_scope: str = "user"  # user | project | org | session | none
     error_policy: str = "fail_closed"  # fail_closed | retry_once | escalate
     retry_policy: dict[str, Any] = field(
-        default_factory=lambda: {"max_retries": 1, "backoff_base_s": 0.4, "retryable_errors": ["TimeoutError", "ConnectionError"]}
+        default_factory=lambda: {
+            "max_retries": 1,
+            "backoff_base_s": 0.4,
+            "retryable_errors": ["TimeoutError", "ConnectionError"],
+        }
     )
     supports_cancellation: bool = True
     verification_strategy: str = "evidence_and_schema_check"
@@ -106,7 +114,9 @@ class AgentExecutionResult:
     agent_id: str
     agent_name: str
     content: str
-    status: str = "completed"  # completed | awaiting_approval | failed | cancelled | budget_exceeded
+    status: str = (
+        "completed"  # completed | awaiting_approval | failed | cancelled | budget_exceeded
+    )
     iterations: int = 1
     tokens_used: int = 0
     tool_calls_executed: list[dict[str, Any]] = field(default_factory=list)
@@ -210,9 +220,11 @@ class SubAgent:
 
         iter_limit = max(1, min(6, max_iterations or self.max_iterations))
         tool_map = {t.name: t for t in self._tools}
-        openai_tools = (tool_schemas if tool_schemas is not None else [
-            t.metadata.to_openai_schema() for t in self._tools
-        ]) or None
+        openai_tools = (
+            tool_schemas
+            if tool_schemas is not None
+            else [t.metadata.to_openai_schema() for t in self._tools]
+        ) or None
         allowed_tools = {schema["function"]["name"] for schema in openai_tools or []}
         budget = min(self.token_budget, token_budget or self.token_budget)
         if tool_gateway is None:
@@ -226,7 +238,10 @@ class SubAgent:
 
             async def tool_gateway(name: str, args: dict[str, Any]) -> ToolResult:
                 return await executor.execute_single_tool(
-                    name, args, principal=principal, enforce_policy=True,
+                    name,
+                    args,
+                    principal=principal,
+                    enforce_policy=True,
                     approval_id=(approval_map or {}).get(name),
                 )
 
@@ -244,8 +259,10 @@ class SubAgent:
         async def _run_loop() -> AgentExecutionResult:
             nonlocal tokens_used, last_content, calls_used
             for iteration in range(1, iter_limit + 1):
-                if policy_engine.is_plan_cancelled(plan_id) or policy_engine.is_paused or (
-                    check_cancelled and await check_cancelled()
+                if (
+                    policy_engine.is_plan_cancelled(plan_id)
+                    or policy_engine.is_paused
+                    or (check_cancelled and await check_cancelled())
                 ):
                     return AgentExecutionResult(
                         agent_id=self.agent_id,
@@ -268,7 +285,10 @@ class SubAgent:
                 )
                 tokens_used += int(
                     response.usage.get("total_tokens")
-                    or (response.usage.get("prompt_tokens", 0) + response.usage.get("completion_tokens", 0))
+                    or (
+                        response.usage.get("prompt_tokens", 0)
+                        + response.usage.get("completion_tokens", 0)
+                    )
                 )
                 last_content = response.content or ""
                 if not response.usage:
@@ -316,7 +336,9 @@ class SubAgent:
                     if tname not in allowed_tools or not isinstance(parsed_args, dict):
                         err_msg = f"Tool '{tname}' is unavailable or arguments are invalid."
                         executed_calls.append({"tool": tname, "status": "denied", "error": err_msg})
-                        messages.append(Message(role="tool", content=err_msg, tool_call_id=call_id, name=tname))
+                        messages.append(
+                            Message(role="tool", content=err_msg, tool_call_id=call_id, name=tname)
+                        )
                         continue
 
                     t_res = await tool_gateway(tname, parsed_args)
@@ -340,9 +362,19 @@ class SubAgent:
                             "evidence": t_res.metadata.get("evidence"),
                         }
                     )
-                    raw_out = json.dumps(t_res.output, default=str) if t_res.success else f"Error: {t_res.error}"
-                    safe_out = wrap_untrusted_content(f"tool:{tname}", raw_out) if t_res.untrusted_data else raw_out
-                    messages.append(Message(role="tool", content=safe_out, tool_call_id=call_id, name=tname))
+                    raw_out = (
+                        json.dumps(t_res.output, default=str)
+                        if t_res.success
+                        else f"Error: {t_res.error}"
+                    )
+                    safe_out = (
+                        wrap_untrusted_content(f"tool:{tname}", raw_out)
+                        if t_res.untrusted_data
+                        else raw_out
+                    )
+                    messages.append(
+                        Message(role="tool", content=safe_out, tool_call_id=call_id, name=tname)
+                    )
 
             return AgentExecutionResult(
                 agent_id=self.agent_id,

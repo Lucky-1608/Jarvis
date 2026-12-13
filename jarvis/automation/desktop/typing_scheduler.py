@@ -390,7 +390,8 @@ class TypingScheduler:
                         try:
                             sent_ok, problem = await asyncio.shield(injection)
                         except asyncio.CancelledError:
-                            # Never release exclusive keyboard ownership with a native call in flight.
+                            # Never release exclusive keyboard ownership with a native call in
+                            # flight.
                             await injection
                             raise
                         if not sent_ok:

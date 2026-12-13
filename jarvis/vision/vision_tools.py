@@ -83,13 +83,17 @@ class AnalyzeScreenTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="analyze_screen",
-            description="Take a screenshot and analyze it with AI vision to understand what's on screen.",
+            description=(
+                "Take a screenshot and analyze it with AI vision to understand what's on screen."
+            ),
             category=ToolCategory.DESKTOP,
             parameters=[
                 ToolParameter(
                     name="query",
                     type="string",
-                    description="Specific question about the screen (e.g., 'What error is shown?').",
+                    description=(
+                        "Specific question about the screen (e.g., 'What error is shown?')."
+                    ),
                     required=False,
                     default="Describe what's on screen.",
                 ),
@@ -137,7 +141,10 @@ class FindElementTool(Tool):
                 ToolParameter(
                     name="description",
                     type="string",
-                    description="Description of the element to find (e.g., 'the Submit button', 'the search bar').",
+                    description=(
+                        "Description of the element to find (e.g., 'the Submit button', "
+                        "'the search bar')."
+                    ),
                 ),
             ],
         )

@@ -9,10 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import os
-import tempfile
 import json
+import os
 import re
+import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -86,7 +86,9 @@ class UniversalKnowledgeIndex:
         manifest_dir: str | Path | None = None,
     ) -> None:
         self._memory = memory
-        self._root = Path(root or os.getenv("JARVIS_FILE_ROOT") or PROJECT_ROOT).expanduser().resolve()
+        self._root = (
+            Path(root or os.getenv("JARVIS_FILE_ROOT") or PROJECT_ROOT).expanduser().resolve()
+        )
         self._manifest_dir = Path(
             manifest_dir or (Path(PROJECT_ROOT) / "data" / "knowledge-index")
         ).expanduser()

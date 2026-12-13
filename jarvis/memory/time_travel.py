@@ -34,7 +34,9 @@ class TimeTravelMemory:
         label: str = "Checkpoint",
     ) -> dict[str, Any]:
         async with db_core.AsyncSessionLocal() as db:
-            stmt = select(MemoryNode).where(MemoryNode.user_id == user_id, active_memory_filter(), ~is_document())
+            stmt = select(MemoryNode).where(
+                MemoryNode.user_id == user_id, active_memory_filter(), ~is_document()
+            )
             stmt = stmt.where(MemoryNode.organization_id == organization_id)
             if project_id is not None:
                 stmt = stmt.where(MemoryNode.project_id == project_id)
@@ -127,7 +129,8 @@ class TimeTravelMemory:
                 select(MemoryNode.id, MemoryNode.project_id, MemoryNode.expires_at).where(
                     MemoryNode.user_id == user_id,
                     MemoryNode.organization_id == rec.organization_id,
-                    active_memory_filter(), ~is_document(),
+                    active_memory_filter(),
+                    ~is_document(),
                 )
             )
             eligible = {row.id: row for row in live}

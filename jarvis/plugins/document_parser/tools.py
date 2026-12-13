@@ -15,12 +15,19 @@ class DocumentParserTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="DocumentParserTool",
-            description="Extract structured text or rows from authorized workspace CSV, TXT, MD, JSON, or PDF files.",
+            description=(
+                "Extract structured text or rows from authorized workspace CSV, TXT, MD, "
+                "JSON, or PDF files."
+            ),
             category=ToolCategory.FILE,
             risk_level=RiskLevel.LOW,
             side_effects="none",
             parameters=[
-                ToolParameter(name="file_path", type="string", description="Path to file inside authorized workspace")
+                ToolParameter(
+                    name="file_path",
+                    type="string",
+                    description="Path to file inside authorized workspace",
+                )
             ],
         )
 
@@ -41,11 +48,19 @@ class DocumentParserTool(Tool):
                     rows = list(csv.reader(f))
                 return ToolResult(
                     success=True,
-                    output={"format": "csv", "row_count": len(rows), "headers": rows[0] if rows else [], "preview": rows[:25]},
+                    output={
+                        "format": "csv",
+                        "row_count": len(rows),
+                        "headers": rows[0] if rows else [],
+                        "preview": rows[:25],
+                    },
                 )
             if suffix in (".txt", ".md", ".log"):
                 text = path.read_text(encoding="utf-8", errors="replace")
-                return ToolResult(success=True, output={"format": suffix.lstrip("."), "text": text[:10000], "chars": len(text)})
+                return ToolResult(
+                    success=True,
+                    output={"format": suffix.lstrip("."), "text": text[:10000], "chars": len(text)},
+                )
             if suffix == ".json":
                 data = json.loads(path.read_text(encoding="utf-8"))
                 return ToolResult(success=True, output={"format": "json", "data": data})
@@ -57,12 +72,18 @@ class DocumentParserTool(Tool):
                     pages = [page.extract_text() or "" for page in reader.pages[:20]]
                     return ToolResult(
                         success=True,
-                        output={"format": "pdf", "page_count": len(reader.pages), "text": "\n\n".join(pages)[:15000]},
+                        output={
+                            "format": "pdf",
+                            "page_count": len(reader.pages),
+                            "text": "\n\n".join(pages)[:15000],
+                        },
                     )
                 except ImportError:
                     return ToolResult(
                         success=False,
-                        error="PDF extraction requires 'pypdf' to be installed in this environment.",
+                        error=(
+                            "PDF extraction requires 'pypdf' to be installed in this environment."
+                        ),
                     )
             return ToolResult(success=False, error=f"Unsupported file type: {suffix}")
         except Exception as exc:

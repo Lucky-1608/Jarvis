@@ -33,7 +33,9 @@ class WebSearchTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="web_search",
-            description="Search the web for information using DuckDuckGo. Returns relevant results.",
+            description=(
+                "Search the web for information using DuckDuckGo. Returns relevant results."
+            ),
             category=ToolCategory.WEB,
             parameters=[
                 ToolParameter(
@@ -113,11 +115,13 @@ class WebSearchTool(Tool):
                     qs = parse_qs(parsed.query)
                     url = unquote(qs.get("uddg", [url])[0])
 
-                results.append({
-                    "title": title,
-                    "url": url,
-                    "snippet": snippet,
-                })
+                results.append(
+                    {
+                        "title": title,
+                        "url": url,
+                        "snippet": snippet,
+                    }
+                )
 
         return results
 
@@ -132,7 +136,10 @@ class FetchURLTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="fetch_url",
-            description="Fetch content from a URL and return the text. Useful for reading web pages and APIs.",
+            description=(
+                "Fetch content from a URL and return the text. Useful for reading web pages "
+                "and APIs."
+            ),
             category=ToolCategory.WEB,
             parameters=[
                 ToolParameter(
@@ -220,7 +227,9 @@ class ImageSearchTool(Tool):
                 ToolParameter(
                     name="query",
                     type="string",
-                    description="The image search query (e.g. 'iron man suit', 'golden retriever puppy').",
+                    description=(
+                        "The image search query (e.g. 'iron man suit', 'golden retriever puppy')."
+                    ),
                 ),
                 ToolParameter(
                     name="max_results",
@@ -247,7 +256,10 @@ class ImageSearchTool(Tool):
             return ToolResult(success=False, error="No search query provided.")
 
         results: list[dict[str, str]] = []
-        ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        ua = (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like "
+            "Gecko) Chrome/120.0.0.0 Safari/537.36"
+        )
 
         # Strategy 1: DuckDuckGo image search
         try:
@@ -255,22 +267,26 @@ class ImageSearchTool(Tool):
             init_resp = await fetch_public_url(ddg_init_url, timeout=12, headers={"User-Agent": ua})
             if init_resp.status_code == 200:
                 html = init_resp.text
-                vqd_match = re.search(r'vqd=([0-9-]+)', html) or re.search(r'vqd="([^"]+)"', html)
+                vqd_match = re.search(r"vqd=([0-9-]+)", html) or re.search(r'vqd="([^"]+)"', html)
                 if vqd_match:
                     vqd = vqd_match.group(1)
                     api_url = f"https://duckduckgo.com/i.js?l=us-en&o=json&q={quote(query)}&vqd={vqd}&f=,,,"
-                    img_resp = await fetch_public_url(api_url, timeout=12, headers={"User-Agent": ua})
+                    img_resp = await fetch_public_url(
+                        api_url, timeout=12, headers={"User-Agent": ua}
+                    )
                     if img_resp.status_code == 200:
                         data = json.loads(img_resp.text)
                         for item in data.get("results", []):
                             img_url = item.get("image")
                             title = item.get("title", query)
                             if img_url and img_url.startswith("http"):
-                                results.append({
-                                    "title": title,
-                                    "url": img_url,
-                                    "thumbnail": item.get("thumbnail") or img_url,
-                                })
+                                results.append(
+                                    {
+                                        "title": title,
+                                        "url": img_url,
+                                        "thumbnail": item.get("thumbnail") or img_url,
+                                    }
+                                )
                             if len(results) >= max_results:
                                 break
         except Exception as exc:
@@ -285,18 +301,24 @@ class ImageSearchTool(Tool):
                     f"&gsrsearch={quote(query)}&gsrlimit={wiki_limit * 2}&prop=pageimages"
                     f"&piprop=original|thumbnail&pithumbsize=1000&format=json"
                 )
-                wiki_resp = await fetch_public_url(wiki_url, timeout=12, headers={"User-Agent": "Jarvis-OS/0.1 (AI Assistant)"})
+                wiki_resp = await fetch_public_url(
+                    wiki_url, timeout=12, headers={"User-Agent": "Jarvis-OS/0.1 (AI Assistant)"}
+                )
                 if wiki_resp.status_code == 200:
                     wiki_data = json.loads(wiki_resp.text)
                     pages = wiki_data.get("query", {}).get("pages", {}).values()
                     for page in pages:
                         img_info = page.get("original") or page.get("thumbnail")
                         if img_info and img_info.get("source"):
-                            results.append({
-                                "title": page.get("title", query),
-                                "url": img_info["source"],
-                                "thumbnail": (page.get("thumbnail") or {}).get("source", img_info["source"]),
-                            })
+                            results.append(
+                                {
+                                    "title": page.get("title", query),
+                                    "url": img_info["source"],
+                                    "thumbnail": (page.get("thumbnail") or {}).get(
+                                        "source", img_info["source"]
+                                    ),
+                                }
+                            )
                         if len(results) >= max_results:
                             break
             except Exception as exc:
@@ -305,7 +327,9 @@ class ImageSearchTool(Tool):
         if not results:
             return ToolResult(
                 success=False,
-                error=f"No images found on the web for query: '{query}'. Try a broader search term.",
+                error=(
+                    f"No images found on the web for query: '{query}'. Try a broader search term."
+                ),
             )
 
         markdown = "\n".join([f"![{r['title']}]({r['url']})" for r in results])

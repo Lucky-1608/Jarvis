@@ -50,12 +50,16 @@ def _format_file(f: dict) -> str:
     elif "google-apps.presentation" in mime:
         google_type = " [Google Slides]"
 
-    return f"{is_folder} **{name}**{google_type}{size_str}\n   Modified: {modified}\n   ID: `{file_id}`"
+    return (
+        f"{is_folder} **{name}**{google_type}{size_str}\n   Modified: {modified}\n   ID: "
+        f"`{file_id}`"
+    )
 
 
 # ---------------------------------------------------------------------------
 # Tool: drive_search_files
 # ---------------------------------------------------------------------------
+
 
 class DriveSearchFilesTool(Tool):
     @property
@@ -70,9 +74,27 @@ class DriveSearchFilesTool(Tool):
             category=ToolCategory.FILE,
             dangerous=False,
             parameters=[
-                ToolParameter(name="query", type="string", description="Search query. Examples: \"name contains 'report'\", \"mimeType='application/pdf'\", \"fullText contains 'Q3 budget'\""),
-                ToolParameter(name="max_results", type="integer", description="Max files to return (1-50)", required=False, default=20),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="query",
+                    type="string",
+                    description=(
+                        "Search query. Examples: \"name contains 'report'\", "
+                        "\"mimeType='application/pdf'\", \"fullText contains 'Q3 budget'\""
+                    ),
+                ),
+                ToolParameter(
+                    name="max_results",
+                    type="integer",
+                    description="Max files to return (1-50)",
+                    required=False,
+                    default=20,
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -97,7 +119,9 @@ class DriveSearchFilesTool(Tool):
 
                 resp = await client.get(f"{DRIVE_BASE}/files", params=params)
                 if resp.status_code != 200:
-                    return ToolResult(success=False, error=f"Drive API error: {resp.status_code} — {resp.text}")
+                    return ToolResult(
+                        success=False, error=f"Drive API error: {resp.status_code} — {resp.text}"
+                    )
 
                 files = resp.json().get("files", [])
                 if not files:
@@ -116,6 +140,7 @@ class DriveSearchFilesTool(Tool):
 # Tool: drive_read_file
 # ---------------------------------------------------------------------------
 
+
 class DriveReadFileTool(Tool):
     @property
     def metadata(self) -> ToolMetadata:
@@ -130,7 +155,12 @@ class DriveReadFileTool(Tool):
             dangerous=False,
             parameters=[
                 ToolParameter(name="file_id", type="string", description="The Drive file ID"),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -152,7 +182,9 @@ class DriveReadFileTool(Tool):
                     params={"fields": "id,name,mimeType,size"},
                 )
                 if meta_resp.status_code != 200:
-                    return ToolResult(success=False, error=f"File not found: {meta_resp.status_code}")
+                    return ToolResult(
+                        success=False, error=f"File not found: {meta_resp.status_code}"
+                    )
 
                 meta = meta_resp.json()
                 mime = meta.get("mimeType", "")
@@ -181,7 +213,9 @@ class DriveReadFileTool(Tool):
                         params={"alt": "media"},
                     )
                     if resp.status_code != 200:
-                        return ToolResult(success=False, error=f"Download failed: {resp.status_code}")
+                        return ToolResult(
+                            success=False, error=f"Download failed: {resp.status_code}"
+                        )
 
                     content = resp.text[:10000]
                     return ToolResult(
@@ -193,7 +227,10 @@ class DriveReadFileTool(Tool):
                 # Binary files — metadata only
                 return ToolResult(
                     success=True,
-                    output=f"📄 **{meta['name']}** is a binary file ({mime}, {meta.get('size', '?')} bytes). Cannot display content inline.",
+                    output=(
+                        f"📄 **{meta['name']}** is a binary file ({mime}, "
+                        f"{meta.get('size', '?')} bytes). Cannot display content inline."
+                    ),
                     metadata=meta,
                 )
         finally:
@@ -204,6 +241,7 @@ class DriveReadFileTool(Tool):
 # Tool: drive_upload_file
 # ---------------------------------------------------------------------------
 
+
 class DriveUploadFileTool(Tool):
     @property
     def metadata(self) -> ToolMetadata:
@@ -213,9 +251,23 @@ class DriveUploadFileTool(Tool):
             category=ToolCategory.FILE,
             dangerous=True,
             parameters=[
-                ToolParameter(name="file_path", type="string", description="Absolute path to the local file to upload"),
-                ToolParameter(name="folder_id", type="string", description="Drive folder ID to upload into (optional, defaults to root)", required=False),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="file_path",
+                    type="string",
+                    description="Absolute path to the local file to upload",
+                ),
+                ToolParameter(
+                    name="folder_id",
+                    type="string",
+                    description="Drive folder ID to upload into (optional, defaults to root)",
+                    required=False,
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -237,6 +289,7 @@ class DriveUploadFileTool(Tool):
 
         try:
             import mimetypes
+
             content_type = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
 
             file_metadata: dict[str, Any] = {"name": path.name}
@@ -247,20 +300,28 @@ class DriveUploadFileTool(Tool):
                 # Simple upload for files < 5MB
                 file_size = path.stat().st_size
                 if file_size > 5 * 1024 * 1024:
-                    return ToolResult(success=False, error="File too large for simple upload. Max 5MB supported currently.")
+                    return ToolResult(
+                        success=False,
+                        error="File too large for simple upload. Max 5MB supported currently.",
+                    )
 
                 file_content = path.read_bytes()
 
                 # Multipart upload
                 import json as json_mod
+
                 boundary = "jarvis_upload_boundary"
                 body = (
-                    f"--{boundary}\r\n"
-                    f"Content-Type: application/json; charset=UTF-8\r\n\r\n"
-                    f"{json_mod.dumps(file_metadata)}\r\n"
-                    f"--{boundary}\r\n"
-                    f"Content-Type: {content_type}\r\n\r\n"
-                ).encode() + file_content + f"\r\n--{boundary}--".encode()
+                    (
+                        f"--{boundary}\r\n"
+                        f"Content-Type: application/json; charset=UTF-8\r\n\r\n"
+                        f"{json_mod.dumps(file_metadata)}\r\n"
+                        f"--{boundary}\r\n"
+                        f"Content-Type: {content_type}\r\n\r\n"
+                    ).encode()
+                    + file_content
+                    + f"\r\n--{boundary}--".encode()
+                )
 
                 resp = await client.post(
                     f"{UPLOAD_BASE}/files?uploadType=multipart",
@@ -268,7 +329,9 @@ class DriveUploadFileTool(Tool):
                     headers={"Content-Type": f"multipart/related; boundary={boundary}"},
                 )
                 if resp.status_code not in (200, 201):
-                    return ToolResult(success=False, error=f"Upload failed: {resp.status_code} — {resp.text}")
+                    return ToolResult(
+                        success=False, error=f"Upload failed: {resp.status_code} — {resp.text}"
+                    )
 
                 data = resp.json()
                 return ToolResult(
@@ -284,6 +347,7 @@ class DriveUploadFileTool(Tool):
 # Tool: drive_create_folder
 # ---------------------------------------------------------------------------
 
+
 class DriveCreateFolderTool(Tool):
     @property
     def metadata(self) -> ToolMetadata:
@@ -294,8 +358,18 @@ class DriveCreateFolderTool(Tool):
             dangerous=False,
             parameters=[
                 ToolParameter(name="name", type="string", description="Folder name"),
-                ToolParameter(name="parent_id", type="string", description="Parent folder ID (optional, defaults to root)", required=False),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="parent_id",
+                    type="string",
+                    description="Parent folder ID (optional, defaults to root)",
+                    required=False,
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -322,7 +396,9 @@ class DriveCreateFolderTool(Tool):
             async with client:
                 resp = await client.post(f"{DRIVE_BASE}/files", json=body)
                 if resp.status_code not in (200, 201):
-                    return ToolResult(success=False, error=f"Failed to create folder: {resp.status_code}")
+                    return ToolResult(
+                        success=False, error=f"Failed to create folder: {resp.status_code}"
+                    )
 
                 data = resp.json()
                 return ToolResult(
@@ -338,19 +414,39 @@ class DriveCreateFolderTool(Tool):
 # Tool: drive_share_file
 # ---------------------------------------------------------------------------
 
+
 class DriveShareFileTool(Tool):
     @property
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="drive_share_file",
-            description="Share a Google Drive file with specific people or make it publicly accessible.",
+            description=(
+                "Share a Google Drive file with specific people or make it publicly accessible."
+            ),
             category=ToolCategory.FILE,
             dangerous=True,
             parameters=[
                 ToolParameter(name="file_id", type="string", description="The file ID to share"),
-                ToolParameter(name="email", type="string", description="Email address to share with (leave empty for public link)", required=False, default=""),
-                ToolParameter(name="role", type="string", description="Permission role: 'reader', 'writer', or 'commenter'", required=False, default="reader"),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="email",
+                    type="string",
+                    description="Email address to share with (leave empty for public link)",
+                    required=False,
+                    default="",
+                ),
+                ToolParameter(
+                    name="role",
+                    type="string",
+                    description="Permission role: 'reader', 'writer', or 'commenter'",
+                    required=False,
+                    default="reader",
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -379,7 +475,9 @@ class DriveShareFileTool(Tool):
                     json=permission,
                 )
                 if resp.status_code not in (200, 201):
-                    return ToolResult(success=False, error=f"Share failed: {resp.status_code} — {resp.text}")
+                    return ToolResult(
+                        success=False, error=f"Share failed: {resp.status_code} — {resp.text}"
+                    )
 
                 target = email if email else "anyone (public)"
                 return ToolResult(success=True, output=f"✅ Shared file with {target} as {role}.")
@@ -391,6 +489,7 @@ class DriveShareFileTool(Tool):
 # Tool: drive_list_recent
 # ---------------------------------------------------------------------------
 
+
 class DriveListRecentTool(Tool):
     @property
     def metadata(self) -> ToolMetadata:
@@ -400,8 +499,19 @@ class DriveListRecentTool(Tool):
             category=ToolCategory.FILE,
             dangerous=False,
             parameters=[
-                ToolParameter(name="max_results", type="integer", description="Max files to return (1-50)", required=False, default=15),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="max_results",
+                    type="integer",
+                    description="Max files to return (1-50)",
+                    required=False,
+                    default=15,
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -443,17 +553,26 @@ class DriveListRecentTool(Tool):
 # Tool: drive_get_file_info
 # ---------------------------------------------------------------------------
 
+
 class DriveGetFileInfoTool(Tool):
     @property
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="drive_get_file_info",
-            description="Get detailed metadata for a Google Drive file (size, owner, sharing, modified date).",
+            description=(
+                "Get detailed metadata for a Google Drive file (size, owner, sharing, "
+                "modified date)."
+            ),
             category=ToolCategory.FILE,
             dangerous=False,
             parameters=[
                 ToolParameter(name="file_id", type="string", description="The Drive file ID"),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -472,14 +591,19 @@ class DriveGetFileInfoTool(Tool):
                 resp = await client.get(
                     f"{DRIVE_BASE}/files/{file_id}",
                     params={
-                        "fields": "id,name,mimeType,size,createdTime,modifiedTime,owners,shared,webViewLink,parents,description"
+                        "fields": (
+                            "id,name,mimeType,size,createdTime,modifiedTime,owners,shared,we"
+                            "bViewLink,parents,description"
+                        )
                     },
                 )
                 if resp.status_code != 200:
                     return ToolResult(success=False, error=f"File not found: {resp.status_code}")
 
                 f = resp.json()
-                owners = ", ".join(o.get("displayName", o.get("emailAddress", "")) for o in f.get("owners", []))
+                owners = ", ".join(
+                    o.get("displayName", o.get("emailAddress", "")) for o in f.get("owners", [])
+                )
                 shared = "Yes" if f.get("shared") else "No"
 
                 output = (

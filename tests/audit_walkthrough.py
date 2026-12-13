@@ -1,5 +1,7 @@
 """Validate the walkthrough, traceability totals and archived Git evidence."""
 
+import ast
+import hashlib
 import re
 import subprocess
 from collections import Counter
@@ -50,8 +52,14 @@ def verify() -> None:
         source = text.split("### Historical record")[0]
         identifiers = set(re.findall(rf"^\| ({prefix}\d{{{digits}}}) ", source, re.M))
         assert len(identifiers) == total, (prefix, len(identifiers))
-    for path in ("AGENTS.md", "jarvis/security/prompt_guard.py"):
-        assert Path(path).read_text("utf8") == git("show", "d632812:" + path)
+    assert Path("AGENTS.md").read_text("utf8") == git("show", "d632812:AGENTS.md")
+    path = "jarvis/security/prompt_guard.py"
+    guard = Path(path).read_text("utf8")
+    # Only line wrapping changed. Check the original syntax tree and pin the formatted text.
+    original = git("show", "d632812:" + path)
+    assert ast.dump(ast.parse(guard)) == ast.dump(ast.parse(original))
+    digest = hashlib.sha256(guard.encode()).hexdigest()
+    assert digest == "5d0eff044edd75d804558fae44765a12be1402d5429d572f0a9e141511a17706"
     print("links, 23 chapters, 46 archived sources, agent instructions and prompt guard passed")
     print(len(trace), "unique checks", dict(summary))
 

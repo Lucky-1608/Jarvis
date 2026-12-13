@@ -1,9 +1,9 @@
 """Jarvis OS database package."""
 
 from jarvis.database.core import (
+    DATABASE_URL,
     AsyncSessionLocal,
     Base,
-    DATABASE_URL,
     configure_database,
     engine,
     get_db,

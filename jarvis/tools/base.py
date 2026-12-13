@@ -13,12 +13,14 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Any
 
 
-class ToolCategory(str, Enum):
+class ToolCategory(StrEnum):
     """Categories for organising tools."""
+
+    __str__ = Enum.__str__
 
     SYSTEM = "system"
     FILE = "file"
@@ -37,8 +39,10 @@ class ToolCategory(str, Enum):
     CUSTOM = "custom"
 
 
-class RiskLevel(str, Enum):
+class RiskLevel(StrEnum):
     """Deterministic risk classification enforced by the Policy Engine."""
+
+    __str__ = Enum.__str__
 
     LOW = "low"
     MEDIUM = "medium"
@@ -73,7 +77,9 @@ class ToolMetadata:
     required_permissions: list[str] = field(default_factory=list)
     timeout_s: float = 30.0
     max_retries: int = 1
-    side_effects: str = "none"  # none | read_external | write_local | write_external | device_control | code_exec
+    side_effects: str = (
+        "none"  # none | read_external | write_local | write_external | device_control | code_exec
+    )
     idempotent: bool = True
     verification_strategy: str = "result_check"
     source: str = "builtin"  # builtin | plugin | mcp | rest | learned
@@ -96,7 +102,9 @@ class ToolMetadata:
                     validated[param.name] = param.default
                     continue
                 if param.required:
-                    raise ValueError(f"Missing required parameter '{param.name}' for tool '{self.name}'")
+                    raise ValueError(
+                        f"Missing required parameter '{param.name}' for tool '{self.name}'"
+                    )
                 continue
 
             val = params[param.name]
@@ -239,12 +247,10 @@ class Tool(ABC):
 
     @property
     @abstractmethod
-    def metadata(self) -> ToolMetadata:
-        ...
+    def metadata(self) -> ToolMetadata: ...
 
     @abstractmethod
-    async def execute(self, **params: Any) -> ToolResult:
-        ...
+    async def execute(self, **params: Any) -> ToolResult: ...
 
     async def verify(self, result: ToolResult) -> bool:
         return result.success
@@ -262,4 +268,6 @@ class Tool(ABC):
 
     @property
     def risk_level(self) -> RiskLevel:
-        return self.metadata.risk_level or (RiskLevel.HIGH if self.metadata.dangerous else RiskLevel.LOW)
+        return self.metadata.risk_level or (
+            RiskLevel.HIGH if self.metadata.dangerous else RiskLevel.LOW
+        )

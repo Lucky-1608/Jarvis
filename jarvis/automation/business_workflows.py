@@ -28,44 +28,86 @@ from jarvis.server.auth import AuthPrincipal
 WORKFLOW_TEMPLATES: dict[str, dict[str, Any]] = {
     "client_onboarding": {
         "name": "Client Onboarding Pipeline",
-        "description": "Validate new client intake, classify tier, require manager approval for enterprise contracts, and create onboarding tasks.",
+        "description": (
+            "Validate new client intake, classify tier, require manager approval for "
+            "enterprise contracts, and create onboarding tasks."
+        ),
         "trigger_type": "manual",
         "definition": {
             "steps": [
                 {"id": "validate", "type": "validate_fields", "required": ["client_name", "email"]},
                 {"id": "classify", "type": "structured_decision", "mode": "client_tier"},
-                {"id": "approval_gate", "type": "approval_if", "field": "deal_value_usd", "op": "gte", "value": 5000},
-                {"id": "finalize", "type": "record_outcome", "action": "onboarding_package_prepared"},
+                {
+                    "id": "approval_gate",
+                    "type": "approval_if",
+                    "field": "deal_value_usd",
+                    "op": "gte",
+                    "value": 5000,
+                },
+                {
+                    "id": "finalize",
+                    "type": "record_outcome",
+                    "action": "onboarding_package_prepared",
+                },
             ]
         },
     },
     "invoice_extraction": {
         "name": "Invoice Extraction & Approval",
-        "description": "Extract vendor, invoice number, and total amount from invoice text; route large invoices for manager approval.",
+        "description": (
+            "Extract vendor, invoice number, and total amount from invoice text; route "
+            "large invoices for manager approval."
+        ),
         "trigger_type": "webhook",
         "definition": {
             "steps": [
                 {"id": "extract", "type": "extract_invoice"},
-                {"id": "approval_gate", "type": "approval_if", "field": "amount_usd", "op": "gte", "value": 1000},
-                {"id": "finalize", "type": "record_outcome", "action": "invoice_queued_for_payment"},
+                {
+                    "id": "approval_gate",
+                    "type": "approval_if",
+                    "field": "amount_usd",
+                    "op": "gte",
+                    "value": 1000,
+                },
+                {
+                    "id": "finalize",
+                    "type": "record_outcome",
+                    "action": "invoice_queued_for_payment",
+                },
             ]
         },
     },
     "lead_qualification": {
         "name": "Inbound Lead Qualification",
-        "description": "Score inbound business enquiry, draft follow-up, and escalate uncertain or high-value leads.",
+        "description": (
+            "Score inbound business enquiry, draft follow-up, and escalate uncertain or "
+            "high-value leads."
+        ),
         "trigger_type": "webhook",
         "definition": {
             "steps": [
-                {"id": "validate", "type": "validate_fields", "required": ["contact_email", "enquiry"]},
+                {
+                    "id": "validate",
+                    "type": "validate_fields",
+                    "required": ["contact_email", "enquiry"],
+                },
                 {"id": "classify", "type": "structured_decision", "mode": "lead_score"},
-                {"id": "escalate_check", "type": "escalate_if", "field": "confidence", "op": "lt", "value": 0.6},
+                {
+                    "id": "escalate_check",
+                    "type": "escalate_if",
+                    "field": "confidence",
+                    "op": "lt",
+                    "value": 0.6,
+                },
             ]
         },
     },
     "email_classification": {
         "name": "Email Triage & Routing",
-        "description": "Classify incoming email intent (support, sales, billing, urgent) and route to appropriate queue.",
+        "description": (
+            "Classify incoming email intent (support, sales, billing, urgent) and route to "
+            "appropriate queue."
+        ),
         "trigger_type": "event",
         "definition": {
             "steps": [
@@ -139,7 +181,10 @@ class BusinessWorkflowEngine:
             wf = await db.get(BusinessWorkflow, workflow_id)
             if wf is None:
                 raise KeyError(f"Business workflow '{workflow_id}' not found")
-            if not principal.is_admin and wf.organization_id not in (None, principal.organization_id):
+            if not principal.is_admin and wf.organization_id not in (
+                None,
+                principal.organization_id,
+            ):
                 raise PermissionError("Workflow belongs to a different organization")
             current_def = dict(wf.definition or {})
             history = list(current_def.get("_history") or [])
@@ -170,7 +215,10 @@ class BusinessWorkflowEngine:
             wf = await db.get(BusinessWorkflow, workflow_id)
             if wf is None:
                 raise KeyError(f"Business workflow '{workflow_id}' not found")
-            if not principal.is_admin and wf.organization_id not in (None, principal.organization_id):
+            if not principal.is_admin and wf.organization_id not in (
+                None,
+                principal.organization_id,
+            ):
                 raise PermissionError("Workflow belongs to a different organization")
             current_def = dict(wf.definition or {})
             history = list(current_def.get("_history") or [])
@@ -201,7 +249,10 @@ class BusinessWorkflowEngine:
             wf = await db.get(BusinessWorkflow, workflow_id)
             if wf is None:
                 raise KeyError(f"Business workflow '{workflow_id}' not found")
-            if not principal.is_admin and wf.organization_id not in (None, principal.organization_id):
+            if not principal.is_admin and wf.organization_id not in (
+                None,
+                principal.organization_id,
+            ):
                 raise PermissionError("Workflow belongs to a different organization")
             steps = list((wf.definition or {}).get("steps") or [])
             wf_org = wf.organization_id
@@ -229,13 +280,27 @@ class BusinessWorkflowEngine:
 
                 elif stype == "extract_invoice":
                     raw_text = str(ctx.get("text") or ctx.get("invoice_text") or "")
-                    amt_m = re.search(r"(?:\$|USD\s*)(\d+(?:,\d{3})*(?:\.\d{2})?)", raw_text, re.IGNORECASE)
-                    inv_m = re.search(r"(?:invoice\s*#?|inv[- ]?)([A-Z0-9-]{3,20})", raw_text, re.IGNORECASE)
+                    amt_m = re.search(
+                        r"(?:\$|USD\s*)(\d+(?:,\d{3})*(?:\.\d{2})?)", raw_text, re.IGNORECASE
+                    )
+                    inv_m = re.search(
+                        r"(?:invoice\s*#?|inv[- ]?)([A-Z0-9-]{3,20})", raw_text, re.IGNORECASE
+                    )
                     ven_m = re.search(r"(?:vendor|from):\s*([^\n,;]+)", raw_text, re.IGNORECASE)
-                    amount = float(amt_m.group(1).replace(",", "")) if amt_m else float(ctx.get("amount_usd") or 0.0)
+                    amount = (
+                        float(amt_m.group(1).replace(",", ""))
+                        if amt_m
+                        else float(ctx.get("amount_usd") or 0.0)
+                    )
                     ctx["amount_usd"] = amount
-                    ctx["invoice_number"] = inv_m.group(1) if inv_m else str(ctx.get("invoice_number") or "UNKNOWN")
-                    ctx["vendor"] = ven_m.group(1).strip() if ven_m else str(ctx.get("vendor") or "Unknown Vendor")
+                    ctx["invoice_number"] = (
+                        inv_m.group(1) if inv_m else str(ctx.get("invoice_number") or "UNKNOWN")
+                    )
+                    ctx["vendor"] = (
+                        ven_m.group(1).strip()
+                        if ven_m
+                        else str(ctx.get("vendor") or "Unknown Vendor")
+                    )
                     logs.append(
                         {
                             "step": sid,
@@ -262,7 +327,11 @@ class BusinessWorkflowEngine:
                                 actor_user_id=principal.user_id,
                                 actor_role=principal.role,
                                 tool_name=f"workflow:{workflow_id}",
-                                validated_args={"workflow_id": workflow_id, "step": sid, "payload": input_payload},
+                                validated_args={
+                                    "workflow_id": workflow_id,
+                                    "step": sid,
+                                    "payload": input_payload,
+                                },
                                 target_resource=workflow_id,
                                 organization_id=wf_org,
                             )
@@ -271,34 +340,55 @@ class BusinessWorkflowEngine:
                                 error_msg = f"Approval check failed: {msg}"
                                 logs.append({"step": sid, "status": "denied", "error": error_msg})
                                 break
-                            logs.append({"step": sid, "status": "approved", "approval_id": approval_id})
+                            logs.append(
+                                {"step": sid, "status": "approved", "approval_id": approval_id}
+                            )
                         else:
                             rec = await approval_service.create_request(
                                 user_id=principal.user_id,
                                 organization_id=wf_org,
                                 tool_name=f"workflow:{workflow_id}",
-                                validated_args={"workflow_id": workflow_id, "step": sid, "payload": input_payload},
+                                validated_args={
+                                    "workflow_id": workflow_id,
+                                    "step": sid,
+                                    "payload": input_payload,
+                                },
                                 risk_level="high",
-                                reason=f"Workflow '{workflow_id}' step '{sid}' triggered approval threshold",
+                                reason=(
+                                    f"Workflow '{workflow_id}' step '{sid}' triggered "
+                                    "approval threshold"
+                                ),
                                 target_resource=workflow_id,
                             )
                             pending_approval_id = rec.id
                             status = "awaiting_approval"
-                            logs.append({"step": sid, "status": "awaiting_approval", "approval_id": rec.id})
+                            logs.append(
+                                {"step": sid, "status": "awaiting_approval", "approval_id": rec.id}
+                            )
                             break
                     else:
-                        logs.append({"step": sid, "status": "skipped", "reason": "Threshold not exceeded"})
+                        logs.append(
+                            {"step": sid, "status": "skipped", "reason": "Threshold not exceeded"}
+                        )
 
                 elif stype == "escalate_if":
                     if self._check_condition(ctx, step):
                         status = "escalated"
-                        logs.append({"step": sid, "status": "escalated", "reason": "Escalation rule matched"})
+                        logs.append(
+                            {
+                                "step": sid,
+                                "status": "escalated",
+                                "reason": "Escalation rule matched",
+                            }
+                        )
                         break
                     logs.append({"step": sid, "status": "completed"})
 
                 elif stype == "record_outcome":
                     ctx["outcome_action"] = step.get("action", "completed")
-                    logs.append({"step": sid, "status": "completed", "action": ctx["outcome_action"]})
+                    logs.append(
+                        {"step": sid, "status": "completed", "action": ctx["outcome_action"]}
+                    )
         except Exception as exc:
             status = "failed"
             error_msg = str(exc)
@@ -316,7 +406,9 @@ class BusinessWorkflowEngine:
                 step_logs=logs,
                 approval_id=pending_approval_id,
                 error=error_msg,
-                finished_at=datetime.now(UTC) if status in ("processed", "failed", "escalated") else None,
+                finished_at=datetime.now(UTC)
+                if status in ("processed", "failed", "escalated")
+                else None,
             )
             db.add(run_row)
             await db.commit()
@@ -344,14 +436,20 @@ class BusinessWorkflowEngine:
 
     async def dashboard_summary(self, *, principal: AuthPrincipal) -> dict[str, Any]:
         async with db_core.AsyncSessionLocal() as db:
-            stmt = select(BusinessWorkflowRun).order_by(desc(BusinessWorkflowRun.created_at)).limit(200)
+            stmt = (
+                select(BusinessWorkflowRun)
+                .order_by(desc(BusinessWorkflowRun.created_at))
+                .limit(200)
+            )
             if not principal.is_admin and principal.organization_id is not None:
                 stmt = stmt.where(BusinessWorkflowRun.organization_id == principal.organization_id)
             res = await db.execute(stmt)
             runs = res.scalars().all()
         counts = {
             "processed": sum(1 for r in runs if r.status == "processed"),
-            "pending": sum(1 for r in runs if r.status in ("pending", "running", "awaiting_approval")),
+            "pending": sum(
+                1 for r in runs if r.status in ("pending", "running", "awaiting_approval")
+            ),
             "failed": sum(1 for r in runs if r.status == "failed"),
             "escalated": sum(1 for r in runs if r.status == "escalated"),
             "total": len(runs),
@@ -404,7 +502,9 @@ class BusinessWorkflowEngine:
         if mode == "lead_score":
             text = str(ctx.get("enquiry") or "").lower()
             score = 0.45
-            if any(k in text for k in ("enterprise", "budget", "team", "contract", "buy", "pricing")):
+            if any(
+                k in text for k in ("enterprise", "budget", "team", "contract", "buy", "pricing")
+            ):
                 score += 0.35
             if any(k in text for k in ("urgent", "asap", "this month", "demo")):
                 score += 0.15

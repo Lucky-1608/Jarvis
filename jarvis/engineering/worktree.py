@@ -10,8 +10,8 @@ Provides:
 
 from __future__ import annotations
 
-import secrets
 import re
+import secrets
 import subprocess
 import sys
 from pathlib import Path

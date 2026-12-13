@@ -29,7 +29,16 @@ from jarvis.server.auth import AuthPrincipal
 
 logger = structlog.get_logger(__name__)
 
-_SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__", "dist", "build", "target", ".pytest_cache"}
+_SKIP_DIRS = {
+    ".git",
+    "node_modules",
+    ".venv",
+    "__pycache__",
+    "dist",
+    "build",
+    "target",
+    ".pytest_cache",
+}
 
 
 class CodingEngine:
@@ -61,7 +70,17 @@ class CodingEngine:
                     continue
 
                 ext = full.suffix.lower()
-                if ext not in {".py", ".ts", ".tsx", ".js", ".json", ".toml", ".yml", ".yaml", ".md"}:
+                if ext not in {
+                    ".py",
+                    ".ts",
+                    ".tsx",
+                    ".js",
+                    ".json",
+                    ".toml",
+                    ".yml",
+                    ".yaml",
+                    ".md",
+                }:
                     continue
                 size = full.stat().st_size
                 files_indexed.append({"path": rel, "ext": ext, "size_bytes": size})
@@ -74,11 +93,21 @@ class CodingEngine:
                         for node in ast.walk(tree):
                             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                                 symbols.append(
-                                    {"name": node.name, "kind": "function", "file": rel, "line": node.lineno}
+                                    {
+                                        "name": node.name,
+                                        "kind": "function",
+                                        "file": rel,
+                                        "line": node.lineno,
+                                    }
                                 )
                             elif isinstance(node, ast.ClassDef):
                                 symbols.append(
-                                    {"name": node.name, "kind": "class", "file": rel, "line": node.lineno}
+                                    {
+                                        "name": node.name,
+                                        "kind": "class",
+                                        "file": rel,
+                                        "line": node.lineno,
+                                    }
                                 )
                             elif isinstance(node, ast.Import):
                                 imports.extend(alias.name for alias in node.names)
@@ -112,7 +141,16 @@ class CodingEngine:
                     allowed_file_path(str(full), root_override=self.workspace_root)
                 except ValueError:
                     continue
-                if full.suffix.lower() not in {".py", ".ts", ".tsx", ".js", ".yml", ".yaml", ".toml", ".md"}:
+                if full.suffix.lower() not in {
+                    ".py",
+                    ".ts",
+                    ".tsx",
+                    ".js",
+                    ".yml",
+                    ".yaml",
+                    ".toml",
+                    ".md",
+                }:
                     continue
                 if full.stat().st_size > 300_000:
                     continue
@@ -134,7 +172,8 @@ class CodingEngine:
         bug_description: str = "",
         generate_test_suggestion: bool = True,
     ) -> dict[str, Any]:
-        """Generate a readable unified diff + file:line evidence + test stub WITHOUT modifying disk."""
+        """Generate a readable unified diff + file:line evidence + test stub WITHOUT modifying
+        disk."""
         path = self._safe_path(relative_path)
         if not path.is_file():
             raise FileNotFoundError(f"File not found in workspace: {relative_path}")

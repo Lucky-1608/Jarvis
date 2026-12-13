@@ -12,7 +12,9 @@ class GraphQueryTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="GraphQueryTool",
-            description="Query real entities and neighbors from the Jarvis Graphify knowledge graph.",
+            description=(
+                "Query real entities and neighbors from the Jarvis Graphify knowledge graph."
+            ),
             category=ToolCategory.RESEARCH,
             risk_level=RiskLevel.LOW,
             side_effects="none",

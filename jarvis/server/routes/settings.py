@@ -46,7 +46,9 @@ async def get_api_keys(
         "gemini": bool(os.getenv("GEMINI_API_KEY") or os.getenv("GEMINI_API_KEYS")),
         "jina": bool(os.getenv("JINA_API_KEY")),
         "ollama_gateway": get_settings().ollama_gateway.is_configured,
-        "ollama_cloud": bool(os.getenv("OLLAMA_CLOUD_API_KEY") or os.getenv("OLLAMA_CLOUD_API_KEYS")),
+        "ollama_cloud": bool(
+            os.getenv("OLLAMA_CLOUD_API_KEY") or os.getenv("OLLAMA_CLOUD_API_KEYS")
+        ),
         "openrouter": bool(os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENROUTER_API_KEYS")),
         "ollama_cloud_url": os.getenv("OLLAMA_CLOUD_BASE_URL", "https://ollama.com"),
     }

@@ -34,7 +34,12 @@ class MorningBriefingTask:
         await self._bus.publish(
             Event(
                 type=EventTypes.NOTIFICATION_SEND,
-                data={"title": "Morning Briefing", "content": summary, "priority": "medium", "user_id": user_id},
+                data={
+                    "title": "Morning Briefing",
+                    "content": summary,
+                    "priority": "medium",
+                    "user_id": user_id,
+                },
                 source="morning_briefing",
             )
         )

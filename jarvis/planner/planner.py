@@ -16,7 +16,7 @@ import secrets
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Any
 
 import structlog
@@ -33,7 +33,8 @@ from jarvis.tools.registry import ToolRegistry
 logger = structlog.get_logger(__name__)
 
 
-class StepStatus(str, Enum):
+class StepStatus(StrEnum):
+    __str__ = Enum.__str__
     PENDING = "pending"
     RUNNING = "running"
     AWAITING_APPROVAL = "awaiting_approval"
@@ -139,9 +140,16 @@ class ExecutionPlan:
                     continue
                 for dep_id in step.depends_on:
                     dep = id_map.get(dep_id)
-                    if dep and dep.status in (StepStatus.FAILED, StepStatus.CANCELLED, StepStatus.SKIPPED):
+                    if dep and dep.status in (
+                        StepStatus.FAILED,
+                        StepStatus.CANCELLED,
+                        StepStatus.SKIPPED,
+                    ):
                         step.status = StepStatus.SKIPPED
-                        step.error = f"Skipped because dependency step {dep_id} ended in '{dep.status.value}'"
+                        step.error = (
+                            f"Skipped because dependency step {dep_id} ended in "
+                            f"'{dep.status.value}'"
+                        )
                         changed = True
                         break
 
@@ -199,7 +207,9 @@ class ExecutionPlan:
             return "failed"
         if any(s.status == StepStatus.RUNNING for s in self.steps):
             return "running"
-        if self.steps and all(s.status in (StepStatus.COMPLETED, StepStatus.SKIPPED) for s in self.steps):
+        if self.steps and all(
+            s.status in (StepStatus.COMPLETED, StepStatus.SKIPPED) for s in self.steps
+        ):
             return "completed"
         return "pending"
 
@@ -270,7 +280,11 @@ async def save_plan(plan: ExecutionPlan) -> None:
         else:
             if (existing.user_id, existing.organization_id) != (plan.user_id, plan.organization_id):
                 raise PermissionError("Cannot overwrite a different actor's plan")
-            if existing.status == "paused" and plan.status not in ("cancelled", "completed", "failed"):
+            if existing.status == "paused" and plan.status not in (
+                "cancelled",
+                "completed",
+                "failed",
+            ):
                 plan.metadata["paused"] = True
                 plan.status = "paused"
             existing.goal_text = plan.goal
@@ -303,7 +317,11 @@ async def save_plan(plan: ExecutionPlan) -> None:
                     max_retries=s.max_retries,
                     attempts=s.attempts,
                     idempotency_key=s.idempotency_key or f"{plan.plan_id}:s{s.id}:v{plan.version}",
-                    result={"output": s.result, "approval_id": s.approval_id, "evidence_id": s.evidence_id}
+                    result={
+                        "output": s.result,
+                        "approval_id": s.approval_id,
+                        "evidence_id": s.evidence_id,
+                    }
                     if (s.result is not None or s.approval_id or s.evidence_id)
                     else None,
                     error=s.error,
@@ -363,7 +381,10 @@ async def load_plan(plan_id: str) -> ExecutionPlan | None:
             status=rec.status,
             version=rec.version,
             summary=rec.summary or "",
-            metadata={**dict(rec.metadata_ or {}), **({"paused": True} if rec.status == "paused" else {})},
+            metadata={
+                **dict(rec.metadata_ or {}),
+                **({"paused": True} if rec.status == "paused" else {}),
+            },
             steps=steps,
         )
 
@@ -378,7 +399,11 @@ async def checkpoint_step(plan_id: str, step: PlanStep) -> None:
         record.attempts = step.attempts
         record.risk_level = step.risk_level
         record.tool_params = step.tool_params
-        record.result = {"output": step.result, "approval_id": step.approval_id, "evidence_id": step.evidence_id}
+        record.result = {
+            "output": step.result,
+            "approval_id": step.approval_id,
+            "evidence_id": step.evidence_id,
+        }
         record.error = step.error
         record.verification_status = step.verification_status
         await db.commit()
@@ -398,8 +423,10 @@ async def list_plans(
             .limit(min(200, max(1, limit)))
         )
         if not is_admin and user_id is not None:
-            stmt = stmt.where(ExecutionPlanRecord.user_id == user_id,
-                              ExecutionPlanRecord.organization_id == organization_id)
+            stmt = stmt.where(
+                ExecutionPlanRecord.user_id == user_id,
+                ExecutionPlanRecord.organization_id == organization_id,
+            )
         res = await db.execute(stmt)
         recs = res.scalars().all()
         plans_out = []
@@ -418,34 +445,42 @@ async def list_plans(
 # ---------------------------------------------------------------------------
 MAX_PLAN_STEPS = 8
 
-PLANNING_PROMPT = """You plan work internally for JARVIS. The user receives one answer from JARVIS.
-Decompose the user's goal into a minimal, dependency-ordered Directed Acyclic Graph (DAG) of executable steps.
-Use at most eight steps. Assign independent work in parallel. Assign a Reviewer Agent when the goal calls
-for independent review or a consequential technical proposal. Use explicit tool steps for actions that
-change external state. Only use arguments you have evidence for. To reference a completed tool result
-from an explicit dependency, set an argument to {{"$step": 0, "$path": ["key"]}}. If the needed value is
-unknown, have the specialist return a proposal identifying what information is needed.
-Available specialists (use a name or ID exactly as listed):
-{agents}
-Output ONLY valid JSON matching this schema:
-{{
-  "reasoning": "Concise plan summary",
-  "steps": [
-    {{
-      "id": 0,
-      "description": "Clear action description",
-      "agent_id": "registered agent name or master_orchestrator",
-      "tool": "registered_tool_name_or_null",
-      "params": {{}},
-      "depends_on": [],
-      "expected_output": "What this step produces"
-    }}
-  ]
-}}
-
-Available Tools:
-{tools_description}
-"""
+PLANNING_PROMPT = (
+    "You plan work internally for JARVIS. The user receives one answer "
+    "from JARVIS.\n"
+    "Decompose the user's goal into a minimal, dependency-ordered Directed "
+    "Acyclic Graph (DAG) of executable steps.\n"
+    "Use at most eight steps. Assign independent work in parallel. Assign "
+    "a Reviewer Agent when the goal calls\n"
+    "for independent review or a consequential technical proposal. Use "
+    "explicit tool steps for actions that\n"
+    "change external state. Only use arguments you have evidence for. To "
+    "reference a completed tool result\n"
+    'from an explicit dependency, set an argument to {{"$step": 0, '
+    '"$path": ["key"]}}. If the needed value is\n'
+    "unknown, have the specialist return a proposal identifying what "
+    "information is needed.\n"
+    "Available specialists (use a name or ID exactly as listed):\n"
+    "{agents}\n"
+    "Output ONLY valid JSON matching this schema:\n"
+    "{{\n"
+    '  "reasoning": "Concise plan summary",\n'
+    '  "steps": [\n'
+    "    {{\n"
+    '      "id": 0,\n'
+    '      "description": "Clear action description",\n'
+    '      "agent_id": "registered agent name or master_orchestrator",\n'
+    '      "tool": "registered_tool_name_or_null",\n'
+    '      "params": {{}},\n'
+    '      "depends_on": [],\n'
+    '      "expected_output": "What this step produces"\n'
+    "    }}\n"
+    "  ]\n"
+    "}}\n"
+    "\n"
+    "Available Tools:\n"
+    "{tools_description}\n"
+)
 
 
 class Planner:
@@ -484,7 +519,8 @@ class Planner:
         tools_desc = "\n".join(desc for name, desc in descriptions.items() if name in required)
         agents = ", ".join(team_registry.list_agents())
         prompt = PLANNING_PROMPT.format(
-            tools_description=tools_desc or "(No directly matched tools)", agents=agents,
+            tools_description=tools_desc or "(No directly matched tools)",
+            agents=agents,
         )
         additional = "\n".join(desc for name, desc in descriptions.items() if name not in required)
         optional_catalog = "\nAdditional available tools:\n" + additional if additional else ""
@@ -496,11 +532,13 @@ class Planner:
             response = await self._router.chat(
                 [
                     Message(
-                        role="system", content=prompt + optional_catalog,
+                        role="system",
+                        content=prompt + optional_catalog,
                         optional_context=(optional_catalog,) if optional_catalog else (),
                     ),
                     Message(
-                        role="user", content=user_goal + optional_context,
+                        role="user",
+                        content=user_goal + optional_context,
                         optional_context=(optional_context,) if optional_context else (),
                     ),
                 ],
@@ -517,8 +555,12 @@ class Planner:
                 s.tool_name and s.tool_name not in allowed_tools for s in plan.steps
             ):
                 raise ValueError("Planner requested an unavailable tool")
-            if metadata and any(not s.tool_name and s.agent_id != "master_orchestrator"
-                                and not team_registry.get_agent(s.agent_id) for s in plan.steps):
+            if metadata and any(
+                not s.tool_name
+                and s.agent_id != "master_orchestrator"
+                and not team_registry.get_agent(s.agent_id)
+                for s in plan.steps
+            ):
                 raise ValueError("Planner requested an unknown capability")
         except ContextWindowError:
             raise
@@ -554,8 +596,14 @@ class Planner:
             await self._bus.publish(
                 Event(
                     type=EventTypes.PLAN_CREATED,
-                    data={"plan_id": plan.plan_id, "goal": plan.goal[:120], "steps": len(plan.steps)},
-                    source="planner", user_id=user_id, organization_id=organization_id,
+                    data={
+                        "plan_id": plan.plan_id,
+                        "goal": plan.goal[:120],
+                        "steps": len(plan.steps),
+                    },
+                    source="planner",
+                    user_id=user_id,
+                    organization_id=organization_id,
                 )
             )
         return plan
@@ -570,7 +618,8 @@ class Planner:
         """Create a revised plan version recovering from a failed step."""
         prompt = (
             f"Original goal: {plan.goal}\n"
-            f"Failed step {failed_step.id} ({failed_step.description}, tool={failed_step.tool_name}): "
+            f"Failed step {failed_step.id} ({failed_step.description}, "
+            f"tool={failed_step.tool_name}): "
             f"{failed_step.error}\n"
             "Propose an alternative safe step in JSON matching the plan schema."
         )
@@ -628,8 +677,12 @@ class Planner:
             step_id = item.get("id", idx)
             deps = item.get("depends_on", [])
             params = item.get("params", item.get("tool_params", {}))
-            if (type(step_id) is not int or not isinstance(deps, list)
-                    or not isinstance(params, dict) or any(type(d) is not int for d in deps)):
+            if (
+                type(step_id) is not int
+                or not isinstance(deps, list)
+                or not isinstance(params, dict)
+                or any(type(d) is not int for d in deps)
+            ):
                 raise ValueError("Invalid step ID, dependencies or parameters")
             tool_name = item.get("tool") or item.get("tool_name")
             if tool_name in ("", "none", "null"):

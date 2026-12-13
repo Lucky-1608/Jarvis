@@ -22,13 +22,19 @@ router = APIRouter()
 
 
 async def _history(
-    principal: AuthPrincipal, name: str | None = None, limit: int = 256,
+    principal: AuthPrincipal,
+    name: str | None = None,
+    limit: int = 256,
 ) -> list[dict[str, Any]]:
-    query = (select(WorkflowEvent, ExecutionPlanRecord.lease_until)
-             .join(ExecutionPlanRecord, ExecutionPlanRecord.id == WorkflowEvent.workflow_id)
-             .where(ExecutionPlanRecord.user_id == principal.user_id,
-                    ExecutionPlanRecord.organization_id == principal.organization_id,
-                    WorkflowEvent.type.in_(("agent.started", "agent.completed", "agent.failed"))))
+    query = (
+        select(WorkflowEvent, ExecutionPlanRecord.lease_until)
+        .join(ExecutionPlanRecord, ExecutionPlanRecord.id == WorkflowEvent.workflow_id)
+        .where(
+            ExecutionPlanRecord.user_id == principal.user_id,
+            ExecutionPlanRecord.organization_id == principal.organization_id,
+            WorkflowEvent.type.in_(("agent.started", "agent.completed", "agent.failed")),
+        )
+    )
     if name:
         query = query.where(WorkflowEvent.payload["agent_id"].as_string() == name)
     async with core.AsyncSessionLocal() as db:
@@ -37,10 +43,19 @@ async def _history(
     for event, lease in rows:
         status = event.type.split(".")[-1]
         if status == "started":
-            status = "running" if lease and lease.replace(tzinfo=UTC) > datetime.now(UTC) else "unknown"
-        history.append({"event_id": event.id, "plan_id": event.workflow_id, "type": event.type,
-                        "name": event.payload.get("agent_id"), "status": status,
-                        "timestamp": event.created_at})
+            status = (
+                "running" if lease and lease.replace(tzinfo=UTC) > datetime.now(UTC) else "unknown"
+            )
+        history.append(
+            {
+                "event_id": event.id,
+                "plan_id": event.workflow_id,
+                "type": event.type,
+                "name": event.payload.get("agent_id"),
+                "status": status,
+                "timestamp": event.created_at,
+            }
+        )
     return history
 
 
@@ -52,7 +67,10 @@ async def _get_system_agents(principal: AuthPrincipal) -> list[dict[str, Any]]:
             "id": "sys_orchestrator",
             "name": "Master Orchestrator",
             "type": "SystemAgent",
-            "persona": "Coordinates goal decomposition, specialist delegation, reviewer loops, and verification.",
+            "persona": (
+                "Coordinates goal decomposition, specialist delegation, reviewer loops, and "
+                "verification."
+            ),
             "status": "unknown",
             "created_at": None,
             "task": None,
@@ -70,7 +88,10 @@ async def _get_system_agents(principal: AuthPrincipal) -> list[dict[str, Any]]:
             "id": "sys_executor",
             "name": "Executor",
             "type": "SystemAgent",
-            "persona": "Executes DAG plan steps with parallel waves, policy enforcement, retries, and DB checkpoints.",
+            "persona": (
+                "Executes DAG plan steps with parallel waves, policy enforcement, retries, "
+                "and DB checkpoints."
+            ),
             "status": "unknown",
             "created_at": None,
             "task": None,
@@ -79,7 +100,10 @@ async def _get_system_agents(principal: AuthPrincipal) -> list[dict[str, Any]]:
             "id": "sys_policy",
             "name": "Policy Enforcement Service",
             "type": "SystemAgent",
-            "persona": "Deterministically classifies risk, enforces durable approvals, and prevents prompt-injection escalation.",
+            "persona": (
+                "Deterministically classifies risk, enforces durable approvals, and "
+                "prevents prompt-injection escalation."
+            ),
             "status": "unknown",
             "created_at": None,
             "task": None,
@@ -141,7 +165,9 @@ async def list_logical_roles(principal: AuthPrincipal = Depends(get_current_prin
 
 
 @router.get("/agents/roles/{role_ref}")
-async def resolve_logical_role(role_ref: str, principal: AuthPrincipal = Depends(get_current_principal)):
+async def resolve_logical_role(
+    role_ref: str, principal: AuthPrincipal = Depends(get_current_principal)
+):
     entry = team_registry.resolve_role(role_ref)
     if entry is None:
         raise HTTPException(status_code=404, detail=f"Role '{role_ref}' not found")
@@ -163,13 +189,17 @@ async def list_agent_handoffs(
 
 @router.get("/agents/{agent_id}/history")
 async def agent_history(
-    agent_id: str, limit: int = Query(25, ge=1, le=100),
+    agent_id: str,
+    limit: int = Query(25, ge=1, le=100),
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     cls = team_registry.get_agent(agent_id)
     if not cls:
         raise HTTPException(404, "Unknown agent")
-    return {"agent_id": make_agent_id(cls.name), "events": await _history(principal, cls.name, limit)}
+    return {
+        "agent_id": make_agent_id(cls.name),
+        "events": await _history(principal, cls.name, limit),
+    }
 
 
 @router.post("/agents/spawn")
@@ -186,10 +216,17 @@ async def spawn_agent(
     if "*" not in principal.scopes and set(cls.required_permissions) - set(principal.scopes):
         raise HTTPException(403, "Missing specialist permission")
     result = await get_brain().run_specialist(
-        req.task, cls.name, principal, request.state.correlation_id,
+        req.task,
+        cls.name,
+        principal,
+        request.state.correlation_id,
     )
-    return {"success": not result.plan or result.plan["status"] == "completed",
-            "result": result.content, "plan": result.plan, "tool_calls": result.tool_results}
+    return {
+        "success": not result.plan or result.plan["status"] == "completed",
+        "result": result.content,
+        "plan": result.plan,
+        "tool_calls": result.tool_results,
+    }
 
 
 @router.get("/agents")

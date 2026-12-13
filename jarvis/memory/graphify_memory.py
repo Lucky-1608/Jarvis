@@ -12,7 +12,6 @@ from rapidfuzz import fuzz
 from rapidfuzz import process as fuzz_process
 
 from jarvis.events.bus import Event, get_event_bus
-
 from jarvis.security.files import allowed_file_path
 
 logger = structlog.get_logger(__name__)
@@ -46,9 +45,11 @@ class GraphifyMemory:
 
             # Using node_link_graph to load from standardized networkx format
             self._graph = self._decode(data)
-            logger.info("Graph loaded successfully",
-                        nodes=self._graph.number_of_nodes(),
-                        edges=self._graph.number_of_edges())
+            logger.info(
+                "Graph loaded successfully",
+                nodes=self._graph.number_of_nodes(),
+                edges=self._graph.number_of_edges(),
+            )
             return True
         except Exception as e:
             logger.error("Failed to load graph", error=str(e), exc_info=True)
@@ -84,8 +85,13 @@ class GraphifyMemory:
             with tempfile.TemporaryDirectory(dir=self._data_dir) as workspace:
                 path = Path(workspace).resolve() / "graph.json"
                 process = await asyncio.create_subprocess_exec(
-                    sys.executable, "-m", "jarvis.memory.graphify_extract", str(root), str(path),
-                    stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+                    sys.executable,
+                    "-m",
+                    "jarvis.memory.graphify_extract",
+                    str(root),
+                    str(path),
+                    stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.DEVNULL,
                 )
                 try:
@@ -102,7 +108,9 @@ class GraphifyMemory:
                 path.replace(self._graph_path)
                 self._graph = graph
                 self.source = root
-        await self._bus.publish(Event(type=event, data={"target_dir": str(root)}, source="graphify"))
+        await self._bus.publish(
+            Event(type=event, data={"target_dir": str(root)}, source="graphify")
+        )
         return self.get_stats()
 
     @classmethod
@@ -127,18 +135,22 @@ class GraphifyMemory:
         connections = []
         for neighbor in self._graph.neighbors(resolved_id):
             edge_data = self._graph.get_edge_data(resolved_id, neighbor, default={})
-            connections.append({
-                "neighbor": neighbor,
-                "relation": edge_data.get("relation", "unknown"),
-                "direction": "out"
-            })
+            connections.append(
+                {
+                    "neighbor": neighbor,
+                    "relation": edge_data.get("relation", "unknown"),
+                    "direction": "out",
+                }
+            )
         for predecessor in self._graph.predecessors(resolved_id):
             edge_data = self._graph.get_edge_data(predecessor, resolved_id, default={})
-            connections.append({
-                "neighbor": predecessor,
-                "relation": edge_data.get("relation", "unknown"),
-                "direction": "in"
-            })
+            connections.append(
+                {
+                    "neighbor": predecessor,
+                    "relation": edge_data.get("relation", "unknown"),
+                    "direction": "in",
+                }
+            )
 
         return {
             "id": resolved_id,
@@ -146,7 +158,7 @@ class GraphifyMemory:
             "degree": self._graph.degree(resolved_id),
             "in_degree": self._graph.in_degree(resolved_id),
             "out_degree": self._graph.out_degree(resolved_id),
-            "connections": connections
+            "connections": connections,
         }
 
     def find_path(self, source: str, target: str) -> list[dict] | None:
@@ -168,7 +180,7 @@ class GraphifyMemory:
                 node = path[i]
                 step = {"node": node, "attributes": self._graph.nodes[node]}
                 if i < len(path) - 1:
-                    next_node = path[i+1]
+                    next_node = path[i + 1]
                     if self._graph.has_edge(node, next_node):
                         step["edge_to_next"] = self._graph.get_edge_data(node, next_node)
                         step["direction"] = "out"
@@ -198,19 +210,23 @@ class GraphifyMemory:
             return []
 
         nodes = list(self._graph.nodes())
-        results = fuzz_process.extract(query, nodes, limit=limit, scorer=fuzz.WRatio, processor=str.casefold, score_cutoff=55)
+        results = fuzz_process.extract(
+            query, nodes, limit=limit, scorer=fuzz.WRatio, processor=str.casefold, score_cutoff=55
+        )
 
         matches = []
         for match, score, index in results:
             node_data = self._graph.nodes[match]
-            matches.append({
-                "id": match,
-                "score": score,
-                "label": node_data.get("label", match),
-                "file_path": node_data.get("source_file", node_data.get("file")),
-                "kind": node_data.get("file_type", node_data.get("type")),
-                "attributes": node_data
-            })
+            matches.append(
+                {
+                    "id": match,
+                    "score": score,
+                    "label": node_data.get("label", match),
+                    "file_path": node_data.get("source_file", node_data.get("file")),
+                    "kind": node_data.get("file_type", node_data.get("type")),
+                    "attributes": node_data,
+                }
+            )
         return matches
 
     def get_community(self, community_id: int) -> list[dict]:
@@ -221,10 +237,7 @@ class GraphifyMemory:
         community_nodes = []
         for node, data in self._graph.nodes(data=True):
             if data.get("community") == community_id:
-                community_nodes.append({
-                    "id": node,
-                    "attributes": data
-                })
+                community_nodes.append({"id": node, "attributes": data})
         return community_nodes
 
     def get_stats(self) -> dict:
@@ -242,7 +255,7 @@ class GraphifyMemory:
             "nodes": self._graph.number_of_nodes(),
             "edges": self._graph.number_of_edges(),
             "communities": len(communities),
-            "graph_path": str(self._graph_path)
+            "graph_path": str(self._graph_path),
         }
 
     def _resolve_node_id(self, query: str) -> str | None:
@@ -267,7 +280,9 @@ class GraphifyMemory:
 
         # Fuzzy match
         nodes = list(self._graph.nodes())
-        match = fuzz_process.extractOne(query, nodes, scorer=fuzz.WRatio, processor=str.casefold, score_cutoff=55)
+        match = fuzz_process.extractOne(
+            query, nodes, scorer=fuzz.WRatio, processor=str.casefold, score_cutoff=55
+        )
         if match and match[1] > 70:  # Threshold for fuzzy match
             return match[0]
 
@@ -275,7 +290,7 @@ class GraphifyMemory:
 
     def get_context_for_query(self, query: str, max_entities: int = 5) -> str:
         """Format graph context as markdown for LLM prompt injection.
-        
+
         This is called by ContextManager.build_messages() to inject
         knowledge graph context into the system prompt.
         """

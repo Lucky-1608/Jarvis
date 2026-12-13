@@ -155,7 +155,9 @@ DETERMINISTIC_RISK_OVERRIDES: dict[str, RiskLevel] = {
 
 _PROHIBITED_COMMAND_PATTERNS = [
     re.compile(r"(?i)\brm\s+-[a-z]*r[a-z]*f\s+/(?:\s|$)"),
-    re.compile(r"(?i)\b(?:format\s+[a-z]:|mkfs\.|dd\s+if=/dev/|shutdown\s+/s|del\s+/f\s+/s\s+/q\s+c:\\)"),
+    re.compile(
+        r"(?i)\b(?:format\s+[a-z]:|mkfs\.|dd\s+if=/dev/|shutdown\s+/s|del\s+/f\s+/s\s+/q\s+c:\\)"
+    ),
     re.compile(r":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:"),
     re.compile(r"(?i)curl\s+.*\|\s*(?:ba)?sh"),
 ]
@@ -307,7 +309,10 @@ class PolicyEngine:
         else:
             level = tool.risk_level
         if level == RiskLevel.LOW and tool.metadata.side_effects in {
-            "write_local", "write_external", "device_control", "code_exec",
+            "write_local",
+            "write_external",
+            "device_control",
+            "code_exec",
         }:
             level = RiskLevel.MEDIUM
 
@@ -415,12 +420,17 @@ class PolicyEngine:
             permitted, reason = plugin_sdk.check_tool_allowed(tool.plugin_id, scopes)
             if not permitted:
                 return PolicyDecision("deny", RiskLevel.HIGH, reason)
-        if (tool.name.startswith("graph_") or tool.name == "GraphQueryTool") and principal.device_id:
+        if (
+            tool.name.startswith("graph_") or tool.name == "GraphQueryTool"
+        ) and principal.device_id:
             return PolicyDecision("deny", RiskLevel.HIGH, "Graphs require an owner session")
         required = set(tool.metadata.required_permissions)
         if ("*" not in scopes and required - scopes) or (
-            principal and principal.device_id and "*" not in scopes
-            and f"tool:{tool.name}" not in scopes and "tools:execute" not in scopes
+            principal
+            and principal.device_id
+            and "*" not in scopes
+            and f"tool:{tool.name}" not in scopes
+            and "tools:execute" not in scopes
         ):
             return PolicyDecision("deny", RiskLevel.HIGH, "Credential is missing tool permissions")
 
@@ -432,20 +442,38 @@ class PolicyEngine:
         account_scoped = tool.name.startswith(("docs_", "drive_"))
         owner_tool = (
             tool.name.startswith(("browser_", "mobile_"))
-            or tool.name in {"whatsapp_send_message", "telegram_send_message", "v_nexus_api_call",
-                             "VectorSearchTool", "GraphQueryTool"}
+            or tool.name
+            in {
+                "whatsapp_send_message",
+                "telegram_send_message",
+                "v_nexus_api_call",
+                "VectorSearchTool",
+                "GraphQueryTool",
+            }
             or tool.metadata.source in {"mcp", "rest", "learned"}
             or tool.metadata.source.startswith("mcp:")
-            or tool.metadata.category in {
-                ToolCategory.FILE, ToolCategory.DESKTOP, ToolCategory.CODE, ToolCategory.SYSTEM,
-                ToolCategory.BROWSER, ToolCategory.MEMORY, ToolCategory.DEVOPS,
+            or tool.metadata.category
+            in {
+                ToolCategory.FILE,
+                ToolCategory.DESKTOP,
+                ToolCategory.CODE,
+                ToolCategory.SYSTEM,
+                ToolCategory.BROWSER,
+                ToolCategory.MEMORY,
+                ToolCategory.DEVOPS,
             }
         )
-        if owner_tool and not account_scoped and not (principal and principal.user_id == 1 and principal.is_admin):
+        if (
+            owner_tool
+            and not account_scoped
+            and not (principal and principal.user_id == 1 and principal.is_admin)
+        ):
             return PolicyDecision("deny", RiskLevel.HIGH, "Tool accesses owner-scoped resources")
 
         if actor_role in ("viewer", "demo") and "*" not in scopes and risk != RiskLevel.LOW:
-            return PolicyDecision("deny", risk, "This credential cannot authorize protected operations")
+            return PolicyDecision(
+                "deny", risk, "This credential cannot authorize protected operations"
+            )
 
         # 4. Prompt-injection escalation guard on untrusted contexts or suspicious args
         if untrusted_context and risk != RiskLevel.LOW and not approval_id:
@@ -455,7 +483,10 @@ class PolicyEngine:
                 tool=tool,
                 validated_args=validated_args,
                 risk=RiskLevel.HIGH,
-                reason="Untrusted external content cannot escalate to non-read-only tools without human approval",
+                reason=(
+                    "Untrusted external content cannot escalate to non-read-only tools "
+                    "without human approval"
+                ),
                 target_resource=target_resource,
                 plan_id=plan_id,
                 step_id=step_id,
@@ -466,11 +497,19 @@ class PolicyEngine:
         for v in validated_args.values():
             if isinstance(v, str):
                 scan = scan_for_prompt_injection(v)
-                if scan.suspicious and scan.severity == "high" and risk != RiskLevel.LOW and not approval_id:
+                if (
+                    scan.suspicious
+                    and scan.severity == "high"
+                    and risk != RiskLevel.LOW
+                    and not approval_id
+                ):
                     return PolicyDecision(
                         decision="deny",
                         risk_level=RiskLevel.PROHIBITED,
-                        reason=f"Blocked suspected prompt-injection payload ({', '.join(scan.matched_rules)})",
+                        reason=(
+                            "Blocked suspected prompt-injection payload "
+                            f"({', '.join(scan.matched_rules)})"
+                        ),
                     )
 
         # 6. Auto-allow authorized LOW-risk operations
@@ -515,7 +554,10 @@ class PolicyEngine:
             tool=tool,
             validated_args=validated_args,
             risk=risk,
-            reason=f"Tool '{tool.name}' is classified as {risk.value}-risk and requires explicit human approval",
+            reason=(
+                f"Tool '{tool.name}' is classified as {risk.value}-risk and requires "
+                "explicit human approval"
+            ),
             target_resource=target_resource,
             plan_id=plan_id,
             step_id=step_id,

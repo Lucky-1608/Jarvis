@@ -14,7 +14,7 @@ that manages the entire conversational voice loop.
 from __future__ import annotations
 
 import asyncio
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Any
 
 import structlog
@@ -25,7 +25,8 @@ from jarvis.server.auth import AuthPrincipal
 logger = structlog.get_logger(__name__)
 
 
-class VoiceState(str, Enum):
+class VoiceState(StrEnum):
+    __str__ = Enum.__str__
     IDLE = "idle"
     LISTENING = "listening"
     TRANSCRIBING = "transcribing"
@@ -93,7 +94,8 @@ class VoiceStateMachine:
 
 
 def list_audio_devices() -> dict[str, Any]:
-    """Enumerate local audio input/output devices cleanly without crashing if sounddevice is absent."""
+    """Enumerate local audio input/output devices cleanly without crashing if sounddevice is
+    absent."""
     try:
         import sounddevice as sd
 
@@ -173,11 +175,10 @@ class VoiceAssistant:
 
     # -- Push-to-Talk (default for CLI) -------------------------------------
 
-    async def listen_and_respond(
-        self, principal: AuthPrincipal | None = None
-    ) -> dict[str, Any]:
+    async def listen_and_respond(self, principal: AuthPrincipal | None = None) -> dict[str, Any]:
         """
-        Single interaction cycle: Idle -> Listening -> Transcribing -> Processing -> Speaking -> Idle.
+        Single interaction cycle: Idle -> Listening -> Transcribing -> Processing -> Speaking ->
+        Idle.
         """
         await self._ensure_components()
 
@@ -186,9 +187,7 @@ class VoiceAssistant:
             logger.info("voice_assistant.listening")
             self._recorder.device = self.state_machine.selected_input_device
             self._recorder.user_id = principal.user_id if principal else None
-            self._recorder.organization_id = (
-                principal.organization_id if principal else None
-            )
+            self._recorder.organization_id = principal.organization_id if principal else None
             self._tts.output_device = self.state_machine.selected_output_device
             self._tts.user_id = principal.user_id if principal else None
             self._tts.organization_id = principal.organization_id if principal else None
@@ -232,13 +231,9 @@ class VoiceAssistant:
                 "model": result.model,
                 "latency_ms": round(result.latency_ms, 1),
                 "transcription_backend": getattr(self._stt, "last_backend", None),
-                "transcription_sent_to_cloud": getattr(
-                    self._stt, "audio_sent_to_cloud", False
-                ),
+                "transcription_sent_to_cloud": getattr(self._stt, "audio_sent_to_cloud", False),
                 "speech_backend": getattr(self._tts, "last_backend", None),
-                "speech_text_sent_to_cloud": getattr(
-                    self._tts, "text_sent_to_cloud", False
-                ),
+                "speech_text_sent_to_cloud": getattr(self._tts, "text_sent_to_cloud", False),
                 "voice_state": self.state_machine.state.value,
             }
         except asyncio.CancelledError:
@@ -283,7 +278,8 @@ class VoiceAssistant:
         """Called when the wake word is detected."""
         logger.info("voice_assistant.wake_word_triggered")
 
-        # Check if the user already spoke a command along with the wake word (e.g. "Jarvis open chrome")
+        # Check if the user already spoke a command along with the wake word (e.g. "Jarvis open
+        # chrome")
         command = ""
         if text:
             cleaned = text.strip()

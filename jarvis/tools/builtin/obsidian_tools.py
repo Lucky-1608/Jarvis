@@ -1,7 +1,7 @@
 """
 Jarvis OS — Built-in Obsidian Sync Tools.
 
-Tools to sync knowledge and read/write notes directly 
+Tools to sync knowledge and read/write notes directly
 to a local Obsidian Markdown vault.
 """
 
@@ -23,6 +23,7 @@ from jarvis.tools.base import (
 
 logger = structlog.get_logger(__name__)
 
+
 class SyncObsidianNoteTool(Tool):
     """Write or update a note in the Obsidian vault."""
 
@@ -30,7 +31,9 @@ class SyncObsidianNoteTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="sync_obsidian_note",
-            description="Create or update a markdown note in the user's Obsidian vault. It is idempotent.",
+            description=(
+                "Create or update a markdown note in the user's Obsidian vault. It is idempotent."
+            ),
             category=ToolCategory.FILE,
             parameters=[
                 ToolParameter(
@@ -68,11 +71,10 @@ class SyncObsidianNoteTool(Tool):
             file_path.parent.mkdir(parents=True, exist_ok=True)
             with open(file_path, "w", encoding="utf-8") as f:
                 f.write(content)
-            
+
             logger.info("obsidian.synced_note", title=title, path=str(file_path))
             return ToolResult(
-                success=True, 
-                output=f"Successfully synced note '{title}' to Obsidian vault."
+                success=True, output=f"Successfully synced note '{title}' to Obsidian vault."
             )
         except Exception as exc:
             return ToolResult(success=False, error=str(exc))
@@ -119,15 +121,13 @@ class ReadObsidianNoteTool(Tool):
             return ToolResult(success=False, error=f"Note '{title}' not found in Obsidian vault.")
 
         try:
-            with open(file_path, "r", encoding="utf-8") as f:
+            with open(file_path, encoding="utf-8") as f:
                 content = f.read()
-            
-            return ToolResult(
-                success=True, 
-                output={"title": title, "content": content}
-            )
+
+            return ToolResult(success=True, output={"title": title, "content": content})
         except Exception as exc:
             return ToolResult(success=False, error=str(exc))
+
 
 def get_obsidian_tools() -> list[Tool]:
     """Return instances of all built-in Obsidian tools."""

@@ -67,7 +67,7 @@ async def test_selected_devices_are_applied_and_unavailable_devices_rejected(mon
 
 @pytest.mark.asyncio
 async def test_local_playback_emits_measured_speaker_activity(tmp_path: Path, monkeypatch) -> None:
-    class CallbackStop(Exception):
+    class CallbackStopError(Exception):
         pass
 
     class OutputStream:
@@ -87,7 +87,7 @@ async def test_local_playback_emits_measured_speaker_activity(tmp_path: Path, mo
                 outdata = np.zeros((frames, 1), dtype=np.int16)
                 try:
                     self.callback(outdata, frames, None, None)
-                except CallbackStop:
+                except CallbackStopError:
                     break
                 remaining -= frames
             return self
@@ -98,7 +98,7 @@ async def test_local_playback_emits_measured_speaker_activity(tmp_path: Path, mo
     monkeypatch.setitem(
         sys.modules,
         "sounddevice",
-        SimpleNamespace(OutputStream=OutputStream, CallbackStop=CallbackStop),
+        SimpleNamespace(OutputStream=OutputStream, CallbackStop=CallbackStopError),
     )
     observed = []
     monkeypatch.setattr(
@@ -132,7 +132,7 @@ async def test_local_playback_emits_measured_speaker_activity(tmp_path: Path, mo
 
 @pytest.mark.asyncio
 async def test_selected_device_decodes_tts_mp3_before_playback(tmp_path: Path, monkeypatch) -> None:
-    class CallbackStop(Exception):
+    class CallbackStopError(Exception):
         pass
 
     class OutputStream:
@@ -145,7 +145,7 @@ async def test_selected_device_decodes_tts_mp3_before_playback(tmp_path: Path, m
 
         def __enter__(self):
             output = np.zeros((1600, 1), dtype=np.int16)
-            with pytest.raises(CallbackStop):
+            with pytest.raises(CallbackStopError):
                 self.callback(output, 1600, None, None)
             return self
 
@@ -169,7 +169,7 @@ async def test_selected_device_decodes_tts_mp3_before_playback(tmp_path: Path, m
     monkeypatch.setitem(
         sys.modules,
         "sounddevice",
-        SimpleNamespace(OutputStream=OutputStream, CallbackStop=CallbackStop),
+        SimpleNamespace(OutputStream=OutputStream, CallbackStop=CallbackStopError),
     )
     monkeypatch.setattr("shutil.which", lambda name: "ffmpeg.exe")
 

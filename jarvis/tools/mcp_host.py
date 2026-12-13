@@ -16,8 +16,8 @@ JSON-RPC 2.0. Deliberately conservative:
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 import structlog
@@ -59,7 +59,11 @@ _BUILTIN_PROMPTS: dict[str, dict[str, Any]] = {
     "bug_triage": {
         "description": "Turn a failure report into a bounded, verifiable task.",
         "arguments": [
-            {"name": "report", "description": "Failure description or log excerpt", "required": True},
+            {
+                "name": "report",
+                "description": "Failure description or log excerpt",
+                "required": True,
+            },
         ],
         "template": (
             "Triage this failure into reproduction steps, likely cause and a minimal "

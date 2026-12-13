@@ -50,9 +50,24 @@ class ContactsSearchTool(Tool):
             category=ToolCategory.COMMUNICATION,
             dangerous=False,
             parameters=[
-                ToolParameter(name="query", type="string", description="Search query (name, email, or phone number)"),
-                ToolParameter(name="max_results", type="integer", description="Max results (1-30)", required=False, default=10),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="query",
+                    type="string",
+                    description="Search query (name, email, or phone number)",
+                ),
+                ToolParameter(
+                    name="max_results",
+                    type="integer",
+                    description="Max results (1-30)",
+                    required=False,
+                    default=10,
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -72,7 +87,9 @@ class ContactsSearchTool(Tool):
                     params={"query": query, "readMask": PERSON_FIELDS, "pageSize": max_results},
                 )
                 if resp.status_code != 200:
-                    return ToolResult(success=False, error=f"People API error: {resp.status_code} — {resp.text}")
+                    return ToolResult(
+                        success=False, error=f"People API error: {resp.status_code} — {resp.text}"
+                    )
 
                 results = resp.json().get("results", [])
                 if not results:
@@ -97,8 +114,17 @@ class ContactsGetDetailsTool(Tool):
             category=ToolCategory.COMMUNICATION,
             dangerous=False,
             parameters=[
-                ToolParameter(name="resource_name", type="string", description="Contact resource name (e.g., 'people/c1234567890')"),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="resource_name",
+                    type="string",
+                    description="Contact resource name (e.g., 'people/c1234567890')",
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -136,8 +162,19 @@ class ContactsListAllTool(Tool):
             category=ToolCategory.COMMUNICATION,
             dangerous=False,
             parameters=[
-                ToolParameter(name="max_results", type="integer", description="Max contacts to return (1-100)", required=False, default=25),
-                ToolParameter(name="account_email", type="string", description="Specific Google account to use", required=False),
+                ToolParameter(
+                    name="max_results",
+                    type="integer",
+                    description="Max contacts to return (1-100)",
+                    required=False,
+                    default=25,
+                ),
+                ToolParameter(
+                    name="account_email",
+                    type="string",
+                    description="Specific Google account to use",
+                    required=False,
+                ),
             ],
         )
 
@@ -153,7 +190,11 @@ class ContactsListAllTool(Tool):
             async with client:
                 resp = await client.get(
                     f"{PEOPLE_BASE}/people/me/connections",
-                    params={"personFields": PERSON_FIELDS, "pageSize": max_results, "sortOrder": "LAST_NAME_ASCENDING"},
+                    params={
+                        "personFields": PERSON_FIELDS,
+                        "pageSize": max_results,
+                        "sortOrder": "LAST_NAME_ASCENDING",
+                    },
                 )
                 if resp.status_code != 200:
                     return ToolResult(success=False, error=f"People API error: {resp.status_code}")

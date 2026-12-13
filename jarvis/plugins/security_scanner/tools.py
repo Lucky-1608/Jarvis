@@ -22,7 +22,13 @@ class StaticAnalysisTool(Tool):
             risk_level=RiskLevel.LOW,
             side_effects="none",
             parameters=[
-                ToolParameter(name="path", type="string", description="Workspace directory or file to scan", required=False, default="jarvis")
+                ToolParameter(
+                    name="path",
+                    type="string",
+                    description="Workspace directory or file to scan",
+                    required=False,
+                    default="jarvis",
+                )
             ],
         )
 
@@ -39,9 +45,13 @@ class StaticAnalysisTool(Tool):
                 text=True,
                 timeout=30,
             )
-            return ToolResult(success=True, output={"stdout": res.stdout[:4000], "returncode": res.returncode})
+            return ToolResult(
+                success=True, output={"stdout": res.stdout[:4000], "returncode": res.returncode}
+            )
         except FileNotFoundError:
-            return ToolResult(success=False, error="bandit CLI is not installed in this environment")
+            return ToolResult(
+                success=False, error="bandit CLI is not installed in this environment"
+            )
         except Exception as exc:
             return ToolResult(success=False, error=str(exc))
 
@@ -51,7 +61,9 @@ class DependencyScannerTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="DependencyScannerTool",
-            description="Audit Python and frontend dependency manifests for unpinned or risky versions.",
+            description=(
+                "Audit Python and frontend dependency manifests for unpinned or risky versions."
+            ),
             category=ToolCategory.CODE,
             risk_level=RiskLevel.LOW,
             side_effects="none",
@@ -67,7 +79,9 @@ class SecretsDetectorTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="SecretsDetectorTool",
-            description="Scan authorized workspace source files for leaked API keys or private keys.",
+            description=(
+                "Scan authorized workspace source files for leaked API keys or private keys."
+            ),
             category=ToolCategory.CODE,
             risk_level=RiskLevel.LOW,
             side_effects="none",

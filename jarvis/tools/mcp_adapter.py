@@ -21,8 +21,8 @@ import asyncio
 import json
 import secrets
 import time
-from dataclasses import dataclass, field
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
@@ -80,7 +80,11 @@ class MCPClient:
         last_exc: Exception | None = None
         # The server may have completed a tool even when its response was lost.
         safe_to_retry = payload["method"] in {
-            "initialize", "ping", "tools/list", "resources/list", "prompts/list",
+            "initialize",
+            "ping",
+            "tools/list",
+            "resources/list",
+            "prompts/list",
         }
         attempts = max(1, min(3, self.config.max_attempts)) if safe_to_retry else 1
         for attempt in range(1, attempts + 1):
@@ -123,7 +127,8 @@ class MCPClient:
             self.last_error = str(exc)
             raise
         if (
-            not isinstance(data, dict) or data.get("jsonrpc") != "2.0"
+            not isinstance(data, dict)
+            or data.get("jsonrpc") != "2.0"
             or data.get("id") != payload["id"]
             or ("error" in data) == ("result" in data)
             or not isinstance(data.get("error", data.get("result")), dict)
@@ -179,7 +184,9 @@ class MCPClient:
                 "notifications/cancelled", {"requestId": request_id, "reason": reason}
             )
         except Exception as exc:
-            logger.debug("mcp.cancel_notification_failed", server=self.config.server_id, error=str(exc))
+            logger.debug(
+                "mcp.cancel_notification_failed", server=self.config.server_id, error=str(exc)
+            )
 
     # -- Tools --------------------------------------------------------------
 
@@ -211,7 +218,9 @@ class MCPClient:
         res = await self._rpc("prompts/list")
         return list(res.get("prompts") or [])
 
-    async def get_prompt(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def get_prompt(
+        self, name: str, arguments: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         return await self._rpc("prompts/get", {"name": name, "arguments": arguments or {}})
 
 
@@ -283,7 +292,9 @@ class MCPManager:
     def __init__(self) -> None:
         self._clients: dict[str, MCPClient] = {}
 
-    def add_server(self, config: MCPServerConfig, *, transport: MCPTransport | None = None) -> MCPClient:
+    def add_server(
+        self, config: MCPServerConfig, *, transport: MCPTransport | None = None
+    ) -> MCPClient:
         client = MCPClient(config, transport=transport)
         self._clients[config.server_id] = client
         return client

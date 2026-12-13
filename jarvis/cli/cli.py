@@ -59,12 +59,14 @@ def main(ctx):
 @main.command()
 def chat():
     """Start an interactive chat session with Jarvis."""
-    console.print(Panel(
-        Text(BANNER, style="cyan bold"),
-        title="[bold white]AI Operating System[/bold white]",
-        border_style="cyan",
-        padding=(0, 2),
-    ))
+    console.print(
+        Panel(
+            Text(BANNER, style="cyan bold"),
+            title="[bold white]AI Operating System[/bold white]",
+            border_style="cyan",
+            padding=(0, 2),
+        )
+    )
     console.print(
         "[dim]Type your message and press Enter. "
         "Type 'exit' or 'quit' to leave. "
@@ -140,12 +142,14 @@ async def _chat_loop():
                 console.print()
 
             # Show response as rendered Markdown
-            console.print(Panel(
-                Markdown(response.content),
-                title="[bold green]Jarvis[/bold green]",
-                border_style="green",
-                padding=(1, 2),
-            ))
+            console.print(
+                Panel(
+                    Markdown(response.content),
+                    title="[bold green]Jarvis[/bold green]",
+                    border_style="green",
+                    padding=(1, 2),
+                )
+            )
 
             # Show metadata
             console.print(
@@ -182,13 +186,17 @@ async def _show_status(brain):
     with console.status("[cyan]Checking health...[/cyan]", spinner="dots"):
         health = await brain.get_health()
 
-    console.print(Panel(
-        f"[bold]Status:[/bold] {health['status']}\n"
-        f"[bold]Tools:[/bold]  {health.get('tools_registered', 0)} registered\n"
-        f"[bold]Memory:[/bold] {health.get('memory_stats', {}).get('conversation_buffer_size', 0)} messages in buffer",
-        title="[bold cyan]System Health[/bold cyan]",
-        border_style="cyan",
-    ))
+    console.print(
+        Panel(
+            f"[bold]Status:[/bold] {health['status']}\n"
+            f"[bold]Tools:[/bold]  {health.get('tools_registered', 0)} registered\n"
+            "[bold]Memory:[/bold] "
+            f"{health.get('memory_stats', {}).get('conversation_buffer_size', 0)} "
+            "messages in buffer",
+            title="[bold cyan]System Health[/bold cyan]",
+            border_style="cyan",
+        )
+    )
 
     # Provider status
     for name, info in health.get("providers", {}).items():
@@ -203,17 +211,19 @@ async def _show_status(brain):
 async def _show_memory(brain):
     """Display memory statistics."""
     stats = await brain.memory.get_stats()
-    console.print(Panel(
-        f"[bold]Working Memory:[/bold] {stats['working_memory_keys']} keys\n"
-        f"[bold]Conversation:[/bold]   {stats['conversation_buffer_size']} messages\n"
-        f"[bold]Collections:[/bold]\n"
-        + "\n".join(
-            f"  • {name}: {info['count']} entries"
-            for name, info in stats.get("collections", {}).items()
-        ),
-        title="[bold cyan]Memory Stats[/bold cyan]",
-        border_style="cyan",
-    ))
+    console.print(
+        Panel(
+            f"[bold]Working Memory:[/bold] {stats['working_memory_keys']} keys\n"
+            f"[bold]Conversation:[/bold]   {stats['conversation_buffer_size']} messages\n"
+            f"[bold]Collections:[/bold]\n"
+            + "\n".join(
+                f"  • {name}: {info['count']} entries"
+                for name, info in stats.get("collections", {}).items()
+            ),
+            title="[bold cyan]Memory Stats[/bold cyan]",
+            border_style="cyan",
+        )
+    )
     console.print()
 
 
@@ -230,9 +240,7 @@ def serve(host: str, port: int, reload: bool, wake_word: bool):
     import uvicorn
 
     loopback_hosts = {"127.0.0.1", "localhost", "::1"}
-    auth_enabled = os.getenv("JARVIS_REQUIRE_AUTH", "false").lower() in {
-        "1", "true", "yes", "on"
-    }
+    auth_enabled = os.getenv("JARVIS_REQUIRE_AUTH", "false").lower() in {"1", "true", "yes", "on"}
     secret = os.getenv("JARVIS_SECRET_KEY", "")
     placeholder_secret = secret in {
         "",
@@ -250,11 +258,13 @@ def serve(host: str, port: int, reload: bool, wake_word: bool):
     if wake_word:
         os.environ["JARVIS_ENABLE_WAKE_WORD"] = "true"
 
-    console.print(Panel(
-        Text(BANNER, style="cyan bold"),
-        title="[bold white]API Server[/bold white]",
-        border_style="cyan",
-    ))
+    console.print(
+        Panel(
+            Text(BANNER, style="cyan bold"),
+            title="[bold white]API Server[/bold white]",
+            border_style="cyan",
+        )
+    )
     console.print(f"[green]Starting server on {host}:{port}[/green]")
     if wake_word:
         console.print("[cyan]🎤 Background wake word listener enabled ('Hey Jarvis').[/cyan]")
@@ -269,6 +279,7 @@ def serve(host: str, port: int, reload: bool, wake_word: bool):
     }
     if reload:
         import jarvis
+
         jarvis_dir = Path(jarvis.__file__).resolve().parent
         run_kwargs["reload_dirs"] = [
             str(jarvis_dir / "server"),
@@ -351,11 +362,13 @@ async def _quick_tools():
 )
 def voice(mode: str):
     """Start the voice assistant."""
-    console.print(Panel(
-        Text(BANNER, style="cyan bold"),
-        title="[bold white]Voice Assistant[/bold white]",
-        border_style="magenta",
-    ))
+    console.print(
+        Panel(
+            Text(BANNER, style="cyan bold"),
+            title="[bold white]Voice Assistant[/bold white]",
+            border_style="magenta",
+        )
+    )
     console.print(f"[magenta]Mode: {mode}[/magenta]\n")
     asyncio.run(_voice_loop(mode))
 
@@ -373,7 +386,9 @@ async def _voice_loop(mode: str):
             pass
 
     elif mode == "continuous":
-        console.print("[dim]Continuous mode — always listening. Say 'exit' or Ctrl+C to stop.[/dim]\n")
+        console.print(
+            "[dim]Continuous mode — always listening. Say 'exit' or Ctrl+C to stop.[/dim]\n"
+        )
         try:
             await assistant.start_continuous_mode()
         except KeyboardInterrupt:
@@ -387,7 +402,9 @@ async def _voice_loop(mode: str):
         )
         try:
             while True:
-                user = console.input("[bold magenta]Press Enter to speak (or 'exit') ▸ [/bold magenta]").strip()
+                user = console.input(
+                    "[bold magenta]Press Enter to speak (or 'exit') ▸ [/bold magenta]"
+                ).strip()
                 if user.lower() in ("exit", "quit"):
                     break
 
@@ -399,12 +416,14 @@ async def _voice_loop(mode: str):
                     continue
 
                 console.print(f"[dim]You said: {result.get('text', '')}[/dim]")
-                console.print(Panel(
-                    Markdown(result.get("response", "")),
-                    title="[bold green]Jarvis[/bold green]",
-                    border_style="green",
-                    padding=(1, 2),
-                ))
+                console.print(
+                    Panel(
+                        Markdown(result.get("response", "")),
+                        title="[bold green]Jarvis[/bold green]",
+                        border_style="green",
+                        padding=(1, 2),
+                    )
+                )
                 console.print(
                     f"  [dim]{result.get('provider', '')}/{result.get('model', '')} • "
                     f"{result.get('latency_ms', 0)}ms[/dim]\n"

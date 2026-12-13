@@ -9,6 +9,7 @@ from jarvis.tools.base import Tool, ToolCategory, ToolMetadata, ToolParameter, T
 
 logger = structlog.get_logger(__name__)
 
+
 class N8nTool(Tool):
     """
     Tool to manage n8n workflows via the n8n REST API.
@@ -23,7 +24,10 @@ class N8nTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="n8n_workflows",
-            description="Manage n8n workflows. Use this tool to list, create, get, or update workflows in the local n8n instance.",
+            description=(
+                "Manage n8n workflows. Use this tool to list, create, get, or update "
+                "workflows in the local n8n instance."
+            ),
             category=ToolCategory.SYSTEM,
             dangerous=False,
             parameters=[
@@ -31,21 +35,24 @@ class N8nTool(Tool):
                     name="action",
                     type="string",
                     description="The action to perform: 'list', 'get', 'create', or 'update'.",
-                    enum=["list", "get", "create", "update"]
+                    enum=["list", "get", "create", "update"],
                 ),
                 ToolParameter(
                     name="workflow_id",
                     type="string",
                     description="The ID of the workflow (required for 'get' and 'update').",
-                    required=False
+                    required=False,
                 ),
                 ToolParameter(
                     name="payload",
                     type="string",
-                    description="JSON string representing the workflow configuration (name, nodes, connections). Required for 'create' and 'update'.",
-                    required=False
-                )
-            ]
+                    description=(
+                        "JSON string representing the workflow configuration (name, nodes, "
+                        "connections). Required for 'create' and 'update'."
+                    ),
+                    required=False,
+                ),
+            ],
         )
 
     def _get_headers(self) -> dict[str, str]:
@@ -72,28 +79,45 @@ class N8nTool(Tool):
         async with httpx.AsyncClient() as client:
             try:
                 if action == "list":
-                    res = await client.get(f"{self.base_url}/workflows", headers=self._get_headers())
+                    res = await client.get(
+                        f"{self.base_url}/workflows", headers=self._get_headers()
+                    )
                     res.raise_for_status()
                     return ToolResult(success=True, output=res.json())
 
                 elif action == "get":
                     if not workflow_id:
-                        return ToolResult(success=False, error="'workflow_id' is required for 'get' action.")
-                    res = await client.get(f"{self.base_url}/workflows/{workflow_id}", headers=self._get_headers())
+                        return ToolResult(
+                            success=False, error="'workflow_id' is required for 'get' action."
+                        )
+                    res = await client.get(
+                        f"{self.base_url}/workflows/{workflow_id}", headers=self._get_headers()
+                    )
                     res.raise_for_status()
                     return ToolResult(success=True, output=res.json())
 
                 elif action == "create":
                     if not payload:
-                        return ToolResult(success=False, error="'payload' is required for 'create' action.")
-                    res = await client.post(f"{self.base_url}/workflows", headers=self._get_headers(), json=payload)
+                        return ToolResult(
+                            success=False, error="'payload' is required for 'create' action."
+                        )
+                    res = await client.post(
+                        f"{self.base_url}/workflows", headers=self._get_headers(), json=payload
+                    )
                     res.raise_for_status()
                     return ToolResult(success=True, output=res.json())
 
                 elif action == "update":
                     if not workflow_id or not payload:
-                        return ToolResult(success=False, error="'workflow_id' and 'payload' are required for 'update' action.")
-                    res = await client.put(f"{self.base_url}/workflows/{workflow_id}", headers=self._get_headers(), json=payload)
+                        return ToolResult(
+                            success=False,
+                            error="'workflow_id' and 'payload' are required for 'update' action.",
+                        )
+                    res = await client.put(
+                        f"{self.base_url}/workflows/{workflow_id}",
+                        headers=self._get_headers(),
+                        json=payload,
+                    )
                     res.raise_for_status()
                     return ToolResult(success=True, output=res.json())
 
@@ -101,9 +125,12 @@ class N8nTool(Tool):
                     return ToolResult(success=False, error=f"Unknown action '{action}'.")
 
             except httpx.HTTPStatusError as e:
-                return ToolResult(success=False, error=f"API Error: {e.response.status_code} - {e.response.text}")
+                return ToolResult(
+                    success=False, error=f"API Error: {e.response.status_code} - {e.response.text}"
+                )
             except Exception as e:
                 return ToolResult(success=False, error=f"Request failed: {str(e)}")
+
 
 def get_n8n_tools() -> list[Tool]:
     """Return all n8n tools."""

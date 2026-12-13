@@ -1,4 +1,5 @@
 """Jarvis OS — Authenticated Knowledge Graph API routes."""
+
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -98,7 +99,9 @@ class AddProjectRequest(BaseModel):
 
 
 @router.post("/project")
-async def add_project(req: AddProjectRequest, principal: AuthPrincipal = Depends(get_current_principal)):
+async def add_project(
+    req: AddProjectRequest, principal: AuthPrincipal = Depends(get_current_principal)
+):
     brain = get_brain()
     registry = getattr(brain, "_graph_registry", None)
     if not registry:

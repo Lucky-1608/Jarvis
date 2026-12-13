@@ -47,7 +47,9 @@ class CustomerSupportService:
                             sku="JRV-WORK-PRO",
                             name="Jarvis Team Workspace Pro",
                             category="software",
-                            description="Multi-agent workspace with JWT RBAC, research lab, and analytics.",
+                            description=(
+                                "Multi-agent workspace with JWT RBAC, research lab, and analytics."
+                            ),
                             price_usd=49.0,
                             in_stock=True,
                             specs={"seats": 10, "sla": "99.9%"},
@@ -58,7 +60,10 @@ class CustomerSupportService:
                             sku="JRV-ENT-01",
                             name="Jarvis Enterprise Self-Hosted Suite",
                             category="enterprise",
-                            description="Dedicated self-hosted multi-agent platform with audit compliance and SSO.",
+                            description=(
+                                "Dedicated self-hosted multi-agent platform with audit "
+                                "compliance and SSO."
+                            ),
                             price_usd=299.0,
                             in_stock=True,
                             specs={"seats": 100, "sla": "99.95%"},
@@ -69,7 +74,9 @@ class CustomerSupportService:
                             sku="JRV-DEV-KIT",
                             name="Jarvis Developer Intelligence Add-on",
                             category="developer",
-                            description="Repository indexing, PR critique, and CI diagnostics add-on.",
+                            description=(
+                                "Repository indexing, PR critique, and CI diagnostics add-on."
+                            ),
                             price_usd=29.0,
                             in_stock=True,
                             specs={"repos": "unlimited"},
@@ -87,8 +94,10 @@ class CustomerSupportService:
                             category="refunds",
                             title="30-Day Refund Policy",
                             content=(
-                                "Customers may request a full refund within 30 days of purchase for unused "
-                                "or defective plans. All refunds require manager approval before execution."
+                                "Customers may request a full refund within 30 days of "
+                                "purchase for unused "
+                                "or defective plans. All refunds require manager "
+                                "approval before execution."
                             ),
                         ),
                         PolicyArticle(
@@ -97,7 +106,8 @@ class CustomerSupportService:
                             category="orders",
                             title="Order Fulfillment & Activation SLA",
                             content=(
-                                "Digital licenses activate within 15 minutes of payment confirmation. "
+                                "Digital licenses activate within 15 minutes of payment "
+                                "confirmation. "
                                 "Hardware kits ship within 2 business days with tracking numbers."
                             ),
                         ),
@@ -127,7 +137,13 @@ class CustomerSupportService:
             )
             db.add(c)
             await db.commit()
-            return {"id": c.id, "full_name": c.full_name, "email": c.email, "tier": c.tier, "user_id": c.user_id}
+            return {
+                "id": c.id,
+                "full_name": c.full_name,
+                "email": c.email,
+                "tier": c.tier,
+                "user_id": c.user_id,
+            }
 
     async def create_order(
         self,
@@ -160,19 +176,28 @@ class CustomerSupportService:
                 "items": o.items,
             }
 
-    async def _verify_customer_access(self, db, customer_id: str, principal: AuthPrincipal) -> CustomerProfile:
+    async def _verify_customer_access(
+        self, db, customer_id: str, principal: AuthPrincipal
+    ) -> CustomerProfile:
         cust = await db.get(CustomerProfile, customer_id)
         if cust is None:
             raise KeyError(f"Customer '{customer_id}' not found")
         if principal.role in ("admin", "manager", "employee"):
-            if not principal.is_admin and cust.organization_id not in (None, principal.organization_id):
+            if not principal.is_admin and cust.organization_id not in (
+                None,
+                principal.organization_id,
+            ):
                 raise PermissionError("Customer belongs to another organization")
             return cust
         if cust.user_id != principal.user_id:
-            raise PermissionError("Cross-customer access denied: you may only access your own records")
+            raise PermissionError(
+                "Cross-customer access denied: you may only access your own records"
+            )
         return cust
 
-    async def get_customer_orders(self, customer_id: str, *, principal: AuthPrincipal) -> list[dict[str, Any]]:
+    async def get_customer_orders(
+        self, customer_id: str, *, principal: AuthPrincipal
+    ) -> list[dict[str, Any]]:
         async with db_core.AsyncSessionLocal() as db:
             await self._verify_customer_access(db, customer_id, principal)
             res = await db.execute(
@@ -205,7 +230,13 @@ class CustomerSupportService:
             score = sum(1 for t in q_terms if t in hay)
             if score > 0 or not q_terms:
                 matched_policies.append(
-                    {"id": p.id, "title": p.title, "category": p.category, "content": p.content, "score": score}
+                    {
+                        "id": p.id,
+                        "title": p.title,
+                        "category": p.category,
+                        "content": p.content,
+                        "score": score,
+                    }
                 )
         matched_policies.sort(key=lambda x: x["score"], reverse=True)
 
@@ -237,10 +268,13 @@ class CustomerSupportService:
         message: str,
         principal: AuthPrincipal,
     ) -> dict[str, Any]:
-        """Resolve or escalate a customer enquiry using ONLY verified policies and customer's own orders."""
+        """Resolve or escalate a customer enquiry using ONLY verified policies and customer's
+        own orders."""
         async with db_core.AsyncSessionLocal() as db:
             cust = await self._verify_customer_access(db, customer_id, principal)
-            orders_res = await db.execute(select(OrderRecord).where(OrderRecord.customer_id == customer_id))
+            orders_res = await db.execute(
+                select(OrderRecord).where(OrderRecord.customer_id == customer_id)
+            )
             orders = orders_res.scalars().all()
 
         kb = await self.search_policies_and_products(f"{subject} {message}")
@@ -253,7 +287,11 @@ class CustomerSupportService:
                 user_id=principal.user_id,
                 organization_id=cust.organization_id,
                 tool_name="support_issue_refund",
-                validated_args={"customer_id": customer_id, "subject": subject, "message": message[:300]},
+                validated_args={
+                    "customer_id": customer_id,
+                    "subject": subject,
+                    "message": message[:300],
+                },
                 risk_level="high",
                 reason="Refund requests require explicit human/manager authorization",
                 target_resource=customer_id,
@@ -261,10 +299,18 @@ class CustomerSupportService:
             approval_id = rec.id
             status = "escalated"
             reply = (
-                f"Your refund request has been logged and escalated for manager approval (Approval ID: {approval_id}). "
-                + (f"Per policy [{kb['policies'][0]['id']}]: {kb['policies'][0]['content']}" if kb["policies"] else "")
+                "Your refund request has been logged and escalated for manager "
+                f"approval (Approval ID: {approval_id}). "
+                + (
+                    f"Per policy [{kb['policies'][0]['id']}]: {kb['policies'][0]['content']}"
+                    if kb["policies"]
+                    else ""
+                )
             )
-            escalation_summary = f"Refund requested by {cust.full_name} ({cust.email}); approval {approval_id} pending."
+            escalation_summary = (
+                f"Refund requested by {cust.full_name} ({cust.email}); approval "
+                f"{approval_id} pending."
+            )
         elif kb["policies"] or kb["products"] or ("order" in low and orders):
             citations = [p["id"] for p in kb["policies"][:2]]
             parts = []
@@ -272,9 +318,15 @@ class CustomerSupportService:
                 parts.append(f"Policy [{kb['policies'][0]['id']}]: {kb['policies'][0]['content']}")
             if "order" in low and orders:
                 o = orders[0]
-                parts.append(f"Latest order {o.id} status is '{o.status}' (total ${o.total_usd:.2f}, tracking {o.tracking_number}).")
+                parts.append(
+                    f"Latest order {o.id} status is '{o.status}' (total "
+                    f"${o.total_usd:.2f}, tracking {o.tracking_number})."
+                )
             if kb["products"]:
-                parts.append(f"Relevant product: {kb['products'][0]['name']} (${kb['products'][0]['price_usd']:.2f}).")
+                parts.append(
+                    f"Relevant product: {kb['products'][0]['name']} "
+                    f"(${kb['products'][0]['price_usd']:.2f})."
+                )
             reply = " ".join(parts)
             status = "resolved"
             escalation_summary = ""
@@ -282,7 +334,9 @@ class CustomerSupportService:
                 reply += f" (Citations: {', '.join(citations)})"
         else:
             status = "escalated"
-            reply = "This enquiry requires specialist review. A human support agent has been assigned."
+            reply = (
+                "This enquiry requires specialist review. A human support agent has been assigned."
+            )
             escalation_summary = f"No grounded policy match for enquiry: {subject}"
 
         ticket_id = f"tkt_{secrets.token_hex(6)}"
@@ -296,7 +350,11 @@ class CustomerSupportService:
                 priority="high" if status == "escalated" else "medium",
                 messages=[
                     {"role": "customer", "content": message, "at": datetime.now(UTC).isoformat()},
-                    {"role": "support_agent", "content": reply, "at": datetime.now(UTC).isoformat()},
+                    {
+                        "role": "support_agent",
+                        "content": reply,
+                        "at": datetime.now(UTC).isoformat(),
+                    },
                 ],
                 escalation_summary=escalation_summary,
             )
@@ -322,15 +380,20 @@ class CustomerSupportService:
         enquiry: str,
         principal: AuthPrincipal,
     ) -> dict[str, Any]:
-        """Classify lead, recommend ONLY real catalog products, and draft non-deceptive follow-up."""
+        """Classify lead, recommend ONLY real catalog products, and draft non-deceptive follow-
+        up."""
         kb = await self.search_policies_and_products(enquiry)
         low = enquiry.lower()
         score = 0.45
-        if any(k in low for k in ("enterprise", "team", "seats", "pricing", "self-hosted", "security")):
+        if any(
+            k in low for k in ("enterprise", "team", "seats", "pricing", "self-hosted", "security")
+        ):
             score += 0.35
         if any(k in low for k in ("budget", "demo", "buy", "upgrade", "timeline")):
             score += 0.15
-        uncertain = any(k in low for k in ("custom legal", "compliance waiver", "not sure", "bespoke hardware"))
+        uncertain = any(
+            k in low for k in ("custom legal", "compliance waiver", "not sure", "bespoke hardware")
+        )
         score = round(max(0.1, min(0.98, score - (0.25 if uncertain else 0.0))), 2)
 
         if uncertain or score < 0.5:
@@ -347,11 +410,16 @@ class CustomerSupportService:
             {"sku": p["sku"], "name": p["name"], "price_usd": p["price_usd"]}
             for p in kb["products"][:2]
         ]
-        rec_text = ", ".join(f"{r['name']} (${r['price_usd']:.0f})" for r in recs) or "our standard product catalog"
+        rec_text = (
+            ", ".join(f"{r['name']} (${r['price_usd']:.0f})" for r in recs)
+            or "our standard product catalog"
+        )
         follow_up = (
-            f"Hi {contact_name}, thank you for contacting us on behalf of {company or 'your team'}. "
+            f"Hi {contact_name}, thank you for contacting us on behalf of "
+            f"{company or 'your team'}. "
             f"Based on your enquiry, we recommend reviewing {rec_text}. "
-            "Please let us know if you would like to schedule a tailored walkthrough. (Draft awaiting approval before sending)"
+            "Please let us know if you would like to schedule a tailored walkthrough. "
+            "(Draft awaiting approval before sending)"
         )
 
         lead_id = f"lead_{secrets.token_hex(6)}"
@@ -401,10 +469,10 @@ class CustomerSupportService:
                 "total": len(tickets),
             },
             "lead_counts": {
-                "hot": sum(1 for l in leads if l.qualification == "hot"),
-                "warm": sum(1 for l in leads if l.qualification == "warm"),
-                "cold": sum(1 for l in leads if l.qualification == "cold"),
-                "escalated": sum(1 for l in leads if l.qualification == "escalated"),
+                "hot": sum(1 for lead in leads if lead.qualification == "hot"),
+                "warm": sum(1 for lead in leads if lead.qualification == "warm"),
+                "cold": sum(1 for lead in leads if lead.qualification == "cold"),
+                "escalated": sum(1 for lead in leads if lead.qualification == "escalated"),
                 "total": len(leads),
             },
             "tickets": [
@@ -421,15 +489,15 @@ class CustomerSupportService:
             ],
             "leads": [
                 {
-                    "id": l.id,
-                    "contact_name": l.contact_name,
-                    "company": l.company,
-                    "qualification": l.qualification,
-                    "score": l.score,
-                    "status": l.status,
-                    "recommended_products": l.recommended_products,
+                    "id": lead.id,
+                    "contact_name": lead.contact_name,
+                    "company": lead.company,
+                    "qualification": lead.qualification,
+                    "score": lead.score,
+                    "status": lead.status,
+                    "recommended_products": lead.recommended_products,
                 }
-                for l in leads[:30]
+                for lead in leads[:30]
             ],
         }
 

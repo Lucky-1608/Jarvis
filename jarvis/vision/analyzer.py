@@ -29,38 +29,49 @@ from jarvis.router.ai_router import AIRouter
 logger = structlog.get_logger(__name__)
 
 # System prompt for vision analysis
-VISION_SYSTEM_PROMPT = """You are the Vision Engine of Jarvis OS.
-You analyze screenshots and images to understand what's on screen.
-
-## Your Capabilities
-- Read text, dialogs, and error messages
-- Detect buttons, menus, and UI elements
-- Analyze page layouts and application state
-- Understand error states and suggest fixes
-- Extract tabular data
-- Identify application names and windows
-
-## Response Format
-Always respond with valid JSON:
-```json
-{
-  "summary": "Extremely detailed description of everything visible. You MUST transcribe visible code, terminal output, and text verbatim if an editor or console is open.",
-  "elements": [
-    {
-      "type": "button|text|input|menu|dialog|error|image|table|code|other",
-      "content": "The exact text or description of the element",
-      "location": "top-left|top-center|top-right|center|bottom-left|bottom-center|bottom-right",
-      "coordinates": {"x": 0, "y": 0, "width": 0, "height": 0}
-    }
-  ],
-  "application": "Name of the visible application (if identifiable)",
-  "errors_detected": ["List of any error messages or issues seen verbatim"],
-  "recommended_actions": ["Suggested next steps based on what's visible"],
-  "confidence": 0.95
-}
-```
-
-If you cannot analyze the image, set confidence to 0 and explain in summary. Never apologize or say you cannot see the code if it is clearly visible."""
+VISION_SYSTEM_PROMPT = (
+    "You are the Vision Engine of Jarvis OS.\n"
+    "You analyze screenshots and images to understand what's on screen.\n"
+    "\n"
+    "## Your Capabilities\n"
+    "- Read text, dialogs, and error messages\n"
+    "- Detect buttons, menus, and UI elements\n"
+    "- Analyze page layouts and application state\n"
+    "- Understand error states and suggest fixes\n"
+    "- Extract tabular data\n"
+    "- Identify application names and windows\n"
+    "\n"
+    "## Response Format\n"
+    "Always respond with valid JSON:\n"
+    "```json\n"
+    "{\n"
+    '  "summary": "Extremely detailed description of everything visible. '
+    "You MUST transcribe visible code, terminal output, and text verbatim "
+    'if an editor or console is open.",\n'
+    '  "elements": [\n'
+    "    {\n"
+    '      "type": '
+    '"button|text|input|menu|dialog|error|image|table|code|other",\n'
+    '      "content": "The exact text or description of the element",\n'
+    '      "location": '
+    '"top-left|top-center|top-right|center|bottom-left|bottom-center|bott'
+    'om-right",\n'
+    '      "coordinates": {"x": 0, "y": 0, "width": 0, "height": 0}\n'
+    "    }\n"
+    "  ],\n"
+    '  "application": "Name of the visible application (if identifiable)",\n'
+    '  "errors_detected": ["List of any error messages or issues seen '
+    'verbatim"],\n'
+    '  "recommended_actions": ["Suggested next steps based on what\'s '
+    'visible"],\n'
+    '  "confidence": 0.95\n'
+    "}\n"
+    "```\n"
+    "\n"
+    "If you cannot analyze the image, set confidence to 0 and explain in "
+    "summary. Never apologize or say you cannot see the code if it is "
+    "clearly visible."
+)
 
 
 @dataclass
@@ -114,7 +125,9 @@ class VisionAnalyzer:
             if raw_vision_provider.lower() in ("", "auto", "ollama_gateway")
             else raw_vision_provider
         )
-        self._fallback_model = getattr(settings, "vision_model", "gemma4:cloud").strip() or "gemma4:cloud"
+        self._fallback_model = (
+            getattr(settings, "vision_model", "gemma4:cloud").strip() or "gemma4:cloud"
+        )
 
     async def inspect_uia_and_ocr(
         self,
@@ -122,17 +135,29 @@ class VisionAnalyzer:
         hwnd: int = 0,
         image_b64: str | None = None,
     ) -> dict[str, Any]:
-        """Deterministic accessibility-tree (UIA) + optional local OCR inspection before Vision LLM."""
+        """Deterministic accessibility-tree (UIA) + optional local OCR inspection before Vision
+        LLM."""
         import asyncio
+
         from jarvis.automation.desktop.native_engine import native_desktop_engine
 
-        uia_data: dict[str, Any] = {"available": False, "foreground": {}, "focused": {}, "elements": []}
+        uia_data: dict[str, Any] = {
+            "available": False,
+            "foreground": {},
+            "focused": {},
+            "elements": [],
+        }
         if native_desktop_engine.is_available:
             try:
                 fg = await asyncio.to_thread(native_desktop_engine.get_foreground_info)
                 focused = await asyncio.to_thread(native_desktop_engine.get_focused_element)
                 elems = await asyncio.to_thread(native_desktop_engine.inspect_uia_tree, hwnd, 3)
-                uia_data = {"available": True, "foreground": fg, "focused": focused, "elements": elems}
+                uia_data = {
+                    "available": True,
+                    "foreground": fg,
+                    "focused": focused,
+                    "elements": elems,
+                }
             except Exception as exc:
                 uia_data["error"] = str(exc)
 
@@ -141,8 +166,10 @@ class VisionAnalyzer:
         if image_b64:
             try:
                 import importlib.util
+
                 if importlib.util.find_spec("pytesseract") is not None:
                     import io
+
                     import pytesseract
                     from PIL import Image
 
@@ -181,11 +208,13 @@ class VisionAnalyzer:
         """
         router = self._ensure_router()
 
-        await self._bus.publish(Event(
-            type=EventTypes.VISION_STARTED,
-            data={"query": query[:100]},
-            source="vision_analyzer",
-        ))
+        await self._bus.publish(
+            Event(
+                type=EventTypes.VISION_STARTED,
+                data={"query": query[:100]},
+                source="vision_analyzer",
+            )
+        )
 
         # Build the vision message with image
         messages = [
@@ -195,9 +224,7 @@ class VisionAnalyzer:
                 content=[
                     {
                         "type": "image_url",
-                        "image_url": {
-                            "url": f"data:image/png;base64,{image_base64}"
-                        },
+                        "image_url": {"url": f"data:image/png;base64,{image_base64}"},
                     },
                     {
                         "type": "text",
@@ -253,15 +280,17 @@ class VisionAnalyzer:
                 raw_response=str(exc),
             )
 
-        await self._bus.publish(Event(
-            type=EventTypes.VISION_COMPLETED,
-            data={
-                "summary": result.summary[:100],
-                "elements_count": len(result.elements),
-                "confidence": result.confidence,
-            },
-            source="vision_analyzer",
-        ))
+        await self._bus.publish(
+            Event(
+                type=EventTypes.VISION_COMPLETED,
+                data={
+                    "summary": result.summary[:100],
+                    "elements_count": len(result.elements),
+                    "confidence": result.confidence,
+                },
+                source="vision_analyzer",
+            )
+        )
 
         logger.info(
             "vision.analyzed",
@@ -290,7 +319,13 @@ class VisionAnalyzer:
         image_b64 = base64.b64encode(image_bytes).decode("utf-8")
         return await self.analyze_screenshot(image_b64, query=query)
 
-    async def read_screen(self, target: str = "pc", query: str = "What application is open? What's happening on screen? Describe all visible elements.") -> VisionResult:
+    async def read_screen(
+        self,
+        target: str = "pc",
+        query: str = (
+            "What application is open? What's happening on screen? Describe all visible elements."
+        ),
+    ) -> VisionResult:
         """Capture and analyze the current screen."""
         normalized_target = "mobile" if target in ("phone", "mobile", "android") else "pc"
         from jarvis.vision.screenshot import ScreenCapture
@@ -306,6 +341,7 @@ class VisionAnalyzer:
             if normalized_target == "mobile":
                 try:
                     from jarvis.server.companion_manager import companion_manager
+
                     if companion_manager.has_companions():
                         ui_res = await companion_manager.send_command_and_wait(
                             action="read_screen",
@@ -315,7 +351,10 @@ class VisionAnalyzer:
                         )
                         elements_dump = ui_res.get("output", "[]")
                         return VisionResult(
-                            summary=f"Mobile screen elements read via AccessibilityService: {elements_dump[:200]}...",
+                            summary=(
+                                "Mobile screen elements read via AccessibilityService: "
+                                f"{elements_dump[:200]}..."
+                            ),
                             elements=[elements_dump],
                             application="Mobile Device",
                             confidence=0.8,
@@ -331,7 +370,10 @@ class VisionAnalyzer:
         capture = await ScreenCapture.capture_full_screen()
         return await self.analyze_screenshot(
             capture["base64"],
-            query=f"Find this element on screen: '{description}'. Return its location and how to interact with it.",
+            query=(
+                f"Find this element on screen: '{description}'. Return its location and how "
+                "to interact with it."
+            ),
         )
 
     async def read_error(self) -> VisionResult:
@@ -341,7 +383,10 @@ class VisionAnalyzer:
         capture = await ScreenCapture.capture_full_screen()
         return await self.analyze_screenshot(
             capture["base64"],
-            query="Look for any error messages, warnings, or problems on screen. Describe them and suggest fixes.",
+            query=(
+                "Look for any error messages, warnings, or problems on screen. Describe "
+                "them and suggest fixes."
+            ),
         )
 
     def _parse_vision_response(self, content: str) -> VisionResult:
@@ -350,6 +395,7 @@ class VisionAnalyzer:
 
         # Try to extract JSON from markdown blocks or braces if direct load fails
         import re
+
         json_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", content, re.DOTALL)
         brace_match = re.search(r"(\{.*\})", content, re.DOTALL)
 

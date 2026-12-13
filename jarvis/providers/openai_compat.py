@@ -95,7 +95,9 @@ class OpenAICompatibleProvider(AIProvider):
         cfg = get_settings().openai_compat
         if name:
             self.name = name
-        raw_url = (base_url if base_url is not None else cfg.base_url).strip().strip("\"'").rstrip("/")
+        raw_url = (
+            (base_url if base_url is not None else cfg.base_url).strip().strip("\"'").rstrip("/")
+        )
         self._base_url = raw_url
         self._key_rotator = APIKeyRotator(
             api_keys if api_keys is not None else cfg.api_keys,
@@ -182,7 +184,9 @@ class OpenAICompatibleProvider(AIProvider):
                 )
             except (httpx.HTTPStatusError, httpx.ConnectError, httpx.TimeoutException) as exc:
                 last_error = exc
-                status_code = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                status_code = (
+                    exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                )
                 if status_code == 429:
                     self.handle_rate_limit(exc.response, key_rotator=self._key_rotator)
                     break
@@ -247,9 +251,7 @@ class OpenAICompatibleProvider(AIProvider):
     async def embed(self, texts: list[str], *, model: str | None = None) -> list[list[float]]:
         resolved_model = model or self._default_model
         self._check_configured(resolved_model)
-        async with httpx.AsyncClient(
-            timeout=self._timeout, transport=self._transport
-        ) as client:
+        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
             resp = await client.post(
                 f"{self._base_url}/embeddings",
                 json={"model": resolved_model, "input": texts},
@@ -273,9 +275,7 @@ class OpenAICompatibleProvider(AIProvider):
             )
         start = self._timer()
         try:
-            async with httpx.AsyncClient(
-                timeout=8.0, transport=self._transport
-            ) as client:
+            async with httpx.AsyncClient(timeout=8.0, transport=self._transport) as client:
                 resp = await client.get(f"{self._base_url}/models", headers=self._headers())
                 resp.raise_for_status()
             return ProviderHealth(
@@ -366,9 +366,7 @@ class LocalOllamaProvider(OpenAICompatibleProvider):
         resolved_model = model or self._embedding_model
         if not resolved_model:
             raise ConnectionError("Local Ollama embedding model is not configured")
-        async with httpx.AsyncClient(
-            timeout=self._timeout, transport=self._transport
-        ) as client:
+        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
             resp = await client.post(
                 f"{self._raw_ollama_root}/api/embed",
                 json={"model": resolved_model, "input": texts},
@@ -387,9 +385,7 @@ class LocalOllamaProvider(OpenAICompatibleProvider):
             )
         start = self._timer()
         try:
-            async with httpx.AsyncClient(
-                timeout=5.0, transport=self._transport
-            ) as client:
+            async with httpx.AsyncClient(timeout=5.0, transport=self._transport) as client:
                 resp = await client.get(f"{self._raw_ollama_root}/api/tags")
                 resp.raise_for_status()
             return ProviderHealth(
