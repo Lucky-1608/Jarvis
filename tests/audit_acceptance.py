@@ -219,6 +219,29 @@ def browser_walk(api: httpx.Client, area: Path, key: str) -> None:
             page.context.set_offline(False)
         page.get_by_text("Offline", exact=True).first.wait_for(state="hidden")
         print("palette focus, Escape, 2D fallback and network recovery passed", flush=True)
+        page.wait_for_timeout(1500)
+        pending = checkpoint(api, "cancel-me.txt")
+        plan_route = "/api/plans/" + pending["id"]
+        for state, operation in (
+            ("awaiting_approval", ""),
+            ("paused", "pause"),
+            ("idle", "cancel"),
+        ):
+            if operation:
+                api.post(plan_route + "/" + operation).raise_for_status()
+            core = page.locator("[data-core-mode=command]").first
+            page.wait_for_function(
+                "() => document.querySelector('[data-core-mode=command]')?.dataset.coreState === "
+                + json.dumps(state),
+                timeout=10000,
+            )
+            assert core.get_attribute("data-core-state") == state
+            page.wait_for_timeout(500)
+            page.screenshot(path=str(area / f"{state}.png"))
+        assert not (area / "files" / "cancel-me.txt").exists()
+        stale = pending["steps"][1]["approval_id"]
+        assert api.post(f"/api/trust/approvals/{stale}/approve").status_code == 400
+        print("approval, paused and cancelled core states passed", flush=True)
         for i, route in enumerate(ROUTES, 1):
             page.evaluate("route => {location.hash=route}", route)
             page.wait_for_timeout(850)
@@ -274,6 +297,10 @@ def browser_walk(api: httpx.Client, area: Path, key: str) -> None:
                 )
                 assert result["success"] and result["output"]["count"] > 0
                 print("browser AST, plugin and graph path passed", flush=True)
+            if route == "/trust?tab=security":
+                page.get_by_text("approval.consumed", exact=True).first.wait_for(timeout=8000)
+                page.get_by_text("write_file", exact=True).first.wait_for(timeout=8000)
+                print("browser audit action and receipt passed", flush=True)
             if route == "/monitor?tab=logs":
                 logs = api.get("/api/observability/logs").raise_for_status().json()
                 write = next(
@@ -339,6 +366,51 @@ async def check_mcp(base: str, key: str, *, online: bool) -> None:
     else:
         assert not await client.ping() and not client.connected
     print("MCP online" if online else "MCP disconnect", "passed", flush=True)
+
+
+def checkpoint(api: httpx.Client, name: str) -> dict:
+    plan = {
+        "goal": "Read the clock then save an approved local marker",
+        "steps": [
+            {"id": 0, "description": "Read clock", "tool_name": "get_datetime"},
+            {
+                "id": 1,
+                "description": "Write marker",
+                "tool_name": "write_file",
+                "tool_params": {"file_path": name, "content": "checkpoint reached"},
+                "depends_on": [0],
+            },
+        ],
+    }
+    saved = api.post("/api/plans/tools", json=plan).raise_for_status().json()
+    assert saved["status"] == "pending" and len(saved["steps"]) == 2
+    path = "/api/plans/" + saved["id"]
+    pending = api.post(path + "/execute").raise_for_status().json()
+    assert pending["status"] == "awaiting_approval", pending["status"]
+    first, second = pending["steps"]
+    assert first["status"] == "completed" and first["attempts"] == 1
+    assert second["approval_id"] and second["status"] == "awaiting_approval"
+    return pending
+
+
+def resume_checkpoint(api: httpx.Client, pending: dict, target: Path) -> None:
+    path = "/api/plans/" + pending["id"]
+    before = api.get(path).raise_for_status().json()
+    assert before["status"] == "awaiting_approval" and not target.exists()
+    token = pending["steps"][1]["approval_id"]
+    assert before["steps"][1]["approval_id"] == token
+    api.post(f"/api/trust/approvals/{token}/approve").raise_for_status()
+    assert not target.exists()
+    after = api.post(path + "/resume").raise_for_status().json()
+    assert after["status"] == "completed", after["status"]
+    assert after["response"]["provider"] == "deterministic"
+    first = after["steps"][0]
+    assert first["attempts"] == 1 and first["result"] == pending["steps"][0]["result"]
+    assert target.read_text("utf8") == "checkpoint reached"
+    unchanged = target.stat().st_mtime_ns
+    assert api.post(path + "/resume").raise_for_status().json()["status"] == "completed"
+    assert target.stat().st_mtime_ns == unchanged
+    print("checkpoint restored across processes, approved once, no replay", flush=True)
 
 
 def check_isolated_edit(api: httpx.Client, root: Path) -> None:
@@ -442,6 +514,7 @@ def main() -> None:
         ids = api.post("/api/memory", json=data).raise_for_status().json()["ids"]
         assert len(ids) == 1
         restored = backup_and_restore(area)
+        saved = checkpoint(api, "checkpoint.txt")
         due = datetime.now(UTC) + timedelta(seconds=3)
         job = (
             api.post(
@@ -459,6 +532,7 @@ def main() -> None:
         assert job["status"] == "scheduled"
         print("active_MiB", round(process.memory_info().rss / 2**20), flush=True)
     with running(area, key) as (api, process):
+        resume_checkpoint(api, saved, area / "files" / "checkpoint.txt")
         for _ in range(30):
             jobs = api.get("/api/personal/jobs").raise_for_status().json()["jobs"]
             row = next(j for j in jobs if j["id"] == job["id"])
@@ -483,7 +557,7 @@ def main() -> None:
         note.write_text("orbital notebook", encoding="utf8")
         args = {"project_id": "audit"}
         index = api.post("/api/knowledge/index", json=args).raise_for_status().json()
-        assert index["indexed_count"] == 1
+        assert index["indexed_count"] == 2
         args["query"] = "orbital"
         search = "/api/knowledge/search"
         assert api.post(search, json=args).raise_for_status().json()["count"] == 1

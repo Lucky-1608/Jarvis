@@ -229,3 +229,41 @@ async def test_demo_sessions_require_active_sandbox_identity(
     credentials = {"username": "primary", "password": secrets.token_urlsafe(20)}
     response = await owner_client.post("/api/auth/register", json=credentials)
     assert response.raise_for_status().json()["user"]["id"] == 1
+
+
+async def test_explicit_tool_plan_respects_policy(owner_client: httpx.AsyncClient) -> None:
+    endpoint = "/api/plans/tools"
+    write = {
+        "id": 1,
+        "description": "Save note",
+        "tool_name": "write_file",
+        "tool_params": {"file_path": "decision.txt", "content": "approved"},
+    }
+    goal = "Save a local note"
+    for invalid in (
+        [],
+        [write, write],
+        [dict(write, depends_on=[3])],
+        [dict(write, tool_name="undefined_tool")],
+        [dict(write, tool_params={})],
+        [dict(write, agent_id="unexpected")],
+    ):
+        response = await owner_client.post(endpoint, json={"goal": goal, "steps": invalid})
+        assert response.status_code == 422
+    data = {"goal": goal, "steps": [write]}
+    anonymous = httpx.Request("POST", owner_client.base_url.join(endpoint), json=data)
+    assert (await owner_client.send(anonymous)).status_code == 403
+    result = (await owner_client.post(endpoint, json=data)).raise_for_status().json()
+    assert result["status"] == "pending" and result["requires_confirmation"]
+    route = "/api/plans/" + result["id"]
+    pending = (await owner_client.post(route + "/execute")).raise_for_status().json()
+    assert pending["status"] == "awaiting_approval"
+    assert pending["steps"][0]["approval_id"]
+    cancelled = (await owner_client.post(route + "/cancel")).raise_for_status().json()
+    assert cancelled["status"] == "cancelled"
+    token = pending["steps"][0]["approval_id"]
+    stale = await owner_client.post(f"/api/trust/approvals/{token}/approve")
+    assert stale.status_code == 400
+    queue = (await owner_client.get("/api/trust/approvals?status=pending")).json()
+    assert token not in {row["id"] for row in queue["approvals"]}
+    assert (await owner_client.post(route + "/resume")).json()["status"] == "cancelled"
