@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useJarvisStore } from '../../store/jarvisStore';
 import { AI_CORE_STATE_SPECS } from './coreStates';
 import { WebGLErrorBoundary, webGLAvailable } from './WebGLErrorBoundary';
@@ -24,7 +24,15 @@ export function LivingCoreViewport({
   className?: string;
 }) {
   const [hasWebGL, setHasWebGL] = useState<boolean | null>(null);
-  const [hidden, setHidden] = useState(false);
+  const [hidden, setHidden] = useState(() => document.hidden);
+  const [adaptiveEco, setAdaptiveEco] = useState(false);
+  const slowSamples = useRef(0);
+  const onFps = useCallback((fps: number) => {
+    if (showFps) setMeasuredFps(fps);
+    if (document.hidden) return;
+    slowSamples.current = fps < 32 ? slowSamples.current + 1 : 0;
+    if (slowSamples.current >= 3) setAdaptiveEco(true);
+  }, [showFps]);
   const [measuredFps, setMeasuredFps] = useState<number | null>(null);
 
   const aiState = useJarvisStore((s) => s.aiState);
@@ -42,7 +50,8 @@ export function LivingCoreViewport({
   const isCompact = mode === 'compact';
   const resolvedScale = scale ?? (mode === 'voice' ? 1.06 : isCompact ? 0.85 : 1.0);
   const resolvedCameraZ = cameraZ ?? (mode === 'voice' ? 4.4 : isCompact ? 5.0 : 4.6);
-  const maxDpr = lowPowerMode || isCompact ? 1.0 : 1.5;
+  const eco = adaptiveEco || lowPowerMode;
+  const maxDpr = eco || isCompact ? 1.0 : 1.5;
 
   return (
     <div
@@ -59,9 +68,9 @@ export function LivingCoreViewport({
               cameraZ={resolvedCameraZ}
               maxDpr={maxDpr}
               hidden={hidden}
-              lowPowerMode={lowPowerMode}
+              lowPowerMode={eco}
               compact={isCompact}
-              onFpsSample={showFps ? setMeasuredFps : undefined}
+              onFpsSample={onFps}
             />
           </Suspense>
         </WebGLErrorBoundary>
@@ -80,7 +89,7 @@ export function LivingCoreViewport({
           </span>
           {showFps && measuredFps !== null && (
             <span className="font-mono text-[10px] text-[#687387] border-l border-[#252936] pl-2 tabular-nums">
-              {measuredFps} FPS
+              {measuredFps} FPS{adaptiveEco ? ' · Auto Eco' : ''}
             </span>
           )}
         </div>

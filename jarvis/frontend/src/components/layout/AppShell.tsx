@@ -678,7 +678,7 @@ export function AppShell({
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
         {/* Top Architectural Bar */}
-        <header className="h-13 border-b border-[var(--j-border)] bg-[var(--j-rail)]/90 backdrop-blur-md px-3 sm:px-5 flex items-center justify-between gap-3 shrink-0 z-30">
+        <header className="min-h-13 max-sm:flex-wrap max-sm:py-2 sm:h-13 border-b border-[var(--j-border)] bg-[var(--j-rail)]/90 backdrop-blur-md px-3 sm:px-5 flex items-center justify-between gap-3 shrink-0 z-30">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -690,7 +690,7 @@ export function AppShell({
               <Menu size={18} />
             </button>
             <div className="min-w-0">
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2.5 max-sm:justify-between">
                 <h1 className="font-brand font-semibold text-sm sm:text-[15px] text-[var(--j-ice)] truncate">
                   {title || 'Command Center'}
                 </h1>
@@ -714,7 +714,7 @@ export function AppShell({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 max-sm:w-full max-sm:justify-between max-sm:overflow-x-auto">
             {actions}
 
             {/* Global Search / Command Palette Trigger */}

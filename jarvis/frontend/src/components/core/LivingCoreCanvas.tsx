@@ -30,7 +30,7 @@ export default function LivingCoreCanvas({
         powerPreference: lowPowerMode || compact ? 'low-power' : 'high-performance',
       }}
     >
-      <JarvisCore3D scale={scale} compact={compact} onFpsSample={onFpsSample} />
+      <JarvisCore3D lowPowerMode={lowPowerMode} scale={scale} compact={compact} onFpsSample={onFpsSample} />
       {!lowPowerMode && !compact && (
         <EffectComposer multisampling={0}>
           <Bloom luminanceThreshold={0.34} luminanceSmoothing={0.88} intensity={0.68} mipmapBlur />

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Command,
@@ -27,11 +27,13 @@ import {
   TabBar,
   UnavailableState,
 } from '../components/ui/WorkspacePrimitives';
-import { apiFetch, getBaseUrl } from '../lib/api';
+import { useJarvisStore } from '../store/jarvisStore';
+import { apiFetch, clearAuthSession, getBaseUrl } from '../lib/api';
 
 interface DesktopStatus {
   native_engine_available: boolean;
   platform?: string;
+  profiles?: Record<string, { sentence_pause_ms: number; paragraph_pause_ms: number }>;
   emergency_stopped: boolean;
   global_paused: boolean;
   cursor?: { x: number; y: number };
@@ -99,8 +101,12 @@ export function DesktopControlPage() {
   const [profile, setProfile] = useState('natural');
   const [customWpm, setCustomWpm] = useState('65');
   const [useCustomWpm, setUseCustomWpm] = useState(false);
-  const [sentencePauseMs, setSentencePauseMs] = useState('180');
-  const [paragraphPauseMs, setParagraphPauseMs] = useState('420');
+  const [sentencePauseMs, setSentencePauseMs] = useState('130');
+  const [paragraphPauseMs, setParagraphPauseMs] = useState('240');
+  const [target, setTarget] = useState<WinInfo | null>(null);
+  const [arming, setArming] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  const stopped = useJarvisStore((state) => state.emergencyStopped);
   const [targetTitle, setTargetTitle] = useState('');
   const [targetProcess, setTargetProcess] = useState('');
   const [approvalId, setApprovalId] = useState('');
@@ -128,9 +134,10 @@ export function DesktopControlPage() {
       setStatus(st.data);
       setLoadError(null);
     } else {
+      setStatus(null);
       setLoadError(st.detail);
     }
-    if (wins.ok) setWindows(wins.data.windows || []);
+    setWindows(wins.ok ? wins.data.windows || [] : []);
     if (execs.ok) {
       const filtered = (execs.data.executions || []).filter((e: any) =>
         String(e.tool_name || '').toLowerCase().includes('desktop') ||
@@ -155,66 +162,120 @@ export function DesktopControlPage() {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
-  const handleStartTyping = async (useStream: boolean) => {
-    setActionMsg('');
-    setActionError(false);
-    const parsedWpm = useCustomWpm ? Number(customWpm) : undefined;
-    const parsedSentence = sentencePauseMs.trim() !== '' ? Number(sentencePauseMs) : undefined;
-    const parsedParagraph = paragraphPauseMs.trim() !== '' ? Number(paragraphPauseMs) : undefined;
+  const disarm = useCallback(() => {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+    setArming(false);
+  }, []);
 
-    const res = await apiFetch<{ status?: string; approval_id?: string; state?: string; error?: string }>(
-      '/api/desktop/type',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          text: useStream ? undefined : textToType,
-          stream_prompt: useStream ? streamPrompt : undefined,
-          profile,
-          wpm: parsedWpm && !Number.isNaN(parsedWpm) ? parsedWpm : undefined,
-          sentence_pause_ms: parsedSentence !== undefined && !Number.isNaN(parsedSentence) ? parsedSentence : undefined,
-          paragraph_pause_ms: parsedParagraph !== undefined && !Number.isNaN(parsedParagraph) ? parsedParagraph : undefined,
-          expected_title: targetTitle || undefined,
-          expected_process: targetProcess || undefined,
-          approval_id: approvalId || undefined,
-        }),
-      }
-    );
-    if (res.ok) {
-      if (res.data.status === 'awaiting_approval' && res.data.approval_id) {
-        setApprovalId(res.data.approval_id);
-        setActionMsg(`Approval required (${res.data.approval_id}). Approve via the Approval Center popover or Trust Center, then retry.`);
-      } else {
-        setActionMsg(`Operation finished: ${res.data.state || 'completed'}${res.data.error ? ` (${res.data.error})` : ''}`);
-      }
-    } else {
+  useEffect(() => {
+    disarm();
+    return () => window.clearTimeout(timer.current);
+  }, [disarm, stopped, status?.emergency_stopped, tab]);
+
+  type ActionResponse = {
+    status?: string;
+    approval_id?: string;
+    state?: string;
+    error?: string;
+    image_b64?: string;
+    bounds?: { width: number; height: number };
+  };
+
+  const sendAction = async (route: string, body: Record<string, unknown>) => {
+    setActionError(false);
+    const response = await apiFetch<ActionResponse>('/api/desktop/' + route, {
+      method: 'POST',
+      body: JSON.stringify({ ...body, approval_id: approvalId || undefined }),
+    });
+    if (!response.ok) {
       setActionError(true);
-      setActionMsg(res.detail);
+      setActionMsg(response.detail);
+      if (response.status === 403) setApprovalId('');
+      return;
+    }
+    const result = response.data;
+    if (result.status === 'awaiting_approval' && result.approval_id) {
+      setApprovalId(result.approval_id);
+      setActionMsg('Review the pending request in the approval menu above. After approval, repeat the same action.');
+      return;
+    }
+    setApprovalId('');
+    if (route === 'screenshot' && result.image_b64 && result.bounds) {
+      setScreenshotB64(result.image_b64);
+      setCaptureBounds(result.bounds);
+      setActionMsg('Frame captured.');
+    } else if (result.error || (result.status !== 'success' && result.state !== 'completed')) {
+      setActionError(true);
+      setActionMsg(result.error || result.state || 'The server did not confirm this operation.');
+    } else {
+      setActionMsg('Desktop operation completed.');
     }
     void refresh();
   };
 
+  const armInput = (route: string, body: Record<string, unknown>) => {
+    if (timer.current !== undefined) return;
+    if (stopped || status?.emergency_stopped || !target) {
+      setActionError(true);
+      setActionMsg('Check the emergency stop and select a window under Control Center before sending input.');
+      return;
+    }
+    setActionError(false);
+    setArming(true);
+    setActionMsg('Focus the selected window now. Jarvis checks the target in five seconds.');
+    timer.current = window.setTimeout(() => {
+      disarm();
+      if (!useJarvisStore.getState().emergencyStopped) {
+        setActionMsg('Checking the selected target…');
+        void sendAction(route, body);
+      }
+    }, 5000);
+  };
+
+  const handleStartTyping = (stream: boolean) => {
+    const wpm = useCustomWpm || profile === 'custom' ? Number(customWpm) : undefined;
+    if (wpm !== undefined && (!Number.isFinite(wpm) || wpm < 10 || wpm > 600)) {
+      setActionError(true);
+      setActionMsg('Enter a speed between 10 and 600 WPM.');
+      return;
+    }
+    armInput('type', {
+      text: stream ? undefined : textToType,
+      stream_prompt: stream ? streamPrompt : undefined,
+      profile, wpm, sentence_pause_ms: Number(sentencePauseMs),
+      paragraph_pause_ms: Number(paragraphPauseMs),
+      expected_hwnd: target?.hwnd, expected_pid: target?.pid,
+      expected_title: targetTitle || undefined, expected_process: targetProcess || undefined,
+    });
+  };
+
   const handleCaptureScreen = async () => {
     setCapturing(true);
-    const res = await apiFetch<{ image_b64: string; bounds: { width: number; height: number } }>(
-      '/api/desktop/screenshot',
-      {
-        method: 'POST',
-        body: JSON.stringify({ monitor_index: monitorIdx }),
-      }
-    );
-    setCapturing(false);
-    if (res.ok) {
-      setScreenshotB64(res.data.image_b64);
-      setCaptureBounds(res.data.bounds);
-    } else {
-      setActionError(true);
-      setActionMsg(`Capture failed: ${res.detail}`);
+    setScreenshotB64('');
+    try {
+      await sendAction('screenshot', { monitor_index: monitorIdx });
+    } finally {
+      setCapturing(false);
     }
+  };
+
+  const control = async (action: 'pause' | 'resume' | 'cancel' | 'emergency-reset') => {
+    disarm();
+    const res = await apiFetch<{ state?: string }>('/api/desktop/' + action, { method: 'POST' });
+    if (res.ok && action === 'emergency-reset') useJarvisStore.getState().setEmergencyStopped(false);
+    setActionError(!res.ok);
+    setActionMsg(res.ok ? res.data.state || 'Emergency stop cleared.' : res.detail);
+    void refresh();
   };
 
   const handleInspectUIA = async () => {
     const res = await apiFetch<{ elements: Array<Record<string, unknown>> }>('/api/desktop/uia');
-    if (res.ok) setUiaElements(res.data.elements || []);
+    setUiaElements(res.ok ? res.data.elements || [] : []);
+    if (!res.ok) {
+      setActionError(true);
+      setActionMsg(res.detail);
+    }
   };
 
   const handleConnectLocalWindows = async () => {
@@ -223,59 +284,14 @@ export function DesktopControlPage() {
     } catch {
       // ignore storage failures
     }
-    await getBaseUrl(true);
-    setActionError(false);
-    setActionMsg('Switched backend target to http://127.0.0.1:8000. Ensure `jarvis serve` is running locally on Windows.');
-    void refresh();
+    clearAuthSession();
+    window.location.reload();
   };
 
-  const handleMouseAction = async (payload: Record<string, unknown>) => {
-    setActionMsg('');
-    setActionError(false);
-    const res = await apiFetch<{ status?: string; approval_id?: string; action?: string }>(
-      '/api/desktop/mouse',
-      {
-        method: 'POST',
-        body: JSON.stringify({ ...payload, approval_id: approvalId || undefined }),
-      }
-    );
-    if (res.ok) {
-      if (res.data.status === 'awaiting_approval' && res.data.approval_id) {
-        setApprovalId(res.data.approval_id);
-        setActionMsg(`Approval required (${res.data.approval_id}) for pointer action.`);
-      } else {
-        setActionMsg(`Pointer action completed: ${res.data.action || String(payload.action)}`);
-      }
-    } else {
-      setActionError(true);
-      setActionMsg(res.detail);
-    }
-    void refresh();
-  };
-
-  const handleHotkey = async (keys: string[]) => {
-    setActionMsg('');
-    setActionError(false);
-    const res = await apiFetch<{ status?: string; approval_id?: string }>(
-      '/api/desktop/hotkey',
-      {
-        method: 'POST',
-        body: JSON.stringify({ keys, approval_id: approvalId || undefined }),
-      }
-    );
-    if (res.ok) {
-      if (res.data.status === 'awaiting_approval' && res.data.approval_id) {
-        setApprovalId(res.data.approval_id);
-        setActionMsg(`Approval required (${res.data.approval_id}) for hotkey ${keys.join('+')}.`);
-      } else {
-        setActionMsg(`Hotkey dispatched: ${keys.join(' + ')}`);
-      }
-    } else {
-      setActionError(true);
-      setActionMsg(res.detail);
-    }
-    void refresh();
-  };
+  const handleMouseAction = (payload: Record<string, unknown>) =>
+    armInput('mouse', { ...payload, hwnd: target?.hwnd });
+  const handleHotkey = (keys: string[]) =>
+    armInput('hotkey', { keys, expected_hwnd: target?.hwnd });
 
   const isRemoteHost = Boolean(
     (status?.platform && status.platform !== 'win32') ||
@@ -297,7 +313,7 @@ export function DesktopControlPage() {
             <ActionButton
               size="xs"
               variant="success"
-              onClick={() => void apiFetch('/api/desktop/emergency-reset', { method: 'POST' }).then(refresh)}
+              onClick={() => void control('emergency-reset')}
             >
               <RotateCcw size={12} /> Reset E-Stop
             </ActionButton>
@@ -313,11 +329,44 @@ export function DesktopControlPage() {
             { id: 'logs', label: 'Execution Logs', count: desktopLogs.length },
           ]}
           active={tab}
-          onChange={(id) => setTab(id as typeof tab)}
+          onChange={(id) => { disarm(); setTab(id as typeof tab); }}
         />
       }
     >
       <div className="max-w-7xl mx-auto space-y-5">
+        {target && (
+          <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--j-ice)]">
+            <span className="truncate">Target · {target.title} · PID {target.pid}</span>
+            <ActionButton size="xs" variant="secondary" disabled={arming}
+              onClick={() => void sendAction('window/activate', { hwnd: target.hwnd, title: target.title })}>
+              Activate window
+            </ActionButton>
+          </div>
+        )}
+        {arming && <ActionButton size="xs" variant="secondary" onClick={() => {
+          disarm();
+          setActionMsg('Pending input cancelled.');
+        }}>Cancel pending input</ActionButton>}
+        {approvalId && <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="break-all">Approval · {approvalId}</span>
+          <button type="button" className="underline" onClick={() => {
+            disarm();
+            setApprovalId('');
+            setActionMsg('Approval detached. Reject any unused request in the approval menu.');
+          }}>Use a new request</button>
+        </div>}
+        {actionMsg && (
+          <div
+            role="status"
+            className={`px-3.5 py-2.5 rounded-lg border text-xs font-mono ${
+              actionError
+                ? 'bg-[var(--j-danger)]/10 border-[var(--j-danger)]/35 text-[var(--j-danger)]'
+                : 'bg-[var(--j-rail)] border-[var(--j-border-strong)] text-[var(--j-cyan)]'
+            }`}
+          >
+            {actionMsg}
+          </div>
+        )}
         {loadError && <ErrorBanner message={loadError} onRetry={() => void refresh()} />}
 
         {status && !status.native_engine_available && (
@@ -418,19 +467,19 @@ export function DesktopControlPage() {
                   <div className="grid grid-cols-3 gap-2 pt-2">
                     <ActionButton
                       variant="secondary"
-                      onClick={() => void apiFetch('/api/desktop/pause', { method: 'POST' }).then(refresh)}
+                      onClick={() => void control('pause')}
                     >
                       <Pause size={12} /> Pause
                     </ActionButton>
                     <ActionButton
                       variant="success"
-                      onClick={() => void apiFetch('/api/desktop/resume', { method: 'POST' }).then(refresh)}
+                      onClick={() => void control('resume')}
                     >
                       <Play size={12} /> Resume
                     </ActionButton>
                     <ActionButton
                       variant="danger"
-                      onClick={() => void apiFetch('/api/desktop/cancel', { method: 'POST' }).then(refresh)}
+                      onClick={() => void control('cancel')}
                     >
                       <Square size={12} /> Cancel
                     </ActionButton>
@@ -468,7 +517,7 @@ export function DesktopControlPage() {
                   {windows.length === 0 ? (
                     <p className="text-xs text-[var(--j-muted)]">No visible windows reported.</p>
                   ) : (
-                    windows.slice(0, 25).map((w) => (
+                    windows.map((w) => (
                       <div
                         key={w.hwnd}
                         className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs"
@@ -485,10 +534,11 @@ export function DesktopControlPage() {
                           onClick={() => {
                             setTargetTitle(w.title);
                             setTargetProcess(w.process);
-                            void apiFetch('/api/desktop/window/activate', {
-                              method: 'POST',
-                              body: JSON.stringify({ hwnd: w.hwnd }),
-                            }).then(refresh);
+                            disarm();
+                            setApprovalId('');
+                            setTarget(w);
+                            setActionError(false);
+                            setActionMsg('Window selected. Input waits five seconds for you to focus the intended field.');
                           }}
                         >
                           Target
@@ -516,13 +566,22 @@ export function DesktopControlPage() {
                     <select
                       id="typing-profile"
                       value={profile}
-                      onChange={(e) => setProfile(e.target.value)}
+                      onChange={(e) => {
+                        const name = e.target.value;
+                        setProfile(name);
+                        const preset = status?.profiles?.[name];
+                        if (preset) {
+                          setSentencePauseMs(String(preset.sentence_pause_ms));
+                          setParagraphPauseMs(String(preset.paragraph_pause_ms));
+                        }
+                      }}
                       className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs text-[var(--j-ice)]"
                     >
                       <option value="slow">Slow (35 WPM)</option>
                       <option value="natural">Natural (65 WPM)</option>
                       <option value="fast">Fast (115 WPM)</option>
                       <option value="turbo">Turbo (240 WPM)</option>
+                      <option value="custom">Custom WPM</option>
                     </select>
                   </div>
 
@@ -543,7 +602,7 @@ export function DesktopControlPage() {
                       type="number"
                       min={10}
                       max={600}
-                      disabled={!useCustomWpm}
+                      disabled={!useCustomWpm && profile !== 'custom'}
                       value={customWpm}
                       onChange={(e) => setCustomWpm(e.target.value)}
                       className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono text-[var(--j-ice)] disabled:opacity-45"
@@ -637,7 +696,7 @@ export function DesktopControlPage() {
                     variant="success"
                     size="md"
                     onClick={() => void handleStartTyping(false)}
-                    disabled={!textToType.trim()}
+                    disabled={arming || !textToType}
                   >
                     <Keyboard size={13} /> Type text natively
                   </ActionButton>
@@ -659,25 +718,14 @@ export function DesktopControlPage() {
                       variant="primary"
                       size="md"
                       onClick={() => void handleStartTyping(true)}
-                      disabled={!streamPrompt.trim()}
+                      disabled={arming || !streamPrompt.trim()}
                     >
                       Stream & type
                     </ActionButton>
                   </div>
                 </div>
 
-                {actionMsg && (
-                  <div
-                    role="status"
-                    className={`px-3.5 py-2.5 rounded-lg border text-xs font-mono ${
-                      actionError
-                        ? 'bg-[var(--j-danger)]/10 border-[var(--j-danger)]/35 text-[var(--j-danger)]'
-                        : 'bg-[var(--j-rail)] border-[var(--j-border-strong)] text-[var(--j-cyan)]'
-                    }`}
-                  >
-                    {actionMsg}
-                  </div>
-                )}
+
               </div>
             </SurfacePanel>
           </div>
@@ -915,18 +963,7 @@ export function DesktopControlPage() {
                   </div>
                 </div>
 
-                {actionMsg && (
-                  <div
-                    role="status"
-                    className={`px-3.5 py-2.5 rounded-lg border text-xs font-mono ${
-                      actionError
-                        ? 'bg-[var(--j-danger)]/10 border-[var(--j-danger)]/35 text-[var(--j-danger)]'
-                        : 'bg-[var(--j-rail)] border-[var(--j-border-strong)] text-[var(--j-cyan)]'
-                    }`}
-                  >
-                    {actionMsg}
-                  </div>
-                )}
+
               </div>
             </SurfacePanel>
           </div>

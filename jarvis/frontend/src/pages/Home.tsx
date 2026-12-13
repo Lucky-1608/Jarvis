@@ -44,7 +44,7 @@ export function Home() {
       setBackendConnected(ok);
       setHealthy(ok);
     });
-    void apiFetch<{ count: number }>('/api/agents').then((r) => {
+    void apiFetch<{ count: number }>('/api/agents/definitions').then((r) => {
       if (r.ok) setAgentCount(r.data.count);
     });
     void apiFetch<{ count: number }>('/api/tools').then((r) => {
@@ -98,7 +98,7 @@ export function Home() {
   return (
     <AppShell
       title="Command Center"
-      subtitle="Unified multi-agent operating surface"
+      subtitle="Ask Jarvis or open a workspace"
       actions={
         <div className="hidden xl:flex items-center gap-1.5">
           <button
@@ -220,7 +220,7 @@ export function Home() {
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
                 aria-label="Direct command prompt"
-                placeholder="Ask Jarvis to research, edit code, inspect desktop, or orchestrate a plan..."
+                placeholder="What would you like to do?"
                 className="flex-1 px-3 py-2 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] focus:border-[var(--j-cyan)] text-xs text-[var(--j-ice)] placeholder-[var(--j-muted)] focus:outline-none"
               />
               <ActionButton type="submit" variant="primary" disabled={sending || !prompt.trim()}>
@@ -245,16 +245,16 @@ export function Home() {
             <MetricTile
               label="Tool Registry"
               value={toolCount ?? '—'}
-              meta="Schema & policy validated"
+              meta="Registered tool definitions"
               icon={<Wrench size={15} className="text-[var(--j-cyan)]" />}
               tone="cyan"
             />
           </Link>
           <Link href="/settings" className="block">
             <MetricTile
-              label="Primary Runtime"
+              label="Configured provider"
               value={primaryProvider}
-              meta={healthy === false ? 'Backend unreachable' : 'Circuit-breaker guarded'}
+              meta={healthy === false ? 'Backend unreachable' : 'Check availability in Settings'}
               icon={<Cpu size={15} className="text-[var(--j-success)]" />}
               tone={healthy === false ? 'danger' : 'default'}
             />
@@ -263,7 +263,7 @@ export function Home() {
             <MetricTile
               label="Pending Approvals"
               value={pendingApprovalsCount}
-              meta="Single-use SHA-256 receipts"
+              meta="Review in Approval Center"
               icon={<ShieldCheck size={15} className="text-[var(--j-warning)]" />}
               tone={pendingApprovalsCount > 0 ? 'warning' : 'success'}
             />

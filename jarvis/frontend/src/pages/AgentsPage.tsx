@@ -176,8 +176,8 @@ export function AgentsPage() {
       return {
         ...d,
         id: d.agent_id || d.id || d.name,
-        status: runtime?.status || d.status || 'idle',
-        task: runtime?.task || 'Ready for delegation',
+        status: runtime?.status || d.status || 'unknown',
+        task: runtime?.task || 'No recorded task',
       };
     });
   }, [agents, definitions]);
@@ -306,7 +306,7 @@ export function AgentsPage() {
         <TabBar
           tabs={[
             { id: 'roster', label: 'Agents', count: mergedAgents.length, icon: <Users size={12} /> },
-            { id: 'roles', label: '56+ Roles', count: roles.length, icon: <Layers size={12} /> },
+            { id: 'roles', label: 'Roles', count: roles.length, icon: <Layers size={12} /> },
             { id: 'inspector', label: 'Execution Inspector', count: plans.length, icon: <GitCompareArrows size={12} /> },
           ]}
           active={tab}
@@ -318,8 +318,8 @@ export function AgentsPage() {
         {error && <ErrorBanner message={error} onRetry={() => void loadAll()} />}
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-          <MetricTile label="Registered Agents" value={stats?.total ?? mergedAgents.length} icon={<Bot size={14} />} />
-          <MetricTile label="Active / Running" value={stats?.running ?? 0} tone="cyan" icon={<Activity size={14} />} />
+          <MetricTile label="Registered Agents" value={stats?.registered ?? (definitions.length || '—')} icon={<Bot size={14} />} />
+          <MetricTile label="Active / Running" value={stats?.running ?? '—'} tone="cyan" icon={<Activity size={14} />} />
           <MetricTile label="Mapped Roles" value={stats?.logical_roles_mapped ?? roles.length} icon={<Layers size={14} />} />
           <MetricTile label="Recorded Plans" value={plans.length} icon={<GitCompareArrows size={14} />} />
         </div>

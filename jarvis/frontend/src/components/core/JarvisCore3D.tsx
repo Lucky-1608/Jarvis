@@ -50,15 +50,16 @@ declare global {
 
 export function JarvisCore3D({
   scale = 1.0,
+  lowPowerMode = false,
   compact = false,
   onFpsSample,
 }: {
   scale?: number;
+  lowPowerMode?: boolean;
   compact?: boolean;
   onFpsSample?: (fps: number) => void;
 }) {
   const aiState = useJarvisStore((s) => s.aiState);
-  const lowPowerMode = useJarvisStore((s) => s.lowPowerMode);
   const audioAmplitude = useJarvisStore((s) => s.audioAmplitude);
   const audioFreq = useJarvisStore((s) => s.audioFrequencies);
   const { gl } = useThree();

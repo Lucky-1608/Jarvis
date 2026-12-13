@@ -67,6 +67,7 @@ export function DeveloperPage() {
     const onHash = () => {
       if (window.location.hash.includes('tab=terminal')) setTab('terminal');
       else if (window.location.hash.includes('tab=workspace')) setTab('workspace');
+      else if (window.location.hash.split('?')[0] === '#/developer') setTab('coding');
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
