@@ -574,6 +574,7 @@ class JarvisBrain:
         *,
         review: bool = False,
         max_review_turns: int = 1,
+        arithmetic_tests: str | None = None,
     ) -> JarvisResponse:
         """Honor explicit routing while retaining the same graph, approval and evidence path."""
         from jarvis.team.registry import team_registry
@@ -607,6 +608,7 @@ class JarvisBrain:
                 "runtime": True,
                 "channel": "web",
                 "review_turns": max_review_turns if review else 0,
+                **({"arithmetic_tests": arithmetic_tests} if arithmetic_tests else {}),
             },
         )
         plan.validate_dag()

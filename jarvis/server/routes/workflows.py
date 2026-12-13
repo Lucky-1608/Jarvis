@@ -81,6 +81,7 @@ class ExecutePlanRequest(BaseModel):
 
 
 class CollaborateRequest(BaseModel):
+    arithmetic_tests: str | None = Field(default=None, min_length=1, max_length=2048)
     goal: str = Field(..., min_length=3, max_length=2000)
     specialist: str = Field(default="Research Agent")
     context: str = Field(default="", max_length=8000)
@@ -315,6 +316,17 @@ async def collaborate_route(
     specialist = team_registry.get_agent(body.specialist)
     if not specialist or specialist.name == "Reviewer Agent" or not body.goal.strip():
         raise HTTPException(422, "Choose a worker separate from the reviewer and provide a goal")
+    extra = {}
+    if body.arithmetic_tests:
+        from jarvis.engineering.arithmetic import examples
+
+        if specialist.name != "Coding Agent":
+            raise HTTPException(422, "Arithmetic examples require the Coding Agent")
+        try:
+            examples(body.arithmetic_tests)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        extra["arithmetic_tests"] = body.arithmetic_tests
     result = await get_brain().run_specialist(
         (body.goal + "\n" + body.context).strip(),
         body.specialist,
@@ -322,6 +334,7 @@ async def collaborate_route(
         request.state.correlation_id,
         review=True,
         max_review_turns=body.max_review_turns,
+        **extra,
     )
     return {
         "final_output": result.content,

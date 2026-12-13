@@ -172,8 +172,7 @@ class CodingEngine:
         bug_description: str = "",
         generate_test_suggestion: bool = True,
     ) -> dict[str, Any]:
-        """Generate a readable unified diff + file:line evidence + test stub WITHOUT modifying
-        disk."""
+        """Generate a unified diff, source location and read-only regression check."""
         path = self._safe_path(relative_path)
         if not path.is_file():
             raise FileNotFoundError(f"File not found in workspace: {relative_path}")
@@ -202,9 +201,11 @@ class CodingEngine:
             fn_name = re.sub(r"[^a-z0-9]+", "_", rel.lower()).strip("_")
             test_proposal = (
                 f"def test_regression_{fn_name}():\n"
-                f"    # Regression test for: {bug_description or rel}\n"
-                f"    # Verify patched behavior at {rel}:L{start_line}-L{end_line}\n"
-                f"    assert True  # Replace with concrete assertion against target symbol\n"
+                "    from pathlib import Path\n"
+                f"    source = Path({rel!r}).read_text(encoding='utf-8')\n"
+                f"    assert source[{start_idx}:{start_idx + len(replacement_text)}] "
+                f"== {replacement_text!r}\n"
+                + ("    compile(source, '<patched>', 'exec')\n" if rel.endswith(".py") else "")
             )
 
         return {

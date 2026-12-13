@@ -594,7 +594,7 @@ class UnifiedOrchestrator:
         plan.metadata["review_revision"] = {
             "inputs": [worker.result["artifact_id"], review.result["artifact_id"]],
             "feedback": {
-                "critique": review.result["content"][:2500],
+                "critique": (review.error or "") + "\n" + review.result["content"][:2500],
                 "previous_draft": worker.result["content"][:4500],
             },
         }
@@ -810,6 +810,13 @@ class UnifiedOrchestrator:
             f"results:\n{json.dumps(observations, default=str)[:8500]}",
         )
         task = f"Goal: {plan.goal[:3000]}\nObjective: {objective}\nDeliverable: {expected}"
+        arithmetic_tests = plan.metadata.get("arithmetic_tests")
+        if arithmetic_tests and name == "Coding Agent":
+            task += (
+                "\nReturn only one Python function in a code block. "
+                "Use two arguments and a single return with +, - or *. No inline tests.\n"
+            )
+            task += wrap_untrusted_content("required examples", arithmetic_tests)
         if agent:
             response = await agent.execute_structured(
                 task,
@@ -852,7 +859,19 @@ class UnifiedOrchestrator:
                 critique = ReviewDecision.model_validate_json(
                     output.strip().removeprefix("```json").removesuffix("```").strip()
                 )
-                if not critique.approved:
+                if arithmetic_tests:
+                    from jarvis.engineering.arithmetic import verify_answer
+
+                    try:
+                        verify_answer(observations[0]["result"]["content"], arithmetic_tests)
+                    except (ValueError, IndexError, KeyError, TypeError):
+                        status, error = "failed", "Candidate failed independent arithmetic checks."
+                        verification = "failed_verification"
+                if status != "completed":
+                    revision_requested = not any(
+                        c.get("status") in {"failed", "denied"} for c in calls
+                    )
+                elif not critique.approved:
                     revision_requested = not any(
                         c.get("status") in {"failed", "denied"} for c in calls
                     )

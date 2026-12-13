@@ -28,6 +28,11 @@ class SearchCodeRequest(BaseModel):
     max_hits: int = Field(default=25, ge=1, le=100)
 
 
+class DiagnoseArithmeticRequest(BaseModel):
+    file_path: str = Field(min_length=1, max_length=1024)
+    test_path: str = Field(min_length=1, max_length=1024)
+
+
 class ProposePatchRequest(BaseModel):
     file_path: str
     target_text: str
@@ -57,7 +62,7 @@ async def index_workspace(
     max_files: int = 150,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
-    engine = CodingEngine(PROJECT_ROOT)
+    engine = CodingEngine(allowed_file_path("."))
     return engine.index_repository(max_files=min(300, max(10, max_files)))
 
 
@@ -66,9 +71,36 @@ async def search_code(
     body: SearchCodeRequest,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
-    engine = CodingEngine(PROJECT_ROOT)
+    engine = CodingEngine(allowed_file_path("."))
     hits = engine.search_code_evidence(body.query, max_hits=body.max_hits)
     return {"count": len(hits), "hits": hits}
+
+
+@router.post("/patch/diagnose-arithmetic")
+def diagnose_arithmetic(body: DiagnoseArithmeticRequest):
+    """Read only. Return an exact patch for inspection before the usual approval flow."""
+    from jarvis.engineering.arithmetic import propose
+
+    try:
+        path = allowed_file_path(body.file_path)
+        tests = allowed_file_path(body.test_path)
+        if any(
+            p.suffix != ".py" or not p.is_file() or p.stat().st_size > 8192
+            for p in (path, tests)
+        ):
+            raise ValueError("Use two small Python files in the workspace")
+        original = path.read_text("utf8")
+        candidate, count = propose(original, tests.read_text("utf8"))
+        proposal = CodingEngine(allowed_file_path(".")).propose_patch(
+            relative_path=str(path),
+            target_text=original,
+            replacement_text=candidate,
+            bug_description="Single arithmetic operator contradicts the supplied examples",
+            generate_test_suggestion=False,
+        )
+        return dict(proposal, target_text=original, replacement_text=candidate, cases=count)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(422, "No unique repair within the supported contract") from exc
 
 
 @router.post("/patch/propose")
@@ -76,7 +108,7 @@ async def propose_patch(
     body: ProposePatchRequest,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
-    engine = CodingEngine(PROJECT_ROOT)
+    engine = CodingEngine(allowed_file_path("."))
     try:
         proposal = engine.propose_patch(
             relative_path=body.file_path,
@@ -106,7 +138,7 @@ async def apply_patch(
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     """Apply a proposed diff strictly after durable human approval."""
-    engine = CodingEngine(PROJECT_ROOT)
+    engine = CodingEngine(allowed_file_path("."))
     try:
         return await engine.apply_approved_patch(
             relative_path=body.file_path,
@@ -123,7 +155,7 @@ async def apply_patch(
 
 @router.get("/devops/audit")
 async def devops_audit(principal: AuthPrincipal = Depends(get_current_principal)):
-    dev = DevOpsEngine(PROJECT_ROOT)
+    dev = DevOpsEngine(allowed_file_path("."))
     return {
         "secrets": dev.scan_secrets(),
         "dependencies": dev.audit_dependencies(),
@@ -144,7 +176,7 @@ async def inspect_github_pr(
     body: InspectPRRequest,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
-    engine = CodingEngine(PROJECT_ROOT)
+    engine = CodingEngine(allowed_file_path("."))
     try:
         return await engine.inspect_github_pr(body.repo, body.pr_number)
     except Exception as exc:
