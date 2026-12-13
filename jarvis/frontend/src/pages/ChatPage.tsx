@@ -1,23 +1,63 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Paperclip, RotateCcw, Search, Send, Square, Trash2 } from 'lucide-react';
+import { Link } from 'wouter';
+import {
+  Check,
+  Download,
+  FileText,
+  FolderGit2,
+  Image as ImageIcon,
+  MessageSquarePlus,
+  Paperclip,
+  PanelLeft,
+  RotateCcw,
+  Search,
+  Send,
+  ShieldAlert,
+  Square,
+  Trash2,
+  Wrench,
+  X,
+} from 'lucide-react';
 import { AppShell } from '../components/layout/AppShell';
-import { StatusPill, SurfaceCard } from '../components/ui/WorkspacePrimitives';
-import { apiFetch, getBaseUrl, getWebSocketTicket } from '../lib/api';
-import { useJarvisStore } from '../store/jarvisStore';
+import { MarkdownRenderer } from '../components/ui/MarkdownRenderer';
+import {
+  ActionButton,
+  EmptyState,
+  ErrorBanner,
+  StatusPill,
+  SurfaceCard,
+} from '../components/ui/WorkspacePrimitives';
+import { api, apiFetch, getBaseUrl, getWebSocketTicket } from '../lib/api';
+import { ChatAttachment, useJarvisStore } from '../store/jarvisStore';
+import { toast } from '../hooks/use-toast';
+
+interface StagedAttachment extends ChatAttachment {
+  payloadEnvelope: string;
+}
 
 export function ChatPage() {
   const [input, setInput] = useState('');
   const [search, setSearch] = useState('');
+  const [sessionSearch, setSessionSearch] = useState('');
+  const [historyOpen, setHistoryOpen] = useState(true);
   const [streaming, setStreaming] = useState(false);
-  const [attachmentPayload, setAttachmentPayload] = useState<string>('');
-  const [attachmentName, setAttachmentName] = useState<string>('');
+  const [streamError, setStreamError] = useState<string | null>(null);
+  const [attachments, setAttachments] = useState<StagedAttachment[]>([]);
   const [models, setModels] = useState<string[]>(['auto']);
   const [agents, setAgents] = useState<string[]>(['Jarvis Orchestrator']);
+  const [projects, setProjects] = useState<string[]>([]);
 
   const wsRef = useRef<WebSocket | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const endRef = useRef<HTMLDivElement | null>(null);
 
+  const sessions = useJarvisStore((s) => s.sessions);
+  const activeSessionId = useJarvisStore((s) => s.activeSessionId);
   const messages = useJarvisStore((s) => s.messages);
+  const createSession = useJarvisStore((s) => s.createSession);
+  const selectSession = useJarvisStore((s) => s.selectSession);
+  const deleteSession = useJarvisStore((s) => s.deleteSession);
+  const setSessionProjectContext = useJarvisStore((s) => s.setSessionProjectContext);
   const addMessage = useJarvisStore((s) => s.addMessage);
   const updateLastJarvisMessage = useJarvisStore((s) => s.updateLastJarvisMessage);
   const clearMessages = useJarvisStore((s) => s.clearMessages);
@@ -26,6 +66,12 @@ export function ChatPage() {
   const selectedAgent = useJarvisStore((s) => s.selectedAgent);
   const setSelectedAgent = useJarvisStore((s) => s.setSelectedAgent);
   const setAIState = useJarvisStore((s) => s.setAIState);
+  const setPendingApprovalsCount = useJarvisStore((s) => s.setPendingApprovalsCount);
+
+  const activeSession = useMemo(
+    () => sessions.find((s) => s.id === activeSessionId) || sessions[0],
+    [sessions, activeSessionId]
+  );
 
   useEffect(() => {
     void apiFetch<{ models: Record<string, Array<{ id: string }>> }>('/api/models/discover').then((res) => {
@@ -40,7 +86,25 @@ export function ChatPage() {
         setAgents(['Jarvis Orchestrator', ...res.data.agents.map((a) => a.name)]);
       }
     });
+    void apiFetch<{ projects: string[] }>('/api/graph/projects').then((res) => {
+      if (res.ok) setProjects(res.data.projects || []);
+    });
   }, []);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages.length, streaming]);
+
+  const filteredSessions = useMemo(() => {
+    const q = sessionSearch.trim().toLowerCase();
+    if (!q) return sessions;
+    return sessions.filter(
+      (s) =>
+        s.title.toLowerCase().includes(q) ||
+        s.projectContext.toLowerCase().includes(q) ||
+        s.messages.some((m) => m.text.toLowerCase().includes(q))
+    );
+  }, [sessions, sessionSearch]);
 
   const filteredMessages = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -49,16 +113,34 @@ export function ChatPage() {
   }, [messages, search]);
 
   const handleFileAttach = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result || '');
-      const envelope = `--- File: ${file.name} ---\n${dataUrl}\n--- End File ---`;
-      setAttachmentPayload(envelope);
-      setAttachmentName(file.name);
-    };
-    reader.readAsDataURL(file);
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+
+    files.forEach((file) => {
+      const isImage = file.type.startsWith('image/');
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result || '');
+        const envelope = `--- File: ${file.name} (${file.type || 'application/octet-stream'}) ---\n${result}\n--- End File ---`;
+        setAttachments((prev) => [
+          ...prev,
+          {
+            name: file.name,
+            mimeType: file.type || 'application/octet-stream',
+            isImage,
+            previewUrl: isImage ? result : undefined,
+            sizeBytes: file.size,
+            payloadEnvelope: envelope,
+          },
+        ]);
+      };
+      if (isImage) {
+        reader.readAsDataURL(file);
+      } else {
+        reader.readAsText(file);
+      }
+    });
+    e.target.value = '';
   };
 
   const stopGeneration = () => {
@@ -69,19 +151,54 @@ export function ChatPage() {
     setAIState('idle');
   };
 
+  const approveInline = async (approvalId: string, approve: boolean) => {
+    const path = approve
+      ? `/api/trust/approvals/${approvalId}/approve`
+      : `/api/trust/approvals/${approvalId}/reject`;
+    const res = await api.post(path, {});
+    if (res.ok) {
+      toast({ title: approve ? 'Action approved' : 'Action rejected', description: approvalId });
+      const countRes = await api.get<{ count?: number }>('/api/trust/approvals?status=pending');
+      if (countRes.ok) setPendingApprovalsCount(countRes.data.count || 0);
+    } else {
+      toast({ title: 'Approval update failed', description: res.detail, variant: 'destructive' });
+    }
+  };
+
   const sendMessage = async (overrideText?: string) => {
     const raw = (overrideText ?? input).trim();
-    if (!raw && !attachmentPayload) return;
-    const composed = [attachmentPayload, raw].filter(Boolean).join('\n\n');
-    const displayText = attachmentName ? `[Attached: ${attachmentName}]\n${raw}` : raw;
+    const staged = overrideText ? [] : attachments;
+    if (!raw && staged.length === 0) return;
+    setStreamError(null);
+
+    const contextDirectives: string[] = [];
+    if (activeSession?.projectContext) {
+      contextDirectives.push(`[Project Context: ${activeSession.projectContext}]`);
+    }
+    if (selectedAgent && selectedAgent !== 'Jarvis Orchestrator') {
+      contextDirectives.push(`[Preferred Specialist: ${selectedAgent}]`);
+    }
+    if (selectedModel && selectedModel !== 'auto') {
+      contextDirectives.push(`[Requested Model: ${selectedModel}]`);
+    }
+
+    const composed = [
+      ...contextDirectives,
+      ...staged.map((a) => a.payloadEnvelope),
+      raw,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
 
     if (!overrideText) {
       setInput('');
-      setAttachmentPayload('');
-      setAttachmentName('');
+      setAttachments([]);
     }
-    addMessage(displayText, true);
-    addMessage('', false, { model: selectedModel });
+
+    addMessage(raw || `Attached ${staged.map((a) => a.name).join(', ')}`, true, {
+      attachments: staged.map(({ payloadEnvelope: _, ...meta }) => meta),
+    });
+    addMessage('', false, { model: selectedModel, agent: selectedAgent });
     setStreaming(true);
     setAIState('thinking');
 
@@ -94,24 +211,37 @@ export function ChatPage() {
         const ws = new WebSocket(`${host}/api/chat/stream?ticket=${encodeURIComponent(ticket)}`);
         wsRef.current = ws;
         let acc = '';
+        let wsFailed = false;
+
         await new Promise<void>((resolve) => {
           ws.onopen = () => ws.send(JSON.stringify({ message: composed }));
           ws.onmessage = (ev) => {
-            const payload = JSON.parse(ev.data);
-            if (payload.error) {
-              updateLastJarvisMessage(`Error: ${payload.error}`);
-              setAIState('error');
-              ws.close();
-              resolve();
-              return;
-            }
-            if (payload.chunk) {
-              acc += payload.chunk;
-              updateLastJarvisMessage(acc, { provider: payload.provider, model: payload.model });
-            }
-            if (payload.done) {
-              setAIState('success');
-              ws.close();
+            try {
+              const payload = JSON.parse(ev.data);
+              if (payload.error) {
+                wsFailed = true;
+                setStreamError(payload.error);
+                updateLastJarvisMessage(`Request error: ${payload.error}`, { error: true });
+                setAIState('error');
+                ws.close();
+                resolve();
+                return;
+              }
+              if (payload.chunk) {
+                acc += payload.chunk;
+                updateLastJarvisMessage(acc, {
+                  provider: payload.provider,
+                  model: payload.model,
+                  planId: payload.plan?.id,
+                  plan: payload.plan,
+                });
+              }
+              if (payload.done) {
+                setAIState('success');
+                ws.close();
+                resolve();
+              }
+            } catch {
               resolve();
             }
           };
@@ -119,36 +249,51 @@ export function ChatPage() {
           ws.onclose = () => resolve();
         });
         wsRef.current = null;
-        if (acc) {
+        if (acc || wsFailed) {
           setStreaming(false);
           return;
         }
       }
 
-      // REST fallback
+      // REST fallback (also returns full tool_results & latency_ms)
       const ctrl = new AbortController();
       abortRef.current = ctrl;
-      const res = await apiFetch<{ content: string; provider: string; model: string; plan?: { id?: string } }>(
-        '/api/chat',
-        {
-          method: 'POST',
-          signal: ctrl.signal,
-          body: JSON.stringify({ message: composed, channel: 'web' }),
-        }
-      );
+      const res = await apiFetch<{
+        content: string;
+        provider: string;
+        model: string;
+        latency_ms?: number;
+        plan?: { id?: string; steps?: any[]; status?: string } | null;
+        tool_results?: any[];
+      }>('/api/chat', {
+        method: 'POST',
+        signal: ctrl.signal,
+        body: JSON.stringify({ message: composed, channel: 'web' }),
+      });
+
       if (res.ok) {
         updateLastJarvisMessage(res.data.content, {
           provider: res.data.provider,
           model: res.data.model,
+          latencyMs: res.data.latency_ms,
           planId: res.data.plan?.id,
+          plan: res.data.plan,
+          toolResults: res.data.tool_results,
+          error: false,
         });
         setAIState('success');
       } else {
-        updateLastJarvisMessage(`Request failed: ${res.detail}`);
+        setStreamError(res.detail);
+        updateLastJarvisMessage(`Request failed (${res.status}): ${res.detail}`, { error: true });
         setAIState('error');
       }
-    } catch {
-      setAIState('error');
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        const msg = err?.message || 'Connection interrupted during response generation.';
+        setStreamError(msg);
+        updateLastJarvisMessage(msg, { error: true });
+        setAIState('error');
+      }
     } finally {
       setStreaming(false);
     }
@@ -159,177 +304,408 @@ export function ChatPage() {
     if (lastUser) void sendMessage(lastUser.text);
   };
 
-  const exportMarkdown = () => {
-    const md = messages.map((m) => `### ${m.role.toUpperCase()} (${m.timestamp})\n\n${m.text}\n`).join('\n---\n\n');
+  const exportSession = (format: 'md' | 'json') => {
+    if (format === 'json') {
+      const blob = new Blob([JSON.stringify(activeSession, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `jarvis-session-${activeSessionId}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      return;
+    }
+    const header = `# ${activeSession?.title || 'Jarvis Conversation'}\n\n`;
+    const md =
+      header +
+      messages
+        .map(
+          (m) =>
+            `### ${m.role === 'user' ? 'Operator' : 'Jarvis'} (${m.timestamp})${m.model ? ` · ${m.model}` : ''}\n\n${m.text}\n`
+        )
+        .join('\n---\n\n');
     const blob = new Blob([md], { type: 'text/markdown' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `jarvis-chat-${Date.now()}.md`;
+    a.download = `jarvis-chat-${activeSessionId}.md`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
   return (
     <AppShell
-      title="AI Chat Workspace"
-      subtitle="Streaming conversations, attachments, citations & tool execution"
+      title="AI Chat"
+      subtitle="Streaming Markdown, attachments, specialist routing & execution activity"
       actions={
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={exportMarkdown}
-            className="px-2.5 py-1.5 rounded-lg bg-[#151821] border border-[#252936] text-xs text-[#9ea5b3] hover:text-[#f0f2f7] flex items-center gap-1"
-          >
-            <Download size={13} /> Export
-          </button>
-          <button
-            type="button"
-            onClick={clearMessages}
-            className="px-2.5 py-1.5 rounded-lg bg-[#151821] border border-[#252936] text-xs text-[#9ea5b3] hover:text-[#e47b83] flex items-center gap-1"
-          >
-            <Trash2 size={13} /> Clear
-          </button>
+        <div className="flex items-center gap-1.5">
+          <ActionButton size="xs" variant="ghost" onClick={() => setHistoryOpen((v) => !v)} title="Toggle session history">
+            <PanelLeft size={14} /> <span className="hidden md:inline">History</span>
+          </ActionButton>
+          <ActionButton size="xs" variant="secondary" onClick={() => exportSession('md')}>
+            <Download size={12} /> <span className="hidden sm:inline">Export MD</span>
+          </ActionButton>
+          <ActionButton size="xs" variant="ghost" onClick={clearMessages} title="Clear active thread">
+            <Trash2 size={13} />
+          </ActionButton>
         </div>
       }
     >
-      <div className="max-w-5xl mx-auto h-full flex flex-col gap-3">
-        {/* Controls Toolbar */}
-        <SurfaceCard className="flex flex-wrap items-center justify-between gap-3 py-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={selectedModel}
-              onChange={(e) => setSelectedModel(e.target.value)}
-              className="px-2.5 py-1.5 rounded-md bg-[#090b0f] border border-[#252936] text-xs font-mono text-[#f0f2f7]"
-              aria-label="Select Model"
-            >
-              {models.map((m) => (
-                <option key={m} value={m}>
-                  Model: {m}
-                </option>
-              ))}
-            </select>
-            <select
-              value={selectedAgent}
-              onChange={(e) => setSelectedAgent(e.target.value)}
-              className="px-2.5 py-1.5 rounded-md bg-[#090b0f] border border-[#252936] text-xs text-[#f0f2f7]"
-              aria-label="Select Agent"
-            >
-              {agents.slice(0, 30).map((a) => (
-                <option key={a} value={a}>
-                  Agent: {a}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="flex items-center gap-2 bg-[#090b0f] border border-[#252936] rounded-md px-2.5 py-1">
-            <Search size={13} className="text-[#666d7d]" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search session..."
-              className="bg-transparent text-xs text-[#f0f2f7] placeholder-[#666d7d] focus:outline-none w-36"
-            />
-          </div>
-        </SurfaceCard>
-
-        {/* Messages */}
-        <SurfaceCard className="flex-1 overflow-y-auto space-y-3 min-h-[360px]">
-          {filteredMessages.length === 0 ? (
-            <div className="h-full flex items-center justify-center text-xs text-[#666d7d] py-16">
-              Start a conversation or attach a file/image to analyze.
-            </div>
-          ) : (
-            filteredMessages.map((m) => (
-              <div
-                key={m.id}
-                className={`p-3.5 rounded-xl border text-xs leading-relaxed ${
-                  m.role === 'user'
-                    ? 'bg-[#1c202b] border-[#343949] ml-10'
-                    : 'bg-[#101218] border-[#252936] mr-10'
-                }`}
+      <div className="max-w-7xl mx-auto h-[calc(100dvh-7.5rem)] flex gap-4 min-h-[520px]">
+        {/* Searchable Session History Sidebar */}
+        {historyOpen && (
+          <aside
+            aria-label="Conversation sessions"
+            className="hidden lg:flex flex-col w-64 shrink-0 rounded-xl border border-[var(--j-border)] bg-[var(--j-rail)] overflow-hidden"
+          >
+            <div className="p-3 border-b border-[var(--j-border)] space-y-2">
+              <ActionButton
+                variant="primary"
+                size="sm"
+                onClick={() => createSession(activeSession?.projectContext || '')}
+                className="w-full"
               >
-                <div className="flex items-center justify-between mb-1.5">
-                  <div className="flex items-center gap-2 font-mono text-[10px] text-[#666d7d]">
-                    <span className={m.role === 'user' ? 'text-[#5ed0f5]' : 'text-[#9b8afb]'}>
-                      {m.role === 'user' ? 'USER' : 'JARVIS'}
-                    </span>
-                    {m.provider && <StatusPill tone="info">{m.provider}</StatusPill>}
-                    {m.model && <span className="text-[#9ea5b3]">{m.model}</span>}
-                    {m.planId && <StatusPill tone="violet">Plan {m.planId}</StatusPill>}
-                  </div>
-                  <span className="font-mono text-[10px] text-[#666d7d]">{m.timestamp}</span>
-                </div>
-                <pre className="whitespace-pre-wrap font-sans text-[#f0f2f7]">{m.text || '...'}</pre>
+                <MessageSquarePlus size={14} /> New session
+              </ActionButton>
+              <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)]">
+                <Search size={12} className="text-[var(--j-muted)]" />
+                <input
+                  value={sessionSearch}
+                  onChange={(e) => setSessionSearch(e.target.value)}
+                  placeholder="Search sessions..."
+                  aria-label="Search conversation sessions"
+                  className="w-full bg-transparent text-xs text-[var(--j-ice)] placeholder-[var(--j-muted)] focus:outline-none"
+                />
               </div>
-            ))
-          )}
-        </SurfaceCard>
-
-        {/* Composer */}
-        <SurfaceCard className="p-3">
-          {attachmentName && (
-            <div className="mb-2 flex items-center justify-between px-2.5 py-1 rounded bg-[#1c202b] text-xs">
-              <span className="font-mono text-[#5ed0f5]">Attached: {attachmentName}</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setAttachmentName('');
-                  setAttachmentPayload('');
-                }}
-                className="text-[#e47b83]"
-              >
-                Remove
-              </button>
             </div>
-          )}
-          <div className="flex items-end gap-2">
-            <label className="p-2 rounded-lg bg-[#090b0f] border border-[#252936] hover:border-[#343949] cursor-pointer text-[#9ea5b3]">
-              <Paperclip size={15} />
-              <input type="file" className="hidden" onChange={handleFileAttach} />
-            </label>
-            <textarea
-              rows={2}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  void sendMessage();
-                }
-              }}
-              placeholder="Message Jarvis... (Enter to send, Shift+Enter for newline)"
-              className="flex-1 bg-[#090b0f] border border-[#252936] focus:border-[#5ed0f5] rounded-lg px-3 py-2 text-xs text-[#f0f2f7] placeholder-[#666d7d] resize-none focus:outline-none"
-            />
-            {streaming ? (
-              <button
-                type="button"
-                onClick={stopGeneration}
-                className="px-3.5 py-2 rounded-lg bg-[#e47b83] text-[#090b0f] font-medium text-xs flex items-center gap-1.5"
+
+            <div className="flex-1 overflow-y-auto p-2 space-y-1">
+              {filteredSessions.map((sess) => {
+                const isActive = sess.id === activeSessionId;
+                return (
+                  <div
+                    key={sess.id}
+                    className={`group flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs transition-colors ${
+                      isActive
+                        ? 'bg-[var(--j-interactive)] border border-[var(--j-border-strong)] text-[var(--j-ice)]'
+                        : 'border border-transparent text-[var(--j-slate)] hover:bg-[var(--j-surface)]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => selectSession(sess.id)}
+                      className="flex-1 min-w-0 text-left cursor-pointer"
+                    >
+                      <div className="font-medium truncate">{sess.title}</div>
+                      <div className="text-[10px] font-mono text-[var(--j-muted)] truncate mt-0.5">
+                        {sess.messages.length} msgs{sess.projectContext ? ` · ${sess.projectContext}` : ''}
+                      </div>
+                    </button>
+                    {sessions.length > 1 && (
+                      <button
+                        type="button"
+                        aria-label={`Delete session ${sess.title}`}
+                        onClick={() => deleteSession(sess.id)}
+                        className="opacity-0 group-hover:opacity-100 p-1 text-[var(--j-muted)] hover:text-[var(--j-danger)] transition-opacity cursor-pointer"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </aside>
+        )}
+
+        {/* Main Conversation Column */}
+        <div className="flex-1 flex flex-col min-w-0 gap-3">
+          {/* Controls Toolbar: Model, Agent, Project Context, Thread Search */}
+          <SurfaceCard className="flex flex-wrap items-center justify-between gap-2.5 py-2.5 px-3.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={selectedModel}
+                onChange={(e) => setSelectedModel(e.target.value)}
+                aria-label="Select model"
+                className="px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono text-[var(--j-ice)]"
               >
-                <Square size={13} /> Stop
-              </button>
+                {models.map((m) => (
+                  <option key={m} value={m}>
+                    Model: {m}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={selectedAgent}
+                onChange={(e) => setSelectedAgent(e.target.value)}
+                aria-label="Select specialist agent"
+                className="px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs text-[var(--j-ice)]"
+              >
+                {agents.slice(0, 35).map((a) => (
+                  <option key={a} value={a}>
+                    Agent: {a}
+                  </option>
+                ))}
+              </select>
+
+              <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs">
+                <FolderGit2 size={13} className="text-[var(--j-muted)] shrink-0" />
+                <input
+                  list="jarvis-project-list"
+                  value={activeSession?.projectContext || ''}
+                  onChange={(e) => setSessionProjectContext(e.target.value)}
+                  placeholder="Project context..."
+                  aria-label="Project context"
+                  className="bg-transparent text-xs text-[var(--j-ice)] placeholder-[var(--j-muted)] focus:outline-none w-32"
+                />
+                <datalist id="jarvis-project-list">
+                  {projects.map((p) => (
+                    <option key={p} value={p} />
+                  ))}
+                </datalist>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 bg-[var(--j-canvas)] border border-[var(--j-border)] rounded-lg px-2.5 py-1.5">
+              <Search size={13} className="text-[var(--j-muted)]" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Filter messages..."
+                aria-label="Filter messages in active conversation"
+                className="bg-transparent text-xs text-[var(--j-ice)] placeholder-[var(--j-muted)] focus:outline-none w-32 sm:w-40"
+              />
+            </div>
+          </SurfaceCard>
+
+          {streamError && (
+            <ErrorBanner title="Generation error" message={streamError} onRetry={retryLast} />
+          )}
+
+          {/* Message Feed */}
+          <SurfaceCard className="flex-1 overflow-y-auto space-y-4 min-h-0">
+            {filteredMessages.length === 0 ? (
+              <EmptyState
+                title={messages.length === 0 ? 'Start a conversation' : 'No matching messages'}
+                description={
+                  messages.length === 0
+                    ? 'Ask a question, attach source files or screenshots, or route work to a specialist agent.'
+                    : 'Adjust your search query to inspect messages in this thread.'
+                }
+              />
             ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={retryLast}
-                  className="p-2 rounded-lg bg-[#1c202b] border border-[#252936] text-[#9ea5b3] hover:text-[#f0f2f7]"
-                  title="Retry last message"
+              filteredMessages.map((m) => (
+                <article
+                  key={m.id}
+                  className={`p-4 rounded-xl border ${
+                    m.role === 'user'
+                      ? 'bg-[var(--j-interactive)] border-[var(--j-border-strong)] ml-4 sm:ml-14'
+                      : m.error
+                        ? 'bg-[var(--j-danger)]/8 border-[var(--j-danger)]/35 mr-4 sm:mr-10'
+                        : 'bg-[var(--j-rail)] border-[var(--j-border)] mr-4 sm:mr-10'
+                  }`}
                 >
-                  <RotateCcw size={15} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void sendMessage()}
-                  className="px-4 py-2 rounded-lg bg-[#5ed0f5] text-[#090b0f] font-medium text-xs flex items-center gap-1.5"
-                >
-                  <Send size={13} /> Send
-                </button>
-              </>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px]">
+                      <span className={m.role === 'user' ? 'text-[var(--j-cyan)] font-semibold' : 'text-[var(--j-ice)] font-semibold'}>
+                        {m.role === 'user' ? 'Operator' : m.agent || 'Jarvis'}
+                      </span>
+                      {m.provider && <StatusPill tone="info">{m.provider}</StatusPill>}
+                      {m.model && m.model !== 'auto' && (
+                        <span className="text-[var(--j-slate)]">{m.model}</span>
+                      )}
+                      {m.latencyMs !== undefined && m.latencyMs > 0 && (
+                        <span className="text-[var(--j-muted)] tabular-nums">{Math.round(m.latencyMs)}ms</span>
+                      )}
+                      {m.planId && (
+                        <Link href="/agents?tab=inspector">
+                          <StatusPill tone="violet">Plan {m.planId}</StatusPill>
+                        </Link>
+                      )}
+                    </div>
+                    <span className="font-mono text-[10px] text-[var(--j-muted)] tabular-nums">{m.timestamp}</span>
+                  </div>
+
+                  {/* Attached Images & Files */}
+                  {m.attachments && m.attachments.length > 0 && (
+                    <div className="flex flex-wrap gap-2 mb-2.5">
+                      {m.attachments.map((att, idx) => (
+                        <div
+                          key={idx}
+                          className="rounded-lg border border-[var(--j-border)] bg-[var(--j-canvas)] p-1.5 flex items-center gap-2 text-[11px]"
+                        >
+                          {att.isImage && att.previewUrl ? (
+                            <img
+                              src={att.previewUrl}
+                              alt={att.name}
+                              className="w-12 h-12 rounded object-cover border border-[var(--j-border)]"
+                            />
+                          ) : (
+                            <FileText size={14} className="text-[var(--j-cyan)]" />
+                          )}
+                          <span className="font-mono text-[var(--j-slate)] max-w-[160px] truncate">{att.name}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Body with full Markdown & Syntax Highlighting */}
+                  {m.role === 'jarvis' ? (
+                    m.text ? (
+                      <MarkdownRenderer content={m.text} />
+                    ) : (
+                      <div className="flex items-center gap-2 text-xs text-[var(--j-cyan)] font-mono">
+                        <span className="w-2 h-2 rounded-full bg-[var(--j-cyan)] animate-pulse" />
+                        Generating response...
+                      </div>
+                    )
+                  ) : (
+                    <div className="whitespace-pre-wrap text-[13px] leading-relaxed text-[var(--j-ice)]">
+                      {m.text}
+                    </div>
+                  )}
+
+                  {/* Tool Activity & Inline Approvals */}
+                  {m.toolResults && m.toolResults.length > 0 && (
+                    <div className="mt-3 pt-3 border-t border-[var(--j-border)] space-y-1.5">
+                      <div className="text-[11px] font-medium text-[var(--j-muted)] flex items-center gap-1.5">
+                        <Wrench size={12} /> Tool activity ({m.toolResults.length})
+                      </div>
+                      {m.toolResults.map((tr, i) => (
+                        <div
+                          key={i}
+                          className="p-2.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-[var(--j-cyan)]">{tr.tool || tr.tool_name || 'tool'}</span>
+                            <StatusPill
+                              tone={
+                                tr.status === 'error' || tr.error
+                                  ? 'danger'
+                                  : tr.approval_id
+                                    ? 'warning'
+                                    : 'success'
+                              }
+                            >
+                              {tr.approval_id ? 'awaiting approval' : tr.status || 'completed'}
+                            </StatusPill>
+                          </div>
+                          {(tr.summary || tr.error) && (
+                            <p className="text-[11px] text-[var(--j-slate)] break-words">{tr.error || tr.summary}</p>
+                          )}
+                          {tr.approval_id && (
+                            <div className="flex items-center gap-2 pt-1">
+                              <ShieldAlert size={13} className="text-[var(--j-warning)]" />
+                              <span className="font-mono text-[10px] text-[var(--j-warning)]">{tr.approval_id}</span>
+                              <ActionButton size="xs" variant="success" onClick={() => void approveInline(tr.approval_id!, true)}>
+                                <Check size={11} /> Approve
+                              </ActionButton>
+                              <ActionButton size="xs" variant="danger" onClick={() => void approveInline(tr.approval_id!, false)}>
+                                <X size={11} /> Reject
+                              </ActionButton>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Error Recovery Inline Action */}
+                  {m.error && (
+                    <div className="mt-2.5 pt-2 border-t border-[var(--j-danger)]/20 flex items-center justify-end">
+                      <ActionButton size="xs" variant="secondary" onClick={retryLast}>
+                        <RotateCcw size={12} /> Retry request
+                      </ActionButton>
+                    </div>
+                  )}
+                </article>
+              ))
             )}
-          </div>
-        </SurfaceCard>
+            <div ref={endRef} />
+          </SurfaceCard>
+
+          {/* Composer */}
+          <SurfaceCard className="p-3 space-y-2.5">
+            {attachments.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {attachments.map((att, idx) => (
+                  <div
+                    key={`${att.name}-${idx}`}
+                    className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--j-interactive)] border border-[var(--j-border-strong)] text-xs"
+                  >
+                    {att.isImage && att.previewUrl ? (
+                      <img src={att.previewUrl} alt={att.name} className="w-7 h-7 rounded object-cover" />
+                    ) : (
+                      <ImageIcon size={13} className="text-[var(--j-cyan)]" />
+                    )}
+                    <span className="font-mono text-[11px] text-[var(--j-ice)] max-w-[150px] truncate">{att.name}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${att.name}`}
+                      onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                      className="text-[var(--j-muted)] hover:text-[var(--j-danger)] cursor-pointer"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-end gap-2">
+              <label
+                className="p-2.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] hover:border-[var(--j-border-strong)] cursor-pointer text-[var(--j-slate)] hover:text-[var(--j-ice)] transition-colors"
+                title="Attach files or images"
+              >
+                <Paperclip size={15} />
+                <span className="sr-only">Attach files or images</span>
+                <input
+                  type="file"
+                  multiple
+                  accept="image/*,.txt,.md,.json,.csv,.py,.ts,.tsx,.js,.yaml,.yml,.log"
+                  className="hidden"
+                  onChange={handleFileAttach}
+                />
+              </label>
+
+              <textarea
+                rows={2}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void sendMessage();
+                  }
+                }}
+                aria-label="Message Jarvis"
+                placeholder="Message Jarvis... (Enter to send, Shift+Enter for newline)"
+                className="flex-1 bg-[var(--j-canvas)] border border-[var(--j-border)] focus:border-[var(--j-cyan)] rounded-lg px-3 py-2 text-xs text-[var(--j-ice)] placeholder-[var(--j-muted)] resize-none focus:outline-none"
+              />
+
+              {streaming ? (
+                <ActionButton variant="danger" size="md" onClick={stopGeneration}>
+                  <Square size={13} /> Stop
+                </ActionButton>
+              ) : (
+                <>
+                  <ActionButton variant="secondary" size="md" onClick={retryLast} title="Retry last prompt" disabled={messages.length === 0}>
+                    <RotateCcw size={14} />
+                  </ActionButton>
+                  <ActionButton
+                    variant="primary"
+                    size="md"
+                    onClick={() => void sendMessage()}
+                    disabled={!input.trim() && attachments.length === 0}
+                  >
+                    <Send size={13} /> Send
+                  </ActionButton>
+                </>
+              )}
+            </div>
+          </SurfaceCard>
+        </div>
       </div>
     </AppShell>
   );

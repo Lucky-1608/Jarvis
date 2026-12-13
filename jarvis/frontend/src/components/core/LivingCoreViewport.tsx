@@ -1,10 +1,10 @@
-import { Suspense, useEffect, useState } from 'react';
-import { Canvas } from '@react-three/fiber';
-import { Bloom, EffectComposer } from '@react-three/postprocessing';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useJarvisStore } from '../../store/jarvisStore';
-import { AI_CORE_STATE_SPECS, JarvisCore3D } from './JarvisCore3D';
+import { AI_CORE_STATE_SPECS } from './coreStates';
 import { WebGLErrorBoundary, webGLAvailable } from './WebGLErrorBoundary';
 import { WebGLFallbackBlob } from './WebGLFallbackBlob';
+
+const LivingCoreCanvas = lazy(() => import('./LivingCoreCanvas'));
 
 export function LivingCoreViewport({
   scale = 1.0,
@@ -39,19 +39,13 @@ export function LivingCoreViewport({
       {hasWebGL && !reducedMotion ? (
         <WebGLErrorBoundary fallback={<WebGLFallbackBlob />}>
           <Suspense fallback={<WebGLFallbackBlob />}>
-            <Canvas
-              dpr={[1, maxDpr]}
-              frameloop={hidden ? 'never' : 'always'}
-              camera={{ position: [0, 0, cameraZ], fov: 42 }}
-              gl={{ antialias: !lowPowerMode, powerPreference: lowPowerMode ? 'low-power' : 'high-performance' }}
-            >
-              <JarvisCore3D scale={scale} />
-              {!lowPowerMode && (
-                <EffectComposer multisampling={0}>
-                  <Bloom luminanceThreshold={0.28} luminanceSmoothing={0.85} intensity={0.85} mipmapBlur />
-                </EffectComposer>
-              )}
-            </Canvas>
+            <LivingCoreCanvas
+              scale={scale}
+              cameraZ={cameraZ}
+              maxDpr={maxDpr}
+              hidden={hidden}
+              lowPowerMode={lowPowerMode}
+            />
           </Suspense>
         </WebGLErrorBoundary>
       ) : (

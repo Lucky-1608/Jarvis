@@ -1,11 +1,39 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Editor from '@monaco-editor/react';
-import { Code2, FileSearch, FolderTree, GitBranch, GitPullRequest, ShieldAlert, Terminal } from 'lucide-react';
+import {
+  Code2,
+  FileCode2,
+  FileSearch,
+  FolderTree,
+  GitBranch,
+  GitPullRequest,
+  Play,
+  ShieldAlert,
+  Terminal,
+} from 'lucide-react';
 import { AppShell } from '../components/layout/AppShell';
-import { PageHeader } from '../components/ui/PageHeader';
-import { StatusPill, SurfaceCard, TabBar } from '../components/ui/WorkspacePrimitives';
+import { MarkdownRenderer } from '../components/ui/MarkdownRenderer';
+import {
+  ActionButton,
+  EmptyState,
+  StatusPill,
+  SurfaceCard,
+  SurfacePanel,
+  TabBar,
+  VirtualList,
+} from '../components/ui/WorkspacePrimitives';
 import { api } from '../lib/api';
 import { toast } from '../hooks/use-toast';
+
+function detectLanguage(path: string): string {
+  if (path.endsWith('.ts') || path.endsWith('.tsx')) return 'typescript';
+  if (path.endsWith('.js') || path.endsWith('.jsx')) return 'javascript';
+  if (path.endsWith('.json')) return 'json';
+  if (path.endsWith('.css')) return 'css';
+  if (path.endsWith('.md')) return 'markdown';
+  if (path.endsWith('.sql')) return 'sql';
+  return 'python';
+}
 
 export function DeveloperPage() {
   const [tab, setTab] = useState<'coding' | 'workspace' | 'terminal' | 'devops'>(() =>
@@ -16,6 +44,7 @@ export function DeveloperPage() {
         : 'coding'
   );
   const [indexSummary, setIndexSummary] = useState<any>(null);
+  const [fileFilter, setFileFilter] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [targetFile, setTargetFile] = useState('jarvis/config/settings.py');
@@ -32,18 +61,28 @@ export function DeveloperPage() {
   const [prTitle, setPrTitle] = useState('');
   const [prBundle, setPrBundle] = useState<any>(null);
   const [busy, setBusy] = useState(false);
+  const [useMonaco, setUseMonaco] = useState(false);
+
+  useEffect(() => {
+    const onHash = () => {
+      if (window.location.hash.includes('tab=terminal')) setTab('terminal');
+      else if (window.location.hash.includes('tab=workspace')) setTab('workspace');
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
 
   const handleIndex = async () => {
     setBusy(true);
-    const res = await api.get('/api/developer/index?max_files=150');
+    const res = await api.get('/api/developer/index?max_files=200');
     setBusy(false);
     if (res.ok) setIndexSummary(res.data);
-    else toast({ title: 'Index Failed', description: res.detail, variant: 'destructive' });
+    else toast({ title: 'Index failed', description: res.detail, variant: 'destructive' });
   };
 
   const handleSearch = async () => {
     if (!searchQuery.trim()) return;
-    const res = await api.post('/api/developer/search', { query: searchQuery.trim(), max_hits: 30 });
+    const res = await api.post('/api/developer/search', { query: searchQuery.trim(), max_hits: 40 });
     if (res.ok) setSearchResults(res.data.hits || []);
   };
 
@@ -58,7 +97,7 @@ export function DeveloperPage() {
     });
     setBusy(false);
     if (res.ok) setProposal(res.data);
-    else toast({ title: 'Diff Failed', description: res.detail, variant: 'destructive' });
+    else toast({ title: 'Diff failed', description: res.detail, variant: 'destructive' });
   };
 
   const handleDevopsAudit = async () => {
@@ -66,7 +105,7 @@ export function DeveloperPage() {
     const res = await api.get('/api/developer/devops/audit');
     setBusy(false);
     if (res.ok) setDevopsAudit(res.data);
-    else toast({ title: 'Audit Error', description: res.detail, variant: 'destructive' });
+    else toast({ title: 'Audit error', description: res.detail, variant: 'destructive' });
   };
 
   const handleCiDiag = async () => {
@@ -85,7 +124,7 @@ export function DeveloperPage() {
     const res = await api.post('/api/developer/test-run', { test_target: testTarget });
     setBusy(false);
     if (res.ok) setTestOutput(res.data);
-    else toast({ title: 'Test Runner', description: res.detail, variant: 'destructive' });
+    else toast({ title: 'Test runner', description: res.detail, variant: 'destructive' });
   };
 
   const handlePreparePR = async () => {
@@ -94,14 +133,28 @@ export function DeveloperPage() {
     if (res.ok) setPrBundle(res.data);
   };
 
+  const filteredFiles = useMemo(() => {
+    const list = indexSummary?.files || [];
+    const q = fileFilter.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((f: any) => String(f.path || '').toLowerCase().includes(q));
+  }, [indexSummary, fileFilter]);
+
+  const editorLang = detectLanguage(targetFile);
+
   return (
     <AppShell
       title="Engineering Studio"
-      subtitle="AST Code Indexing, Monaco Editor, Git Worktrees, Terminal Test Runner & DevOps"
+      subtitle="Code diff workspace, project & file explorer, sandboxed terminal runner, and DevOps"
       actions={
+        <ActionButton size="xs" variant="secondary" onClick={() => void handleIndex()} disabled={busy}>
+          <Code2 size={13} /> Index
+        </ActionButton>
+      }
+      subbar={
         <TabBar
           tabs={[
-            { id: 'coding', label: 'Coding & Diff' },
+            { id: 'coding', label: 'Coding Workspace' },
             { id: 'workspace', label: 'Project & Files' },
             { id: 'terminal', label: 'Terminal & Tests' },
             { id: 'devops', label: 'DevOps & PR' },
@@ -112,255 +165,351 @@ export function DeveloperPage() {
       }
     >
       <div className="max-w-7xl mx-auto space-y-5">
-        <PageHeader
-          title="Autonomous Software Engineering"
-          description="Workspace-jailed repository analysis, approval-gated diffs, isolated git worktrees, and CI diagnostics"
-          actions={
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={handleIndex}
-                disabled={busy}
-                className="px-3 py-1.5 rounded-lg bg-[#5ed0f5]/15 border border-[#5ed0f5]/40 text-[#5ed0f5] text-xs flex items-center gap-1.5"
-              >
-                <Code2 size={14} /> Index Workspace
-              </button>
-              <button
-                type="button"
-                onClick={handleDevopsAudit}
-                disabled={busy}
-                className="px-3 py-1.5 rounded-lg bg-[#e2b568]/15 border border-[#e2b568]/40 text-[#e2b568] text-xs flex items-center gap-1.5"
-              >
-                <ShieldAlert size={14} /> DevOps Audit
-              </button>
-            </div>
-          }
-        />
-
         {tab === 'coding' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <SurfaceCard className="lg:col-span-6 space-y-3">
-              <div className="text-xs font-medium">Monaco Patch Workspace (Approval-Gated)</div>
-              <input
-                value={targetFile}
-                onChange={(e) => setTargetFile(e.target.value)}
-                placeholder="Relative workspace file path"
-                className="w-full px-3 py-1.5 rounded bg-[#090b0f] border border-[#252936] text-xs font-mono"
-              />
-              <input
-                value={bugDesc}
-                onChange={(e) => setBugDesc(e.target.value)}
-                placeholder="Diagnosis / rationale"
-                className="w-full px-3 py-1.5 rounded bg-[#090b0f] border border-[#252936] text-xs"
-              />
-              <div className="text-[11px] font-mono text-[#666d7d]">Original Snippet</div>
-              <div className="h-36 rounded-lg overflow-hidden border border-[#252936]">
-                <Editor
-                  height="100%"
-                  defaultLanguage="python"
-                  theme="vs-dark"
-                  value={originalSnippet}
-                  onChange={(v) => setOriginalSnippet(v || '')}
-                  options={{ minimap: { enabled: false }, fontSize: 12 }}
-                />
-              </div>
-              <div className="text-[11px] font-mono text-[#666d7d]">Proposed Replacement</div>
-              <div className="h-36 rounded-lg overflow-hidden border border-[#252936]">
-                <Editor
-                  height="100%"
-                  defaultLanguage="python"
-                  theme="vs-dark"
-                  value={proposedSnippet}
-                  onChange={(v) => setProposedSnippet(v || '')}
-                  options={{ minimap: { enabled: false }, fontSize: 12 }}
-                />
-              </div>
-              <button
-                type="button"
-                onClick={handleProposePatch}
-                disabled={busy}
-                className="px-4 py-2 rounded-lg bg-[#5ed0f5] text-[#090b0f] text-xs font-medium"
-              >
-                Generate Unified Diff
-              </button>
-            </SurfaceCard>
+            <SurfacePanel
+              className="lg:col-span-6"
+              title="Patch Workspace"
+              subtitle="Workspace-jailed, approval-gated unified diff generator"
+              action={
+                <ActionButton size="xs" variant="ghost" onClick={() => setUseMonaco((v) => !v)}>
+                  {useMonaco ? 'Switch to Local Editor' : 'Load Monaco (CDN)'}
+                </ActionButton>
+              }
+            >
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    value={targetFile}
+                    onChange={(e) => setTargetFile(e.target.value)}
+                    placeholder="Relative workspace file path"
+                    aria-label="Target file path"
+                    className="px-3 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono"
+                  />
+                  <input
+                    value={bugDesc}
+                    onChange={(e) => setBugDesc(e.target.value)}
+                    placeholder="Change rationale"
+                    aria-label="Change rationale"
+                    className="px-3 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs"
+                  />
+                </div>
 
-            <SurfaceCard className="lg:col-span-6 space-y-3">
-              <div className="text-xs font-medium">Unified Diff & Code Search</div>
-              <div className="flex gap-2">
-                <input
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search exact symbol or pattern..."
-                  className="flex-1 px-3 py-1.5 rounded bg-[#090b0f] border border-[#252936] text-xs font-mono"
-                />
-                <button
-                  type="button"
-                  onClick={handleSearch}
-                  className="px-3 py-1.5 rounded bg-[#1c202b] border border-[#343949] text-xs flex items-center gap-1"
-                >
-                  <FileSearch size={13} /> Search
-                </button>
-              </div>
-              {proposal && (
-                <pre className="p-3 rounded bg-[#090b0f] border border-[#252936] font-mono text-[11px] overflow-x-auto max-h-56 text-[#68c998]">
-                  {proposal.unified_diff}
-                </pre>
-              )}
-              <div className="max-h-72 overflow-y-auto space-y-1.5">
-                {searchResults.map((h, i) => (
-                  <div key={i} className="p-2.5 rounded bg-[#101218] border border-[#252936] text-xs font-mono">
-                    <div className="text-[#5ed0f5]">
-                      {h.file}:{h.line}
+                <div className="space-y-1">
+                  <div className="text-[11px] font-mono text-[var(--j-muted)]">Original snippet ({editorLang})</div>
+                  {useMonaco ? (
+                    <div className="h-40 rounded-lg overflow-hidden border border-[var(--j-border)]">
+                      <Editor
+                        height="100%"
+                        language={editorLang}
+                        theme="vs-dark"
+                        value={originalSnippet}
+                        onChange={(v) => setOriginalSnippet(v || '')}
+                        options={{ minimap: { enabled: false }, fontSize: 12, scrollBeyondLastLine: false }}
+                      />
                     </div>
-                    <div className="text-[#9ea5b3] truncate">{h.snippet}</div>
-                  </div>
-                ))}
+                  ) : (
+                    <textarea
+                      rows={6}
+                      spellCheck={false}
+                      value={originalSnippet}
+                      onChange={(e) => setOriginalSnippet(e.target.value)}
+                      placeholder="Paste exact original code snippet to replace..."
+                      aria-label="Original code snippet"
+                      className="w-full px-3 py-2 rounded-lg bg-[#07090d] border border-[var(--j-border)] focus:border-[var(--j-cyan)] font-mono text-xs text-[var(--j-ice)] resize-y focus:outline-none"
+                    />
+                  )}
+                </div>
+
+                <div className="space-y-1">
+                  <div className="text-[11px] font-mono text-[var(--j-muted)]">Proposed replacement</div>
+                  {useMonaco ? (
+                    <div className="h-40 rounded-lg overflow-hidden border border-[var(--j-border)]">
+                      <Editor
+                        height="100%"
+                        language={editorLang}
+                        theme="vs-dark"
+                        value={proposedSnippet}
+                        onChange={(v) => setProposedSnippet(v || '')}
+                        options={{ minimap: { enabled: false }, fontSize: 12, scrollBeyondLastLine: false }}
+                      />
+                    </div>
+                  ) : (
+                    <textarea
+                      rows={6}
+                      spellCheck={false}
+                      value={proposedSnippet}
+                      onChange={(e) => setProposedSnippet(e.target.value)}
+                      placeholder="Enter proposed replacement code..."
+                      aria-label="Proposed replacement code"
+                      className="w-full px-3 py-2 rounded-lg bg-[#07090d] border border-[var(--j-border)] focus:border-[var(--j-cyan)] font-mono text-xs text-[var(--j-ice)] resize-y focus:outline-none"
+                    />
+                  )}
+                </div>
+
+                <ActionButton
+                  variant="primary"
+                  onClick={() => void handleProposePatch()}
+                  disabled={busy || !targetFile.trim() || !originalSnippet}
+                >
+                  Generate Unified Diff
+                </ActionButton>
               </div>
-            </SurfaceCard>
+            </SurfacePanel>
+
+            <SurfacePanel className="lg:col-span-6" title="Code Search & Unified Diff" subtitle="Search workspace symbols and inspect generated patches">
+              <div className="space-y-3">
+                <div className="flex gap-2">
+                  <input
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && void handleSearch()}
+                    placeholder="Search exact symbol, class, or pattern..."
+                    aria-label="Search codebase"
+                    className="flex-1 px-3 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono"
+                  />
+                  <ActionButton variant="secondary" onClick={() => void handleSearch()}>
+                    <FileSearch size={13} /> Search
+                  </ActionButton>
+                </div>
+
+                {proposal && (
+                  <pre className="p-3 rounded-lg bg-[#07090d] border border-[var(--j-success)]/35 font-mono text-[11px] overflow-x-auto max-h-56 text-[var(--j-success)]">
+                    {proposal.unified_diff}
+                  </pre>
+                )}
+
+                {searchResults.length === 0 ? (
+                  <EmptyState
+                    title="Ready to search workspace"
+                    description="Query any function, class, route, or identifier to locate exact file lines."
+                  />
+                ) : (
+                  <div className="max-h-80 overflow-y-auto space-y-1.5">
+                    {searchResults.map((h, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => setTargetFile(h.file)}
+                        className="w-full text-left p-2.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] hover:border-[var(--j-cyan)]/40 text-xs font-mono cursor-pointer"
+                      >
+                        <div className="text-[var(--j-cyan)]">
+                          {h.file}:{h.line}
+                        </div>
+                        <div className="text-[var(--j-slate)] truncate mt-0.5">{h.snippet}</div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </SurfacePanel>
           </div>
         )}
 
         {tab === 'workspace' && (
-          <SurfaceCard className="space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-xs font-medium">
-                <FolderTree size={14} className="text-[#5ed0f5]" /> Project Workspace Index
+          <SurfacePanel
+            title="Project & File Explorer"
+            subtitle="Workspace file tree and parsed Python/TypeScript AST symbols"
+            action={
+              <div className="flex items-center gap-2">
+                {indexSummary && (
+                  <StatusPill tone="info">
+                    {indexSummary.file_count} files · {indexSummary.symbol_count} symbols
+                  </StatusPill>
+                )}
+                <ActionButton size="xs" variant="primary" onClick={() => void handleIndex()} disabled={busy}>
+                  <FolderTree size={12} /> {busy ? 'Indexing...' : 'Index Project'}
+                </ActionButton>
               </div>
-              {indexSummary && (
-                <StatusPill tone="info">
-                  {indexSummary.file_count} files · {indexSummary.symbol_count} AST symbols
-                </StatusPill>
-              )}
-            </div>
+            }
+          >
             {!indexSummary ? (
-              <div className="text-xs text-[#666d7d]">Click "Index Workspace" above to populate project files & AST symbols.</div>
+              <EmptyState
+                title="Workspace index not loaded"
+                description="Click Index Project to scan authorized repository files and AST symbol definitions."
+                action={
+                  <ActionButton variant="primary" onClick={() => void handleIndex()}>
+                    Index Project
+                  </ActionButton>
+                }
+              />
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="max-h-80 overflow-y-auto space-y-1">
-                  {(indexSummary.files || []).map((f: any) => (
-                    <div
-                      key={f.path}
-                      onClick={() => {
-                        setTargetFile(f.path);
-                        setTab('coding');
-                      }}
-                      className="px-2.5 py-1.5 rounded bg-[#101218] border border-[#252936] text-xs font-mono cursor-pointer hover:border-[#5ed0f5]"
-                    >
-                      {f.path}
+              <div className="space-y-3">
+                <input
+                  value={fileFilter}
+                  onChange={(e) => setFileFilter(e.target.value)}
+                  placeholder="Filter workspace files..."
+                  aria-label="Filter project files"
+                  className="w-full max-w-md px-3 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono"
+                />
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="rounded-lg border border-[var(--j-border)] bg-[var(--j-canvas)] overflow-hidden">
+                    <div className="px-3 py-2 border-b border-[var(--j-border)] text-[11px] font-mono text-[var(--j-muted)]">
+                      Files ({filteredFiles.length})
                     </div>
-                  ))}
-                </div>
-                <div className="max-h-80 overflow-y-auto space-y-1">
-                  {(indexSummary.symbols || []).slice(0, 80).map((s: any, idx: number) => (
-                    <div key={idx} className="px-2.5 py-1.5 rounded bg-[#101218] border border-[#252936] text-xs font-mono">
-                      <span className="text-[#9b8afb]">{s.kind}</span> {s.name}{' '}
-                      <span className="text-[#666d7d]">
-                        ({s.file}:{s.line})
-                      </span>
+                    <VirtualList
+                      items={filteredFiles}
+                      itemHeight={36}
+                      height={360}
+                      renderItem={(f: any) => (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTargetFile(f.path);
+                            setTab('coding');
+                          }}
+                          className="w-full h-9 px-3 flex items-center gap-2 border-b border-[var(--j-border)]/50 text-left text-xs font-mono text-[var(--j-ice)] hover:bg-[var(--j-interactive)] cursor-pointer truncate"
+                        >
+                          <FileCode2 size={13} className="text-[var(--j-cyan)] shrink-0" />
+                          <span className="truncate">{f.path}</span>
+                        </button>
+                      )}
+                    />
+                  </div>
+                  <div className="rounded-lg border border-[var(--j-border)] bg-[var(--j-canvas)] overflow-hidden">
+                    <div className="px-3 py-2 border-b border-[var(--j-border)] text-[11px] font-mono text-[var(--j-muted)]">
+                      AST Symbols ({(indexSummary.symbols || []).length})
                     </div>
-                  ))}
+                    <VirtualList
+                      items={(indexSummary.symbols || []).slice(0, 200)}
+                      itemHeight={36}
+                      height={360}
+                      renderItem={(s: any) => (
+                        <div className="h-9 px-3 flex items-center justify-between gap-2 border-b border-[var(--j-border)]/50 text-xs font-mono">
+                          <span className="truncate">
+                            <span className="text-[var(--j-violet)]">{s.kind}</span> {s.name}
+                          </span>
+                          <span className="text-[10px] text-[var(--j-muted)] shrink-0">
+                            {s.file}:{s.line}
+                          </span>
+                        </div>
+                      )}
+                    />
+                  </div>
                 </div>
               </div>
             )}
-          </SurfaceCard>
+          </SurfacePanel>
         )}
 
         {tab === 'terminal' && (
-          <SurfaceCard className="space-y-4">
-            <div className="flex items-center gap-2 text-xs font-medium">
-              <Terminal size={14} className="text-[#68c998]" /> Sandboxed Pytest Runner
-            </div>
-            <div className="flex gap-2">
-              <input
-                value={testTarget}
-                onChange={(e) => setTestTarget(e.target.value)}
-                className="flex-1 px-3 py-1.5 rounded bg-[#090b0f] border border-[#252936] font-mono text-xs"
-              />
-              <button
-                type="button"
-                onClick={handleRunTests}
-                disabled={busy}
-                className="px-4 py-1.5 rounded bg-[#68c998] text-[#090b0f] font-medium text-xs"
-              >
-                {busy ? 'Running...' : 'Run Pytest'}
-              </button>
-            </div>
-            {testOutput && (
-              <div className="space-y-2">
-                <StatusPill tone={testOutput.passed ? 'success' : 'danger'}>
-                  Exit code {testOutput.exit_code}
-                </StatusPill>
-                <pre className="p-3 rounded bg-[#090b0f] border border-[#252936] font-mono text-[11px] max-h-80 overflow-auto">
-                  {testOutput.stdout || testOutput.stderr}
-                </pre>
+          <SurfacePanel
+            title="Terminal Workspace & Pytest Runner"
+            subtitle="Sandboxed test execution inside the repository boundary"
+            action={<Terminal size={15} className="text-[var(--j-success)]" />}
+          >
+            <div className="space-y-4">
+              <div className="flex flex-wrap gap-2">
+                <input
+                  value={testTarget}
+                  onChange={(e) => setTestTarget(e.target.value)}
+                  aria-label="Pytest target path"
+                  className="flex-1 min-w-[220px] px-3 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] font-mono text-xs text-[var(--j-ice)]"
+                />
+                <ActionButton variant="success" onClick={() => void handleRunTests()} disabled={busy}>
+                  <Play size={12} /> {busy ? 'Running...' : 'Run Pytest'}
+                </ActionButton>
               </div>
-            )}
-          </SurfaceCard>
+              {testOutput ? (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <StatusPill tone={testOutput.passed ? 'success' : 'danger'} dot>
+                      Exit code {testOutput.exit_code}
+                    </StatusPill>
+                  </div>
+                  <pre className="p-4 rounded-xl bg-[#07090d] border border-[var(--j-border)] font-mono text-[11.5px] leading-relaxed max-h-[420px] overflow-auto text-[var(--j-ice)]">
+                    {testOutput.stdout || testOutput.stderr || 'No console output.'}
+                  </pre>
+                </div>
+              ) : (
+                <EmptyState
+                  title="Console idle"
+                  description="Specify a test file or folder above and run sandboxed pytest verification."
+                />
+              )}
+            </div>
+          </SurfacePanel>
         )}
 
         {tab === 'devops' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <SurfaceCard className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium flex items-center gap-1.5">
-                  <GitBranch size={14} className="text-[#5ed0f5]" /> Git Worktrees
-                </span>
-                <button
-                  type="button"
-                  onClick={handleListWorktrees}
-                  className="px-2.5 py-1 rounded bg-[#1c202b] border border-[#343949] text-xs"
-                >
-                  List Worktrees
-                </button>
-              </div>
-              <pre className="p-3 rounded bg-[#090b0f] border border-[#252936] font-mono text-[11px] overflow-x-auto">
-                {JSON.stringify(worktrees, null, 2)}
-              </pre>
-              <div className="pt-2 border-t border-[#252936] flex gap-2">
-                <input
-                  value={prTitle}
-                  onChange={(e) => setPrTitle(e.target.value)}
-                  placeholder="PR Title for diff summary..."
-                  className="flex-1 px-3 py-1.5 rounded bg-[#090b0f] border border-[#252936] text-xs"
-                />
-                <button
-                  type="button"
-                  onClick={handlePreparePR}
-                  className="px-3 py-1.5 rounded bg-[#5ed0f5] text-[#090b0f] text-xs font-medium flex items-center gap-1"
-                >
-                  <GitPullRequest size={12} /> Prepare PR
-                </button>
-              </div>
-              {prBundle && (
-                <pre className="p-3 rounded bg-[#090b0f] border border-[#252936] font-mono text-[11px] overflow-x-auto">
-                  {JSON.stringify(prBundle, null, 2)}
-                </pre>
-              )}
-            </SurfaceCard>
+            <SurfacePanel
+              title="Git Worktrees & PR Preparation"
+              subtitle="Isolated git worktree inspection and pull request summary"
+              action={
+                <ActionButton size="xs" variant="secondary" onClick={() => void handleListWorktrees()}>
+                  <GitBranch size={12} /> List Worktrees
+                </ActionButton>
+              }
+            >
+              <div className="space-y-3">
+                {worktrees.length === 0 ? (
+                  <p className="text-xs text-[var(--j-muted)]">Click List Worktrees to inspect active git worktrees.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {worktrees.map((w, i) => (
+                      <SurfaceCard key={i} className="p-2.5 text-xs font-mono">
+                        <div className="text-[var(--j-cyan)] truncate">{w.path || JSON.stringify(w)}</div>
+                        {w.branch && <div className="text-[10px] text-[var(--j-muted)]">{w.branch}</div>}
+                      </SurfaceCard>
+                    ))}
+                  </div>
+                )}
 
-            <SurfaceCard className="space-y-3">
-              <div className="text-xs font-medium">CI Log Diagnosis & DevOps Audit</div>
-              <textarea
-                rows={4}
-                value={ciLogs}
-                onChange={(e) => setCiLogs(e.target.value)}
-                placeholder="Paste failing pytest, ruff, or Docker build logs..."
-                className="w-full px-3 py-2 rounded bg-[#090b0f] border border-[#252936] font-mono text-xs"
-              />
-              <button
-                type="button"
-                onClick={handleCiDiag}
-                className="px-3 py-1.5 rounded bg-[#1c202b] border border-[#343949] text-xs"
-              >
-                Diagnose CI Log
-              </button>
-              {(ciDiag || devopsAudit) && (
-                <pre className="p-3 rounded bg-[#090b0f] border border-[#252936] font-mono text-[11px] max-h-64 overflow-auto">
-                  {JSON.stringify(ciDiag || devopsAudit, null, 2)}
-                </pre>
-              )}
-            </SurfaceCard>
+                <div className="pt-3 border-t border-[var(--j-border)] flex gap-2">
+                  <input
+                    value={prTitle}
+                    onChange={(e) => setPrTitle(e.target.value)}
+                    placeholder="PR title for diff summary..."
+                    aria-label="Pull request title"
+                    className="flex-1 px-3 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs"
+                  />
+                  <ActionButton variant="primary" onClick={() => void handlePreparePR()} disabled={!prTitle.trim()}>
+                    <GitPullRequest size={12} /> Prepare PR
+                  </ActionButton>
+                </div>
+
+                {prBundle && (
+                  <div className="p-3 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)]">
+                    {prBundle.body ? (
+                      <MarkdownRenderer content={String(prBundle.body)} className="text-xs" />
+                    ) : (
+                      <pre className="font-mono text-[11px] overflow-x-auto text-[var(--j-slate)]">
+                        {JSON.stringify(prBundle, null, 2)}
+                      </pre>
+                    )}
+                  </div>
+                )}
+              </div>
+            </SurfacePanel>
+
+            <SurfacePanel
+              title="CI Log Diagnosis & DevOps Audit"
+              action={
+                <ActionButton size="xs" variant="secondary" onClick={() => void handleDevopsAudit()} disabled={busy}>
+                  <ShieldAlert size={12} /> Run Audit
+                </ActionButton>
+              }
+            >
+              <div className="space-y-3">
+                <textarea
+                  rows={5}
+                  value={ciLogs}
+                  onChange={(e) => setCiLogs(e.target.value)}
+                  placeholder="Paste failing pytest, ruff, tsc, or Docker build logs..."
+                  aria-label="CI logs input"
+                  className="w-full px-3 py-2 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] font-mono text-xs text-[var(--j-ice)]"
+                />
+                <ActionButton variant="secondary" onClick={() => void handleCiDiag()} disabled={!ciLogs.trim()}>
+                  Diagnose CI Log
+                </ActionButton>
+                {(ciDiag || devopsAudit) && (
+                  <pre className="p-3 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] font-mono text-[11px] max-h-64 overflow-auto text-[var(--j-slate)]">
+                    {JSON.stringify(ciDiag || devopsAudit, null, 2)}
+                  </pre>
+                )}
+              </div>
+            </SurfacePanel>
           </div>
         )}
       </div>

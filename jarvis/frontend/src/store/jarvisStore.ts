@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { apiFetch, getBaseUrl, getWebSocketTicket } from '../lib/api';
+import { apiFetch, checkBackendHealth, getBaseUrl, getWebSocketTicket } from '../lib/api';
 
 export type AIState =
   | 'idle'
@@ -18,20 +18,20 @@ export type AIState =
   | 'error'
   | 'offline';
 
-interface TaskStep {
+export interface TaskStep {
   id: string;
   label: string;
   status: 'pending' | 'in-progress' | 'completed' | 'error' | 'awaiting_approval';
 }
 
-interface CurrentTask {
+export interface CurrentTask {
   planId?: string;
   title: string;
   progress: number;
   steps: TaskStep[];
 }
 
-interface Agent {
+export interface Agent {
   id: string;
   name: string;
   type: string;
@@ -39,17 +39,36 @@ interface Agent {
   description: string;
 }
 
-interface ToolCall {
+export interface ToolCall {
   id: string;
   tool: string;
   timestamp: string;
   status: 'success' | 'running' | 'error';
+  summary?: string;
 }
 
-interface MemoryFragment {
+export interface MemoryFragment {
   id: string;
   content: string;
   relevance: number;
+}
+
+export interface ChatAttachment {
+  name: string;
+  mimeType: string;
+  isImage: boolean;
+  previewUrl?: string;
+  sizeBytes?: number;
+}
+
+export interface ChatToolResult {
+  tool?: string;
+  tool_name?: string;
+  status?: string;
+  summary?: string;
+  output?: unknown;
+  error?: string;
+  approval_id?: string;
 }
 
 export interface ChatMessage {
@@ -59,7 +78,32 @@ export interface ChatMessage {
   timestamp: string;
   provider?: string;
   model?: string;
+  agent?: string;
+  latencyMs?: number;
   planId?: string;
+  plan?: Record<string, unknown> | null;
+  toolResults?: ChatToolResult[];
+  citations?: Array<{ id?: string; title?: string; url?: string; excerpt?: string }>;
+  attachments?: ChatAttachment[];
+  error?: boolean;
+}
+
+export interface ChatSession {
+  id: string;
+  title: string;
+  projectContext: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: ChatMessage[];
+}
+
+export interface NotificationItem {
+  id: string;
+  title: string;
+  content: string;
+  level: 'info' | 'warning' | 'error' | 'success';
+  timestamp: string;
+  read: boolean;
 }
 
 export interface LogEntry {
@@ -91,6 +135,59 @@ export interface DesktopTypingProgress {
   wpm_actual: number;
   target_title: string;
   target_process: string;
+}
+
+const SESSIONS_STORAGE_KEY = 'JARVIS_CHAT_SESSIONS_V2';
+
+function makeId(prefix = 'id'): string {
+  return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function nowTime(): string {
+  return new Date().toLocaleTimeString('en-US', { hour12: false });
+}
+
+function createEmptySession(projectContext = ''): ChatSession {
+  const iso = new Date().toISOString();
+  return {
+    id: makeId('sess'),
+    title: 'New conversation',
+    projectContext,
+    createdAt: iso,
+    updatedAt: iso,
+    messages: [],
+  };
+}
+
+function loadSavedSessions(): ChatSession[] {
+  try {
+    const raw = localStorage.getItem(SESSIONS_STORAGE_KEY);
+    if (!raw) return [createEmptySession()];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+  } catch {
+    // ignore corrupted storage
+  }
+  return [createEmptySession()];
+}
+
+function persistSessions(sessions: ChatSession[]): void {
+  try {
+    // Strip large base64 previews beyond 150 KB before persisting to localStorage
+    const compact = sessions.slice(0, 25).map((s) => ({
+      ...s,
+      messages: s.messages.slice(-80).map((m) => ({
+        ...m,
+        attachments: m.attachments?.map((a) => ({
+          ...a,
+          previewUrl: a.previewUrl && a.previewUrl.length < 120_000 ? a.previewUrl : undefined,
+        })),
+      })),
+    }));
+    localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(compact));
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 function initialBoolPref(key: string, fallback: boolean): boolean {
@@ -127,6 +224,8 @@ interface JarvisStore {
   toggleInspector: () => void;
   commandPaletteOpen: boolean;
   setCommandPaletteOpen: (open: boolean) => void;
+  shortcutsOpen: boolean;
+  setShortcutsOpen: (open: boolean) => void;
 
   selectedModel: string;
   setSelectedModel: (model: string) => void;
@@ -152,11 +251,30 @@ interface JarvisStore {
   executionEvents: ExecutionEvent[];
   addExecutionEvent: (evt: Omit<ExecutionEvent, 'id' | 'timestamp'>) => void;
 
+  notifications: NotificationItem[];
+  addNotification: (n: Omit<NotificationItem, 'id' | 'timestamp' | 'read'>) => void;
+  setServerNotifications: (items: Array<{ id: string | number; title: string; content: string; status?: string }>) => void;
+  markNotificationsRead: () => void;
+
   memories: MemoryFragment[];
 
+  // Multi-session chat history
+  sessions: ChatSession[];
+  activeSessionId: string;
   messages: ChatMessage[];
-  addMessage: (text: string, isUser: boolean, meta?: { provider?: string; model?: string; planId?: string }) => void;
-  updateLastJarvisMessage: (text: string, meta?: { provider?: string; model?: string; planId?: string }) => void;
+  createSession: (projectContext?: string) => string;
+  selectSession: (sessionId: string) => void;
+  deleteSession: (sessionId: string) => void;
+  setSessionProjectContext: (projectContext: string) => void;
+  addMessage: (
+    text: string,
+    isUser: boolean,
+    meta?: Partial<Omit<ChatMessage, 'id' | 'role' | 'text' | 'timestamp'>>
+  ) => void;
+  updateLastJarvisMessage: (
+    text: string,
+    meta?: Partial<Omit<ChatMessage, 'id' | 'role' | 'text' | 'timestamp'>>
+  ) => void;
   clearMessages: () => void;
 
   audioAmplitude: number;
@@ -179,11 +297,16 @@ interface JarvisStore {
   setBackendConnected: (connected: boolean) => void;
 
   connectWebSocket: () => void;
+  reconnectBackend: () => Promise<boolean>;
   triggerEmergencyStop: () => Promise<void>;
+  resetEmergencyStop: () => Promise<boolean>;
 }
 
 let wsInstance: WebSocket | null = null;
 let sseInstance: EventSource | null = null;
+
+const initialSessions = loadSavedSessions();
+const initialActiveId = initialSessions[0].id;
 
 export const useJarvisStore = create<JarvisStore>((set, get) => ({
   aiState: 'idle',
@@ -229,7 +352,7 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
       return { sidebarCollapsed: next };
     }),
 
-  inspectorOpen: initialBoolPref('JARVIS_INSPECTOR_OPEN', true),
+  inspectorOpen: initialBoolPref('JARVIS_INSPECTOR_OPEN', false),
   toggleInspector: () =>
     set((s) => {
       const next = !s.inspectorOpen;
@@ -243,6 +366,8 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
 
   commandPaletteOpen: false,
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
+  shortcutsOpen: false,
+  setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
 
   selectedModel: 'auto',
   setSelectedModel: (selectedModel) => set({ selectedModel }),
@@ -263,7 +388,7 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
   setAgents: (agents) => set({ agents }),
 
   recentTools: [],
-  addToolCall: (call) => set((state) => ({ recentTools: [call, ...state.recentTools].slice(0, 20) })),
+  addToolCall: (call) => set((state) => ({ recentTools: [call, ...state.recentTools].slice(0, 30) })),
 
   executionEvents: [],
   addExecutionEvent: (evt) =>
@@ -271,48 +396,162 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
       executionEvents: [
         {
           ...evt,
-          id: Math.random().toString(36).substring(2, 9),
-          timestamp: new Date().toLocaleTimeString('en-US', { hour12: false }),
+          id: makeId('evt'),
+          timestamp: nowTime(),
         },
         ...state.executionEvents,
+      ].slice(0, 50),
+    })),
+
+  notifications: [],
+  addNotification: (n) =>
+    set((state) => ({
+      notifications: [
+        { ...n, id: makeId('ntf'), timestamp: nowTime(), read: false },
+        ...state.notifications,
       ].slice(0, 40),
+    })),
+  setServerNotifications: (items) =>
+    set((state) => {
+      const existingIds = new Set(state.notifications.map((n) => n.id));
+      const merged = [...state.notifications];
+      for (const item of items) {
+        const sid = `srv_${item.id}`;
+        if (!existingIds.has(sid)) {
+          merged.push({
+            id: sid,
+            title: item.title || 'Notification',
+            content: item.content || '',
+            level: item.status === 'failed' ? 'error' : 'info',
+            timestamp: '',
+            read: item.status === 'read' || item.status === 'sent',
+          });
+        }
+      }
+      return { notifications: merged.slice(0, 50) };
+    }),
+  markNotificationsRead: () =>
+    set((state) => ({
+      notifications: state.notifications.map((n) => ({ ...n, read: true })),
     })),
 
   memories: [],
 
-  messages: [],
+  sessions: initialSessions,
+  activeSessionId: initialActiveId,
+  messages: initialSessions[0].messages,
+
+  createSession: (projectContext = '') => {
+    const fresh = createEmptySession(projectContext);
+    set((state) => {
+      const nextSessions = [fresh, ...state.sessions];
+      persistSessions(nextSessions);
+      return {
+        sessions: nextSessions,
+        activeSessionId: fresh.id,
+        messages: fresh.messages,
+      };
+    });
+    return fresh.id;
+  },
+
+  selectSession: (sessionId) => {
+    const found = get().sessions.find((s) => s.id === sessionId);
+    if (!found) return;
+    set({ activeSessionId: found.id, messages: found.messages });
+  },
+
+  deleteSession: (sessionId) => {
+    set((state) => {
+      const remaining = state.sessions.filter((s) => s.id !== sessionId);
+      const nextSessions = remaining.length > 0 ? remaining : [createEmptySession()];
+      const active =
+        state.activeSessionId === sessionId ? nextSessions[0] : nextSessions.find((s) => s.id === state.activeSessionId) || nextSessions[0];
+      persistSessions(nextSessions);
+      return {
+        sessions: nextSessions,
+        activeSessionId: active.id,
+        messages: active.messages,
+      };
+    });
+  },
+
+  setSessionProjectContext: (projectContext) => {
+    set((state) => {
+      const nextSessions = state.sessions.map((s) =>
+        s.id === state.activeSessionId ? { ...s, projectContext, updatedAt: new Date().toISOString() } : s
+      );
+      persistSessions(nextSessions);
+      return { sessions: nextSessions };
+    });
+  },
+
   addMessage: (text, isUser, meta) =>
-    set((state) => ({
-      messages: [
-        ...state.messages,
-        {
-          id: Math.random().toString(36).substring(2, 9),
-          role: isUser ? 'user' : 'jarvis',
-          text,
-          timestamp: new Date().toLocaleTimeString('en-US', { hour12: false }),
-          ...meta,
-        },
-      ],
-    })),
+    set((state) => {
+      const msg: ChatMessage = {
+        id: makeId('msg'),
+        role: isUser ? 'user' : 'jarvis',
+        text,
+        timestamp: nowTime(),
+        ...meta,
+      };
+      const nextMessages = [...state.messages, msg];
+      const nextSessions = state.sessions.map((s) => {
+        if (s.id !== state.activeSessionId) return s;
+        const derivedTitle =
+          s.title === 'New conversation' && isUser && text.trim()
+            ? text.replace(/^\[Attached:[^\]]+\]\s*/i, '').trim().slice(0, 56) || 'New conversation'
+            : s.title;
+        return {
+          ...s,
+          title: derivedTitle,
+          updatedAt: new Date().toISOString(),
+          messages: nextMessages,
+        };
+      });
+      persistSessions(nextSessions);
+      return { messages: nextMessages, sessions: nextSessions };
+    }),
+
   updateLastJarvisMessage: (text, meta) =>
     set((state) => {
       const copy = [...state.messages];
+      let updated = false;
       for (let i = copy.length - 1; i >= 0; i--) {
         if (copy[i].role === 'jarvis') {
           copy[i] = { ...copy[i], text, ...meta };
-          return { messages: copy };
+          updated = true;
+          break;
         }
       }
-      copy.push({
-        id: Math.random().toString(36).substring(2, 9),
-        role: 'jarvis',
-        text,
-        timestamp: new Date().toLocaleTimeString('en-US', { hour12: false }),
-        ...meta,
-      });
-      return { messages: copy };
+      if (!updated) {
+        copy.push({
+          id: makeId('msg'),
+          role: 'jarvis',
+          text,
+          timestamp: nowTime(),
+          ...meta,
+        });
+      }
+      const nextSessions = state.sessions.map((s) =>
+        s.id === state.activeSessionId
+          ? { ...s, updatedAt: new Date().toISOString(), messages: copy }
+          : s
+      );
+      persistSessions(nextSessions);
+      return { messages: copy, sessions: nextSessions };
     }),
-  clearMessages: () => set({ messages: [] }),
+
+  clearMessages: () =>
+    set((state) => {
+      const nextSessions = state.sessions.map((s) =>
+        s.id === state.activeSessionId
+          ? { ...s, title: 'New conversation', updatedAt: new Date().toISOString(), messages: [] }
+          : s
+      );
+      persistSessions(nextSessions);
+      return { messages: [], sessions: nextSessions };
+    }),
 
   audioAmplitude: 0,
   setAudioAmplitude: (amp) => set({ audioAmplitude: amp }),
@@ -326,10 +565,10 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
         ...state.logs,
         {
           ...log,
-          id: Math.random().toString(36).substring(2, 9),
-          timestamp: new Date().toLocaleTimeString('en-US', { hour12: false }),
+          id: makeId('log'),
+          timestamp: nowTime(),
         },
-      ].slice(-80),
+      ].slice(-100),
     })),
 
   alertActive: false,
@@ -348,22 +587,57 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
     })),
 
   triggerEmergencyStop: async () => {
-    await apiFetch('/api/desktop/emergency-stop', { method: 'POST' });
-    set({ emergencyStopped: true, aiState: 'paused' });
-    get().addLog({ message: 'EMERGENCY STOP triggered: autonomous & desktop actions halted.', type: 'warning' });
+    const res = await apiFetch('/api/desktop/emergency-stop', { method: 'POST' });
+    if (res.ok) {
+      set({ emergencyStopped: true, aiState: 'paused' });
+      get().addLog({ message: 'Emergency stop active: autonomous and desktop execution halted.', type: 'warning' });
+      get().addNotification({
+        title: 'Emergency stop activated',
+        content: 'Autonomous plans and desktop input are halted until an admin resets execution.',
+        level: 'warning',
+      });
+    }
+  },
+
+  resetEmergencyStop: async () => {
+    const res = await apiFetch('/api/desktop/emergency-reset', { method: 'POST' });
+    if (res.ok) {
+      set({ emergencyStopped: false, aiState: 'idle' });
+      get().addLog({ message: 'Emergency stop cleared. Execution ready.', type: 'info' });
+      return true;
+    }
+    return false;
+  },
+
+  reconnectBackend: async () => {
+    const ok = await checkBackendHealth();
+    get().setBackendConnected(ok);
+    if (ok) {
+      if (wsInstance) {
+        try {
+          wsInstance.close();
+        } catch {
+          // ignore
+        }
+        wsInstance = null;
+      }
+      get().connectWebSocket();
+    }
+    return ok;
   },
 
   connectWebSocket: async () => {
     if (wsInstance) return;
-    get().addLog({ message: 'Establishing real-time telemetry link to Core...' });
+    get().addLog({ message: 'Establishing real-time telemetry link...' });
 
     const base = await getBaseUrl();
     const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const host = base ? base.replace(/^http/, 'ws') : `${wsProtocol}//${window.location.host}`;
 
     const ticket = await getWebSocketTicket('/api/hud/ws');
+    if (!ticket) return;
     const wsUrl = new URL(`${host}/api/hud/ws`);
-    if (ticket) wsUrl.searchParams.set('ticket', ticket);
+    wsUrl.searchParams.set('ticket', ticket);
     wsInstance = new WebSocket(wsUrl.toString());
 
     const handleEventPayload = (msg: any) => {
@@ -385,7 +659,14 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
           else if (aid.includes('coding') || aid.includes('backend') || aid.includes('frontend')) set({ aiState: 'coding' });
           else set({ aiState: 'executing' });
         }
-        if (msg.type === 'approval.required') set({ aiState: 'awaiting_approval' });
+        if (msg.type === 'approval.required') {
+          set((s) => ({ aiState: 'awaiting_approval', pendingApprovalsCount: s.pendingApprovalsCount + 1 }));
+          get().addNotification({
+            title: 'Approval required',
+            content: msg.data?.reason || msg.data?.tool_name || 'A protected action awaits review.',
+            level: 'warning',
+          });
+        }
         if (msg.type === 'workflow.paused') set({ aiState: 'paused' });
         if (msg.type === 'workflow.completed') set({ aiState: 'success' });
         if (msg.type === 'workflow.failed') set({ aiState: 'error' });
@@ -405,7 +686,7 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
           set({ aiState: 'error' });
         }
       } else if (msg.type === 'system.ready') {
-        get().addLog({ message: `Core system ready. Tools loaded: ${msg.data?.tools_registered || 0}` });
+        get().addLog({ message: `Core ready. Tools loaded: ${msg.data?.tools_registered || 0}` });
       } else if (msg.type === 'whatsapp.qr') {
         set({ whatsappStatus: 'waiting_qr', whatsappQr: msg.data.payload });
       } else if (msg.type === 'whatsapp.pairing_code') {
@@ -422,19 +703,25 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
       } else if (['executor.tool_started', 'executor.tool_completed', 'executor.tool_failed'].includes(msg.type)) {
         const toolName = msg.data?.tool || msg.data?.tool_name || 'tool';
         get().addToolCall({
-          id: Math.random().toString(36).slice(2, 8),
+          id: makeId('tc'),
           tool: toolName,
-          timestamp: new Date().toLocaleTimeString('en-US', { hour12: false }),
+          timestamp: nowTime(),
           status: msg.type === 'executor.tool_failed' ? 'error' : msg.type === 'executor.tool_completed' ? 'success' : 'running',
+          summary: msg.data?.summary || msg.data?.error || undefined,
         });
-        get().addExecutionEvent({ type: msg.type, summary: `${toolName}: ${msg.type.split('.')[1]}` });
+        get().addExecutionEvent({ type: msg.type, summary: `${toolName} · ${msg.type.split('.')[1]}` });
       } else if (msg.type.startsWith('planner.') || msg.type.startsWith('agent.') || msg.type.startsWith('approval.') || msg.type.startsWith('watcher.')) {
         get().addExecutionEvent({
           type: msg.type,
           summary: msg.data?.description || msg.data?.goal || msg.data?.agent_id || msg.type,
         });
       } else if (['hud.notification', 'reminder.triggered', 'recommendation.available'].includes(msg.type)) {
-        const { title, message, level } = msg.data;
+        const { title, message, level } = msg.data || {};
+        get().addNotification({
+          title: title || 'Jarvis Update',
+          content: message || '',
+          level: level === 'error' ? 'error' : level === 'warning' ? 'warning' : 'info',
+        });
         get().addLog({
           message: `[${String(level || 'info').toUpperCase()}] ${title}: ${message}`,
           type: level === 'error' || level === 'warning' ? 'error' : 'info',
@@ -451,7 +738,7 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
         backendConnected: true,
         aiState: s.aiState === 'offline' ? 'idle' : s.aiState,
       }));
-      get().addLog({ message: 'WebSocket connected. Live execution telemetry active.' });
+      get().addLog({ message: 'Live telemetry WebSocket connected.' });
     };
 
     wsInstance.onmessage = (event) => {

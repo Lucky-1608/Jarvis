@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from './components/ui/toaster';
 import { TooltipProvider } from './components/ui/tooltip';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import NotFound from './pages/not-found';
 import { Route, Router as WouterRouter, Switch } from 'wouter';
 import { Home } from './pages/Home';
@@ -18,8 +19,9 @@ import { Capacitor } from '@capacitor/core';
 import { DeviceHands } from './lib/device-bridge';
 import { UpdateService } from './services/UpdateService';
 import { MandatoryUpdateModal } from './components/ui/MandatoryUpdateModal';
+import { KeyRound, ShieldCheck, Terminal } from 'lucide-react';
 
-// Code-split workspaces for fast initial load
+// Code-split workspaces for fast initial load on integrated graphics
 const ChatPage = lazy(() => import('./pages/ChatPage').then((m) => ({ default: m.ChatPage })));
 const DesktopControlPage = lazy(() => import('./pages/DesktopControlPage').then((m) => ({ default: m.DesktopControlPage })));
 const MemoryPage = lazy(() => import('./pages/MemoryPage').then((m) => ({ default: m.MemoryPage })));
@@ -38,7 +40,14 @@ const TrustPage = lazy(() => import('./pages/TrustPage').then((m) => ({ default:
 const MultimodalPage = lazy(() => import('./pages/MultimodalPage').then((m) => ({ default: m.MultimodalPage })));
 const MonitorPage = lazy(() => import('./pages/MonitorPage').then((m) => ({ default: m.MonitorPage })));
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      refetchOnWindowFocus: false,
+      retry: 1,
+    },
+  },
+});
 
 function useHashLocation() {
   const [loc, setLoc] = useState(() => {
@@ -63,37 +72,44 @@ function useHashLocation() {
 
 function WorkspaceFallback() {
   return (
-    <div className="flex items-center justify-center h-screen bg-[#020408] text-[var(--accent-cyan)] text-xs font-mono tracking-widest">
-      LOADING WORKSPACE...
+    <div
+      role="status"
+      aria-busy="true"
+      className="flex flex-col items-center justify-center gap-3 h-screen bg-[var(--j-canvas)] text-[var(--j-slate)]"
+    >
+      <div className="w-6 h-6 rounded-full border-2 border-[var(--j-border-strong)] border-t-[var(--j-cyan)] animate-spin" />
+      <span className="text-xs font-mono text-[var(--j-muted)]">Loading workspace...</span>
     </div>
   );
 }
 
 function Router() {
   return (
-    <Suspense fallback={<WorkspaceFallback />}>
-      <Switch>
-        <Route path="/" component={Home} />
-        <Route path="/chat" component={ChatPage} />
-        <Route path="/desktop" component={DesktopControlPage} />
-        <Route path="/agents" component={AgentsPage} />
-        <Route path="/tools" component={ToolsPage} />
-        <Route path="/workflows" component={WorkflowsPage} />
-        <Route path="/research" component={ResearchPage} />
-        <Route path="/developer" component={DeveloperPage} />
-        <Route path="/personal" component={PersonalPage} />
-        <Route path="/support" component={SupportPage} />
-        <Route path="/analytics" component={AnalyticsPage} />
-        <Route path="/trust" component={TrustPage} />
-        <Route path="/multimodal" component={MultimodalPage} />
-        <Route path="/monitor" component={MonitorPage} />
-        <Route path="/memory" component={MemoryPage} />
-        <Route path="/vision" component={VisionPage} />
-        <Route path="/voice" component={VoicePage} />
-        <Route path="/settings" component={SettingsPage} />
-        <Route component={NotFound} />
-      </Switch>
-    </Suspense>
+    <ErrorBoundary>
+      <Suspense fallback={<WorkspaceFallback />}>
+        <Switch>
+          <Route path="/" component={Home} />
+          <Route path="/chat" component={ChatPage} />
+          <Route path="/desktop" component={DesktopControlPage} />
+          <Route path="/agents" component={AgentsPage} />
+          <Route path="/tools" component={ToolsPage} />
+          <Route path="/workflows" component={WorkflowsPage} />
+          <Route path="/research" component={ResearchPage} />
+          <Route path="/developer" component={DeveloperPage} />
+          <Route path="/personal" component={PersonalPage} />
+          <Route path="/support" component={SupportPage} />
+          <Route path="/analytics" component={AnalyticsPage} />
+          <Route path="/trust" component={TrustPage} />
+          <Route path="/multimodal" component={MultimodalPage} />
+          <Route path="/monitor" component={MonitorPage} />
+          <Route path="/memory" component={MemoryPage} />
+          <Route path="/vision" component={VisionPage} />
+          <Route path="/voice" component={VoicePage} />
+          <Route path="/settings" component={SettingsPage} />
+          <Route component={NotFound} />
+        </Switch>
+      </Suspense>
+    </ErrorBoundary>
   );
 }
 
@@ -164,7 +180,7 @@ function App() {
         });
         setAuthed(true);
       } else {
-        setAuthError(res.ok ? 'Unexpected auth response' : res.detail);
+        setAuthError(res.ok ? 'Unexpected auth response.' : res.detail);
       }
     } finally {
       setAuthBusy(false);
@@ -184,7 +200,7 @@ function App() {
         });
         setAuthed(true);
       } else {
-        setAuthError(res.ok ? 'Demo login unavailable' : res.detail);
+        setAuthError(res.ok ? 'Demo login unavailable.' : res.detail);
       }
     } finally {
       setAuthBusy(false);
@@ -203,99 +219,135 @@ function App() {
     return (
       <>
         <MandatoryUpdateModal />
-        <div className="flex flex-col justify-center items-center min-h-screen bg-[#040814] text-white p-4">
-          <div className="w-full max-w-md p-7 rounded-2xl bg-white/[0.04] border border-white/10 backdrop-blur-xl shadow-2xl">
-            <div className="text-center mb-6">
-              <div className="text-xs font-mono tracking-[0.4em] text-[var(--accent-cyan)]">J.A.R.V.I.S. OS</div>
-              <h2 className="text-xl font-semibold mt-1">Authorized Workspace Sign In</h2>
-              <p className="text-xs text-zinc-400 mt-1">
-                Sign in with your user account, launch an isolated demo sandbox, or use an owner API key.
+        <div className="flex flex-col justify-center items-center min-h-screen bg-[var(--j-canvas)] text-[var(--j-ice)] p-4">
+          <div className="w-full max-w-md rounded-2xl bg-[var(--j-rail)] border border-[var(--j-border)] p-7 shadow-2xl">
+            <div className="mb-6">
+              <div className="flex items-center gap-2.5 mb-3">
+                <div className="w-8 h-8 rounded-lg bg-[var(--j-surface)] border border-[var(--j-border-strong)] flex items-center justify-center">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full bg-[var(--j-cyan)]"
+                    style={{ boxShadow: '0 0 12px rgba(56,210,244,0.65)' }}
+                  />
+                </div>
+                <div>
+                  <div className="font-brand font-semibold text-sm tracking-tight">JARVIS OS</div>
+                  <div className="font-mono text-[10px] text-[var(--j-muted)]">AI Operating Platform</div>
+                </div>
+              </div>
+              <h1 className="font-brand text-xl font-semibold text-[var(--j-ice)]">Sign in to workspace</h1>
+              <p className="text-xs text-[var(--j-slate)] mt-1 leading-relaxed">
+                Authenticate with your operator account, connect via API key, or launch an isolated sandbox session.
               </p>
             </div>
 
-            <div className="grid grid-cols-3 gap-1 bg-black/40 p-1 rounded-lg text-xs mb-5">
-              <button
-                type="button"
-                onClick={() => setAuthMode('login')}
-                className={`py-1.5 rounded ${authMode === 'login' ? 'bg-[var(--accent-cyan)]/20 text-[var(--accent-cyan)]' : 'text-zinc-400'}`}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                onClick={() => setAuthMode('register')}
-                className={`py-1.5 rounded ${authMode === 'register' ? 'bg-[var(--accent-cyan)]/20 text-[var(--accent-cyan)]' : 'text-zinc-400'}`}
-              >
-                Register
-              </button>
-              <button
-                type="button"
-                onClick={() => setAuthMode('apikey')}
-                className={`py-1.5 rounded ${authMode === 'apikey' ? 'bg-[var(--accent-cyan)]/20 text-[var(--accent-cyan)]' : 'text-zinc-400'}`}
-              >
-                API Key
-              </button>
+            <div
+              role="tablist"
+              aria-label="Authentication method"
+              className="grid grid-cols-3 gap-1 bg-[var(--j-canvas)] p-1 rounded-lg border border-[var(--j-border)] text-xs mb-5"
+            >
+              {(['login', 'register', 'apikey'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="tab"
+                  aria-selected={authMode === m}
+                  onClick={() => {
+                    setAuthMode(m);
+                    setAuthError('');
+                  }}
+                  className={`py-1.5 rounded-md font-medium transition-colors cursor-pointer ${
+                    authMode === m
+                      ? 'bg-[var(--j-interactive)] text-[var(--j-ice)] border border-[var(--j-border-strong)]'
+                      : 'text-[var(--j-slate)] hover:text-[var(--j-ice)]'
+                  }`}
+                >
+                  {m === 'login' ? 'Sign in' : m === 'register' ? 'Register' : 'API key'}
+                </button>
+              ))}
             </div>
 
             {authMode === 'apikey' ? (
-              <form onSubmit={handleApiKeySubmit} className="flex flex-col gap-3">
-                <input
-                  type="password"
-                  value={apiKeyInput}
-                  onChange={(e) => setApiKeyInput(e.target.value)}
-                  placeholder="Enter configured JARVIS_SECRET_KEY..."
-                  className="px-3 py-2.5 rounded-lg bg-black/50 border border-white/15 text-sm text-white"
-                  autoFocus
-                />
+              <form onSubmit={handleApiKeySubmit} className="space-y-3">
+                <div className="space-y-1.5">
+                  <label htmlFor="jarvis-apikey" className="block text-xs text-[var(--j-slate)]">
+                    Owner secret key
+                  </label>
+                  <input
+                    id="jarvis-apikey"
+                    type="password"
+                    value={apiKeyInput}
+                    onChange={(e) => setApiKeyInput(e.target.value)}
+                    placeholder="Configured JARVIS_SECRET_KEY"
+                    className="w-full px-3 py-2 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] focus:border-[var(--j-cyan)] text-xs font-mono text-[var(--j-ice)]"
+                    autoFocus
+                  />
+                </div>
                 <button
                   type="submit"
-                  className="py-2.5 rounded-lg bg-[var(--accent-cyan)] text-black font-semibold text-sm hover:opacity-90"
+                  className="w-full py-2.5 rounded-lg bg-[var(--j-cyan)] text-[#07090d] font-semibold text-xs hover:brightness-110 flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  Connect with API Key
+                  <KeyRound size={14} /> Connect with API key
                 </button>
               </form>
             ) : (
-              <form onSubmit={handleLoginOrRegister} className="flex flex-col gap-3">
-                <input
-                  type="text"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="Username"
-                  required
-                  className="px-3 py-2.5 rounded-lg bg-black/50 border border-white/15 text-sm text-white"
-                  autoFocus
-                />
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Password (min 8 chars)"
-                  required
-                  className="px-3 py-2.5 rounded-lg bg-black/50 border border-white/15 text-sm text-white"
-                />
+              <form onSubmit={handleLoginOrRegister} className="space-y-3">
+                <div className="space-y-1.5">
+                  <label htmlFor="jarvis-username" className="block text-xs text-[var(--j-slate)]">
+                    Username
+                  </label>
+                  <input
+                    id="jarvis-username"
+                    type="text"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="operator"
+                    required
+                    className="w-full px-3 py-2 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] focus:border-[var(--j-cyan)] text-xs text-[var(--j-ice)]"
+                    autoFocus
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="jarvis-password" className="block text-xs text-[var(--j-slate)]">
+                    Password
+                  </label>
+                  <input
+                    id="jarvis-password"
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Minimum 8 characters"
+                    required
+                    className="w-full px-3 py-2 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] focus:border-[var(--j-cyan)] text-xs text-[var(--j-ice)]"
+                  />
+                </div>
                 <button
                   type="submit"
                   disabled={authBusy}
-                  className="py-2.5 rounded-lg bg-[var(--accent-cyan)] text-black font-semibold text-sm hover:opacity-90 disabled:opacity-50"
+                  className="w-full py-2.5 rounded-lg bg-[var(--j-cyan)] text-[#07090d] font-semibold text-xs hover:brightness-110 disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  {authBusy ? 'Authenticating...' : authMode === 'register' ? 'Create Account' : 'Sign In'}
+                  <ShieldCheck size={14} />
+                  {authBusy ? 'Authenticating...' : authMode === 'register' ? 'Create operator account' : 'Sign in'}
                 </button>
               </form>
             )}
 
-            <div className="mt-4 pt-4 border-t border-white/10">
+            <div className="mt-4 pt-4 border-t border-[var(--j-border)]">
               <button
                 type="button"
                 onClick={handleDemoLogin}
                 disabled={authBusy}
-                className="w-full py-2 rounded-lg bg-white/10 hover:bg-white/15 text-xs text-zinc-200 border border-white/10"
+                className="w-full py-2 rounded-lg bg-[var(--j-surface)] hover:bg-[var(--j-interactive)] text-xs text-[var(--j-ice)] border border-[var(--j-border)] flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
               >
-                Launch Isolated Public Demo Sandbox
+                <Terminal size={13} className="text-[var(--j-cyan)]" />
+                Launch isolated demo sandbox
               </button>
             </div>
 
             {authError && (
-              <div className="mt-3 p-2.5 rounded bg-red-500/15 border border-red-500/30 text-xs text-red-300 text-center">
+              <div
+                role="alert"
+                className="mt-3 p-2.5 rounded-lg bg-[var(--j-danger)]/12 border border-[var(--j-danger)]/35 text-xs text-[var(--j-danger)] text-center"
+              >
                 {authError}
               </div>
             )}

@@ -1,8 +1,4 @@
 import { useEffect, useState } from 'react';
-import { PageShell } from '../components/ui/PageShell';
-import { PageHeader } from '../components/ui/PageHeader';
-import { api } from '../lib/api';
-import { toast } from '../hooks/use-toast';
 import { AlertTriangle, BarChart3, Play, Table } from 'lucide-react';
 import {
   Bar,
@@ -15,6 +11,10 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { AppShell } from '../components/layout/AppShell';
+import { ActionButton, SurfacePanel } from '../components/ui/WorkspacePrimitives';
+import { api } from '../lib/api';
+import { toast } from '../hooks/use-toast';
 
 const SAMPLE_CSV = `month,region,revenue,orders
 2026-01,North,10200,45
@@ -41,7 +41,7 @@ export function AnalyticsPage() {
   };
 
   useEffect(() => {
-    loadArtifacts().catch(() => {});
+    void loadArtifacts();
   }, []);
 
   const handleAnalyze = async () => {
@@ -55,9 +55,9 @@ export function AnalyticsPage() {
       });
       if (res.ok) {
         setResult(res.data);
-        loadArtifacts().catch(() => {});
+        await loadArtifacts();
       } else {
-        toast({ title: 'Query Blocked / Error', description: res.detail, variant: 'destructive' });
+        toast({ title: 'Query blocked / error', description: res.detail, variant: 'destructive' });
       }
     } finally {
       setLoading(false);
@@ -67,160 +67,154 @@ export function AnalyticsPage() {
   const chart = result?.chart_spec;
 
   return (
-    <PageShell>
-      <PageHeader
-        title="Analytics Studio"
-        description="Read-only CSV & SQL analytics with strict query validation, statistical anomaly detection, and grounded Recharts visualizations"
-      />
-      <div className="p-6 max-w-7xl mx-auto w-full flex flex-col gap-6">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 p-4 rounded-lg bg-black/35 border border-white/10">
-          <div className="flex flex-col gap-2">
-            <label className="text-xs text-zinc-400">Dataset Name & CSV Content</label>
-            <input
-              value={datasetName}
-              onChange={(e) => setDatasetName(e.target.value)}
-              className="px-3 py-1.5 rounded bg-black/50 border border-white/15 text-xs text-white font-mono"
-            />
-            <textarea
-              value={csvText}
-              onChange={(e) => setCsvText(e.target.value)}
-              rows={7}
-              className="px-3 py-2 rounded bg-black/50 border border-white/15 text-xs text-white font-mono"
-            />
+    <AppShell
+      title="Analytics Studio"
+      subtitle="Read-only CSV & SQL analytics, anomaly detection, and grounded charts"
+    >
+      <div className="max-w-7xl mx-auto space-y-5">
+        <SurfacePanel title="Dataset & Read-Only SQL Query">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <label className="text-xs text-[var(--j-slate)]">Dataset name & CSV content</label>
+              <input
+                value={datasetName}
+                onChange={(e) => setDatasetName(e.target.value)}
+                className="w-full px-3 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono"
+              />
+              <textarea
+                value={csvText}
+                onChange={(e) => setCsvText(e.target.value)}
+                rows={7}
+                className="w-full px-3 py-2 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono"
+              />
+            </div>
+            <div className="flex flex-col gap-2.5">
+              <label className="text-xs text-[var(--j-slate)]">Analytical question</label>
+              <input
+                value={question}
+                onChange={(e) => setQuestion(e.target.value)}
+                placeholder="e.g., Show average revenue by region"
+                className="px-3 py-2 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs"
+              />
+              <label className="text-xs text-[var(--j-slate)]">Optional read-only SQL (table: dataset)</label>
+              <textarea
+                value={customSql}
+                onChange={(e) => setCustomSql(e.target.value)}
+                rows={3}
+                placeholder='SELECT "region", SUM("revenue") AS total_rev FROM "dataset" GROUP BY "region"'
+                className="px-3 py-2 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono"
+              />
+              <ActionButton variant="primary" size="md" onClick={() => void handleAnalyze()} disabled={loading} className="mt-auto">
+                <Play size={13} /> {loading ? 'Executing read-only query...' : 'Run Grounded Analysis'}
+              </ActionButton>
+            </div>
           </div>
-          <div className="flex flex-col gap-2.5">
-            <label className="text-xs text-zinc-400">Analytical Question</label>
-            <input
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              placeholder="e.g., Show average revenue by region"
-              className="px-3 py-2 rounded bg-black/50 border border-white/15 text-xs text-white"
-            />
-            <label className="text-xs text-zinc-400">Optional Read-Only SQL (table name: dataset)</label>
-            <textarea
-              value={customSql}
-              onChange={(e) => setCustomSql(e.target.value)}
-              rows={3}
-              placeholder='SELECT "region", SUM("revenue") AS total_rev FROM "dataset" GROUP BY "region"'
-              className="px-3 py-2 rounded bg-black/50 border border-white/15 text-xs text-white font-mono"
-            />
-            <button
-              onClick={handleAnalyze}
-              disabled={loading}
-              className="mt-auto px-4 py-2 rounded bg-[var(--accent-cyan)]/20 border border-[var(--accent-cyan)]/40 text-[var(--accent-cyan)] text-xs font-semibold flex items-center justify-center gap-2"
-            >
-              <Play size={14} /> {loading ? 'Executing Read-Only Query...' : 'Run Grounded Analysis'}
-            </button>
-          </div>
-        </div>
+        </SurfacePanel>
 
         {result?.status === 'clarification_needed' && (
-          <div className="p-4 rounded-lg bg-amber-500/10 border border-amber-500/40 text-xs text-amber-200">
-            <strong>Clarification Required:</strong> {result.clarification}
+          <div className="p-4 rounded-xl bg-[var(--j-warning)]/10 border border-[var(--j-warning)]/35 text-xs text-[var(--j-warning)]">
+            <strong>Clarification required:</strong> {result.clarification}
           </div>
         )}
 
         {result?.status === 'completed' && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="p-4 rounded-lg bg-black/35 border border-white/10 flex flex-col gap-3">
-              <h3 className="text-xs uppercase tracking-wider text-zinc-400 flex items-center gap-2">
-                <BarChart3 size={14} /> Grounded Chart
-              </h3>
-              {chart?.data?.length > 0 ? (
-                <div className="h-64 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    {chart.chart_type === 'line' ? (
-                      <LineChart data={chart.data}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
-                        <XAxis dataKey={chart.x_key} stroke="#a1a1aa" fontSize={11} />
-                        <YAxis stroke="#a1a1aa" fontSize={11} />
-                        <Tooltip contentStyle={{ backgroundColor: '#09090b', borderColor: '#27272a' }} />
-                        {chart.y_keys.map((k: string) => (
-                          <Line key={k} type="monotone" dataKey={k} stroke="#00d4ff" strokeWidth={2} />
-                        ))}
-                      </LineChart>
-                    ) : (
-                      <BarChart data={chart.data}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
-                        <XAxis dataKey={chart.x_key} stroke="#a1a1aa" fontSize={11} />
-                        <YAxis stroke="#a1a1aa" fontSize={11} />
-                        <Tooltip contentStyle={{ backgroundColor: '#09090b', borderColor: '#27272a' }} />
-                        {chart.y_keys.map((k: string) => (
-                          <Bar key={k} dataKey={k} fill="#00d4ff" radius={[4, 4, 0, 0]} />
-                        ))}
-                      </BarChart>
-                    )}
-                  </ResponsiveContainer>
-                </div>
-              ) : (
-                <p className="text-xs text-zinc-500">No numeric series returned for chart plotting.</p>
-              )}
-              <div className="text-xs text-zinc-300">{result.explanation}</div>
-              <pre className="p-2.5 rounded bg-black/60 border border-white/10 text-[11px] text-[var(--accent-cyan)] overflow-x-auto">
-                {result.executed_sql}
-              </pre>
-            </div>
-
-            <div className="p-4 rounded-lg bg-black/35 border border-white/10 flex flex-col gap-3">
-              <h3 className="text-xs uppercase tracking-wider text-zinc-400 flex items-center gap-2">
-                <Table size={14} /> Query Results ({result.result_rows?.length || 0} rows)
-              </h3>
-              <div className="overflow-auto max-h-48">
-                <table className="w-full text-left text-xs font-mono">
-                  <thead>
-                    <tr className="border-b border-white/10 text-zinc-400">
-                      {result.result_rows?.[0] &&
-                        Object.keys(result.result_rows[0]).map((col) => (
-                          <th key={col} className="py-1.5 pr-3">
-                            {col}
-                          </th>
-                        ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(result.result_rows || []).map((row: any, idx: number) => (
-                      <tr key={idx} className="border-b border-white/5 text-zinc-200">
-                        {Object.values(row).map((val: any, j) => (
-                          <td key={j} className="py-1.5 pr-3">
-                            {String(val)}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {result.anomalies?.length > 0 && (
-                <div className="p-3 rounded bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
-                  <div className="font-semibold flex items-center gap-1.5 mb-1">
-                    <AlertTriangle size={14} /> Statistical Anomalies ({result.anomalies.length})
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <SurfacePanel title="Grounded Visualization" action={<BarChart3 size={14} className="text-[var(--j-cyan)]" />}>
+              <div className="space-y-3">
+                {chart?.data?.length > 0 ? (
+                  <div className="h-64 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      {chart.chart_type === 'line' ? (
+                        <LineChart data={chart.data}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#222835" />
+                          <XAxis dataKey={chart.x_key} stroke="#97a3b6" fontSize={11} />
+                          <YAxis stroke="#97a3b6" fontSize={11} />
+                          <Tooltip contentStyle={{ backgroundColor: '#12161f', borderColor: '#31394b' }} />
+                          {chart.y_keys.map((k: string) => (
+                            <Line key={k} type="monotone" dataKey={k} stroke="#38d2f4" strokeWidth={2} />
+                          ))}
+                        </LineChart>
+                      ) : (
+                        <BarChart data={chart.data}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#222835" />
+                          <XAxis dataKey={chart.x_key} stroke="#97a3b6" fontSize={11} />
+                          <YAxis stroke="#97a3b6" fontSize={11} />
+                          <Tooltip contentStyle={{ backgroundColor: '#12161f', borderColor: '#31394b' }} />
+                          {chart.y_keys.map((k: string) => (
+                            <Bar key={k} dataKey={k} fill="#38d2f4" radius={[4, 4, 0, 0]} />
+                          ))}
+                        </BarChart>
+                      )}
+                    </ResponsiveContainer>
                   </div>
-                  {result.anomalies.map((a: any, i: number) => (
-                    <div key={i} className="font-mono text-[11px]">
-                      row {a.row_index}: {a.column} = {a.value} (z={a.z_score})
-                    </div>
-                  ))}
+                ) : (
+                  <p className="text-xs text-[var(--j-muted)]">No numeric series returned.</p>
+                )}
+                <div className="text-xs text-[var(--j-slate)]">{result.explanation}</div>
+                <pre className="p-2.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-[11px] font-mono text-[var(--j-cyan)] overflow-x-auto">
+                  {result.executed_sql}
+                </pre>
+              </div>
+            </SurfacePanel>
+
+            <SurfacePanel title={`Query Results (${result.result_rows?.length || 0} rows)`} action={<Table size={14} className="text-[var(--j-cyan)]" />}>
+              <div className="space-y-3">
+                <div className="overflow-auto max-h-56">
+                  <table className="w-full text-left text-xs font-mono">
+                    <thead>
+                      <tr className="border-b border-[var(--j-border)] text-[var(--j-muted)]">
+                        {result.result_rows?.[0] &&
+                          Object.keys(result.result_rows[0]).map((col) => (
+                            <th key={col} className="py-1.5 pr-3">
+                              {col}
+                            </th>
+                          ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(result.result_rows || []).map((row: any, idx: number) => (
+                        <tr key={idx} className="border-b border-[var(--j-border)]/50 text-[var(--j-ice)]">
+                          {Object.values(row).map((val: any, j) => (
+                            <td key={j} className="py-1.5 pr-3 tabular-nums">
+                              {String(val)}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
-              )}
-            </div>
+
+                {result.anomalies?.length > 0 && (
+                  <div className="p-3 rounded-lg bg-[var(--j-warning)]/10 border border-[var(--j-warning)]/35 text-xs">
+                    <div className="font-medium text-[var(--j-warning)] flex items-center gap-1.5 mb-1">
+                      <AlertTriangle size={14} /> Statistical anomalies ({result.anomalies.length})
+                    </div>
+                    {result.anomalies.map((a: any, i: number) => (
+                      <div key={i} className="font-mono text-[11px] text-[var(--j-slate)]">
+                        row {a.row_index}: {a.column} = {a.value} (z={a.z_score})
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </SurfacePanel>
           </div>
         )}
 
         {artifacts.length > 0 && (
-          <div className="p-4 rounded-lg bg-black/30 border border-white/10 text-xs">
-            <div className="text-zinc-400 uppercase tracking-wider mb-2">Recent Persisted Artifacts ({artifacts.length})</div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+          <SurfacePanel title={`Recent Persisted Artifacts (${artifacts.length})`}>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
               {artifacts.slice(0, 6).map((a) => (
-                <div key={a.artifact_id} className="p-2 rounded bg-black/40 border border-white/5">
-                  <div className="text-zinc-200 font-medium truncate">{a.dataset_name}</div>
-                  <div className="text-[11px] text-zinc-500 truncate">{a.question || a.executed_sql}</div>
+                <div key={a.artifact_id} className="p-2.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)]">
+                  <div className="text-[var(--j-ice)] font-medium truncate">{a.dataset_name}</div>
+                  <div className="text-[11px] text-[var(--j-muted)] truncate">{a.question || a.executed_sql}</div>
                 </div>
               ))}
             </div>
-          </div>
+          </SurfacePanel>
         )}
       </div>
-    </PageShell>
+    </AppShell>
   );
 }

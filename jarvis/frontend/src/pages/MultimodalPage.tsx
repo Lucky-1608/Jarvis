@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import { PageShell } from '../components/ui/PageShell';
-import { PageHeader } from '../components/ui/PageHeader';
+import { Link } from 'wouter';
+import { Camera, CheckCircle2, Edit3, Eye, Mic, Play, Sparkles } from 'lucide-react';
+import { AppShell } from '../components/layout/AppShell';
+import { ActionButton, StatusPill, SurfacePanel } from '../components/ui/WorkspacePrimitives';
 import { api } from '../lib/api';
 import { toast } from '../hooks/use-toast';
-import { Camera, CheckCircle2, Edit3, Eye, Mic, Play, Sparkles } from 'lucide-react';
-import { Link } from 'wouter';
 
 export function MultimodalPage() {
   const [caps, setCaps] = useState<any>(null);
@@ -19,7 +19,7 @@ export function MultimodalPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api.get('/api/multimodal/capabilities').then((res) => {
+    void api.get('/api/multimodal/capabilities').then((res) => {
       if (res.ok) setCaps(res.data);
     });
   }, []);
@@ -40,7 +40,7 @@ export function MultimodalPage() {
       setSession(res.data);
       setEditGoal(res.data.extracted_understanding?.goal || '');
     } else {
-      toast({ title: 'Ingestion Blocked / Failed', description: res.detail, variant: 'destructive' });
+      toast({ title: 'Ingestion blocked / failed', description: res.detail, variant: 'destructive' });
     }
   };
 
@@ -51,7 +51,7 @@ export function MultimodalPage() {
     });
     if (res.ok) {
       setSession(res.data);
-      toast({ title: 'Understanding Updated', description: 'Your correction will guide execution.' });
+      toast({ title: 'Understanding updated' });
     }
   };
 
@@ -63,162 +63,156 @@ export function MultimodalPage() {
     });
     setBusy(false);
     if (res.ok) setExecution(res.data);
-    else toast({ title: 'Execution Failed', description: res.detail, variant: 'destructive' });
+    else toast({ title: 'Execution failed', description: res.detail, variant: 'destructive' });
   };
 
   return (
-    <PageShell>
-      <PageHeader
-        title="Multimodal Center"
-        description="Unified 9-step multimodal pipeline: explicit opt-in sensors, editable understanding, authorized tool execution, verification, and text fallback"
-        actions={
-          <div className="flex gap-2">
-            <Link href="/vision" className="px-3 py-1.5 rounded bg-white/10 text-xs text-white flex items-center gap-1.5">
-              <Eye size={13} /> Vision Lab
-            </Link>
-            <Link href="/voice" className="px-3 py-1.5 rounded bg-white/10 text-xs text-white flex items-center gap-1.5">
-              <Mic size={13} /> Voice Studio
-            </Link>
-          </div>
-        }
-      />
+    <AppShell
+      title="Multimodal Pipeline Hub"
+      subtitle="Opt-in sensors, editable understanding, authorized execution, and text fallback"
+      actions={
+        <div className="flex gap-2">
+          <Link
+            href="/vision"
+            className="px-2.5 py-1.5 rounded-lg bg-[var(--j-surface)] border border-[var(--j-border)] text-xs flex items-center gap-1.5 hover:border-[var(--j-cyan)]/40"
+          >
+            <Eye size={13} /> Vision Lab
+          </Link>
+          <Link
+            href="/voice"
+            className="px-2.5 py-1.5 rounded-lg bg-[var(--j-surface)] border border-[var(--j-border)] text-xs flex items-center gap-1.5 hover:border-[var(--j-cyan)]/40"
+          >
+            <Mic size={13} /> Voice Mode
+          </Link>
+        </div>
+      }
+    >
+      <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="lg:col-span-8 space-y-4">
+          <SurfacePanel title="1. Ingest & Analyze">
+            <div className="space-y-3 text-xs">
+              <div className="flex flex-wrap gap-1.5">
+                {(['document', 'image', 'text', 'audio', 'camera'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setModality(m)}
+                    className={`px-3 py-1.5 rounded-lg capitalize border transition-colors cursor-pointer ${
+                      modality === m
+                        ? 'bg-[var(--j-interactive)] border-[var(--j-cyan)]/60 text-[var(--j-cyan)]'
+                        : 'bg-[var(--j-canvas)] border-[var(--j-border)] text-[var(--j-slate)]'
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
 
-      <div className="p-6 max-w-7xl mx-auto w-full grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 flex flex-col gap-4">
-          <div className="p-4 rounded-lg bg-black/35 border border-white/10 flex flex-col gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              {(['document', 'image', 'text', 'audio', 'camera'] as const).map((m) => (
-                <button
-                  key={m}
-                  onClick={() => setModality(m)}
-                  className={`px-3 py-1.5 rounded text-xs capitalize border ${
-                    modality === m
-                      ? 'bg-[var(--accent-cyan)]/20 border-[var(--accent-cyan)] text-[var(--accent-cyan)]'
-                      : 'bg-black/40 border-white/10 text-zinc-400'
-                  }`}
-                >
-                  {m}
-                </button>
-              ))}
+              {(modality === 'camera' || modality === 'audio') && (
+                <label className="p-2.5 rounded-lg bg-[var(--j-warning)]/10 border border-[var(--j-warning)]/35 text-[var(--j-warning)] flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={optIn} onChange={(e) => setOptIn(e.target.checked)} />
+                  {modality === 'camera' ? <Camera size={14} /> : <Mic size={14} />}
+                  <span>I explicitly opt in to {modality} capture (covert capture is disabled).</span>
+                </label>
+              )}
+
+              <input
+                value={textInput}
+                onChange={(e) => setTextInput(e.target.value)}
+                placeholder="Instruction or question about the input..."
+                className="w-full px-3 py-2 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)]"
+              />
+              <textarea
+                value={docText}
+                onChange={(e) => setDocText(e.target.value)}
+                rows={4}
+                placeholder="Paste document text or image/audio notes..."
+                className="w-full px-3 py-2 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] font-mono"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-[var(--j-slate)]">
+                  Response:
+                  <select
+                    value={responseModality}
+                    onChange={(e) => setResponseModality(e.target.value as 'text' | 'audio')}
+                    className="px-2 py-1 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-[var(--j-ice)]"
+                  >
+                    <option value="text">Text</option>
+                    <option value="audio">Audio (auto text fallback)</option>
+                  </select>
+                </label>
+                <ActionButton variant="primary" onClick={() => void handleIngest()} disabled={busy}>
+                  <Sparkles size={13} /> Analyze Understanding
+                </ActionButton>
+              </div>
             </div>
-
-            {(modality === 'camera' || modality === 'audio') && (
-              <label className="p-2.5 rounded bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex items-center gap-2">
-                <input type="checkbox" checked={optIn} onChange={(e) => setOptIn(e.target.checked)} />
-                {modality === 'camera' ? <Camera size={14} /> : <Mic size={14} />}
-                <span>
-                  I explicitly opt in to {modality} capture (visible indicator active; covert capture is disabled).
-                </span>
-              </label>
-            )}
-
-            <input
-              value={textInput}
-              onChange={(e) => setTextInput(e.target.value)}
-              placeholder="Instruction or question about the input..."
-              className="px-3 py-2 rounded bg-black/50 border border-white/15 text-xs text-white"
-            />
-            <textarea
-              value={docText}
-              onChange={(e) => setDocText(e.target.value)}
-              rows={4}
-              placeholder="Paste document text, announcement requirements, or image/audio notes (e.g., deadline 2026-06-15, budget 250 + 350, distance 4000 m to km)..."
-              className="px-3 py-2 rounded bg-black/50 border border-white/15 text-xs text-white font-mono"
-            />
-            <div className="flex items-center justify-between">
-              <label className="text-xs text-zinc-400 flex items-center gap-2">
-                Response Modality:
-                <select
-                  value={responseModality}
-                  onChange={(e) => setResponseModality(e.target.value as 'text' | 'audio')}
-                  className="px-2 py-1 rounded bg-black/60 border border-white/15 text-white"
-                >
-                  <option value="text">Text</option>
-                  <option value="audio">Audio (auto text fallback)</option>
-                </select>
-              </label>
-              <button
-                onClick={handleIngest}
-                disabled={busy}
-                className="px-4 py-2 rounded bg-[var(--accent-cyan)]/20 border border-[var(--accent-cyan)]/40 text-[var(--accent-cyan)] text-xs font-semibold flex items-center gap-1.5"
-              >
-                <Sparkles size={14} /> 1. Analyze & Preview Understanding
-              </button>
-            </div>
-          </div>
+          </SurfacePanel>
 
           {session && (
-            <div className="p-4 rounded-lg bg-black/35 border border-white/10 flex flex-col gap-3">
-              <h3 className="text-xs uppercase tracking-wider text-zinc-400 flex items-center gap-2">
-                <Edit3 size={14} /> 2. What JARVIS Understood (Editable)
-              </h3>
-              {session.fallback_used && (
-                <div className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 p-2 rounded">
-                  Fallback active: {session.fallback_reason}
+            <SurfacePanel title="2. Editable Understanding" action={<Edit3 size={14} className="text-[var(--j-cyan)]" />}>
+              <div className="space-y-3 text-xs">
+                {session.fallback_used && (
+                  <StatusPill tone="warning">Fallback active: {session.fallback_reason}</StatusPill>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    value={editGoal}
+                    onChange={(e) => setEditGoal(e.target.value)}
+                    className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)]"
+                  />
+                  <ActionButton size="xs" variant="secondary" onClick={() => void handleCorrect()}>
+                    Save Correction
+                  </ActionButton>
+                  <ActionButton size="xs" variant="success" onClick={() => void handleExecute()} disabled={busy}>
+                    <Play size={12} /> Execute & Verify
+                  </ActionButton>
                 </div>
-              )}
-              <div className="flex gap-2">
-                <input
-                  value={editGoal}
-                  onChange={(e) => setEditGoal(e.target.value)}
-                  className="flex-1 px-3 py-1.5 rounded bg-black/50 border border-white/15 text-xs text-white"
-                />
-                <button onClick={handleCorrect} className="px-3 py-1.5 rounded bg-white/10 text-xs text-white">
-                  Save Correction
-                </button>
-                <button
-                  onClick={handleExecute}
-                  disabled={busy}
-                  className="px-3 py-1.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs flex items-center gap-1"
-                >
-                  <Play size={13} /> 3. Plan, Execute & Verify
-                </button>
+                <pre className="p-3 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] font-mono text-[11px] overflow-x-auto text-[var(--j-slate)]">
+                  {JSON.stringify(session.extracted_understanding, null, 2)}
+                </pre>
               </div>
-              <pre className="p-2.5 rounded bg-black/60 text-[11px] text-zinc-300 overflow-x-auto">
-                {JSON.stringify(session.extracted_understanding, null, 2)}
-              </pre>
-            </div>
+            </SurfacePanel>
           )}
 
           {execution && (
-            <div className="p-4 rounded-lg bg-black/35 border border-emerald-500/30 flex flex-col gap-2 text-xs">
-              <div className="font-semibold text-emerald-300 flex items-center gap-1.5">
-                <CheckCircle2 size={14} /> Executed & Verified ({execution.verification?.count || 0} checks)
-              </div>
-              <pre className="p-2.5 rounded bg-black/60 text-zinc-200 whitespace-pre-wrap">
+            <SurfacePanel
+              title="3. Verified Output"
+              action={
+                <StatusPill tone="success" dot>
+                  <CheckCircle2 size={11} /> {execution.verification?.count || 0} checks
+                </StatusPill>
+              }
+            >
+              <pre className="p-3 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs whitespace-pre-wrap text-[var(--j-ice)]">
                 {execution.response?.text}
               </pre>
-            </div>
+            </SurfacePanel>
           )}
         </div>
 
-        {/* Capabilities & Hardware Profile */}
-        <div className="p-4 rounded-lg bg-black/35 border border-white/10 h-fit flex flex-col gap-3 text-xs">
-          <h3 className="uppercase tracking-wider text-zinc-400">Runtime Speech & Sensor Profile</h3>
+        <SurfacePanel className="lg:col-span-4 h-fit" title="Speech & Sensor Profile">
           {caps ? (
-            <div className="space-y-2.5 text-zinc-300">
-              <div className="p-2.5 rounded bg-black/40 border border-white/5">
-                <div className="text-zinc-500 text-[10px]">HARDWARE TARGET</div>
-                <div>{caps.speech?.hardware_profile?.target}</div>
-                <div className="text-[11px] text-[var(--accent-cyan)]">
+            <div className="space-y-2.5 text-xs">
+              <div className="p-3 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] space-y-1">
+                <div className="font-mono text-[10px] text-[var(--j-muted)]">Hardware Target</div>
+                <div className="text-[var(--j-ice)]">{caps.speech?.hardware_profile?.target}</div>
+                <div className="font-mono text-[11px] text-[var(--j-cyan)]">
                   GPU Required: {String(caps.speech?.hardware_profile?.gpu_required)}
                 </div>
               </div>
-              <div className="p-2.5 rounded bg-black/40 border border-white/5">
-                <div className="text-zinc-500 text-[10px]">OFFLINE SPEECH ENGINES</div>
-                <div>STT (faster-whisper): {caps.speech?.stt?.offline_available ? 'Installed' : 'Not installed (cloud/text fallback)'}</div>
-                <div>TTS (piper/kokoro/pyttsx3): {caps.speech?.tts?.offline_available ? 'Installed' : 'Not installed (cloud/text fallback)'}</div>
-                <div>Wake-word (openWakeWord): {caps.speech?.wake_word?.offline_available ? 'Installed' : 'Not installed'}</div>
+              <div className="p-3 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] space-y-1 text-[var(--j-slate)]">
+                <div className="font-mono text-[10px] text-[var(--j-muted)]">Offline Speech Engines</div>
+                <div>STT: {caps.speech?.stt?.offline_available ? 'Installed' : 'Fallback active'}</div>
+                <div>TTS: {caps.speech?.tts?.offline_available ? 'Installed' : 'Fallback active'}</div>
+                <div>Wake-word: {caps.speech?.wake_word?.offline_available ? 'Installed' : 'Not installed'}</div>
               </div>
-              <div className="p-2.5 rounded bg-black/40 border border-white/5 text-emerald-300">
-                Covert monitoring disabled • Opt-in required • Text fallback always available
-              </div>
+              <StatusPill tone="success">Opt-in required · Text fallback active</StatusPill>
             </div>
           ) : (
-            <p className="text-zinc-500">Loading capabilities...</p>
+            <p className="text-xs text-[var(--j-muted)]">Loading capabilities...</p>
           )}
-        </div>
+        </SurfacePanel>
       </div>
-    </PageShell>
+    </AppShell>
   );
 }

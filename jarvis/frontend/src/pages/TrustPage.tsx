@@ -1,55 +1,106 @@
-import { useEffect, useState } from 'react';
-import { PageShell } from '../components/ui/PageShell';
-import { PageHeader } from '../components/ui/PageHeader';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Ban,
+  Check,
+  FileCheck2,
+  PauseCircle,
+  PlayCircle,
+  RefreshCw,
+  RotateCcw,
+  ShieldAlert,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import { AppShell } from '../components/layout/AppShell';
+import {
+  ActionButton,
+  EmptyState,
+  ErrorBanner,
+  LoadingState,
+  MetricTile,
+  StatusPill,
+  SurfaceCard,
+  SurfacePanel,
+  TabBar,
+} from '../components/ui/WorkspacePrimitives';
 import { api } from '../lib/api';
 import { toast } from '../hooks/use-toast';
-import { Ban, Check, FileCheck2, PauseCircle, PlayCircle, ShieldAlert, ShieldCheck, X } from 'lucide-react';
+import { useJarvisStore } from '../store/jarvisStore';
 
 export function TrustPage() {
+  const [tab, setTab] = useState<'approvals' | 'security'>(() =>
+    window.location.hash.includes('tab=security') ? 'security' : 'approvals'
+  );
   const [approvals, setApprovals] = useState<any[]>([]);
   const [receipts, setReceipts] = useState<any[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [emergency, setEmergency] = useState<any>(null);
   const [revokeToolName, setRevokeToolName] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const loadAll = async () => {
+  const setPendingApprovalsCount = useJarvisStore((s) => s.setPendingApprovalsCount);
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    setError(null);
     const [aRes, rRes, lRes, eRes] = await Promise.all([
       api.get<{ approvals?: any[] }>('/api/trust/approvals'),
       api.get<{ receipts?: any[] }>('/api/trust/receipts'),
-      api.get<{ logs?: any[] }>('/api/trust/audit-logs'),
+      api.get<{ logs?: any[]; entries?: any[] }>('/api/trust/audit'),
       api.get('/api/trust/emergency/status'),
     ]);
-    if (aRes.ok) setApprovals(aRes.data.approvals || []);
+    if (!aRes.ok && !eRes.ok) {
+      setError(aRes.detail || 'Could not load Trust & Security Center.');
+    }
+    if (aRes.ok) {
+      const list = aRes.data.approvals || [];
+      setApprovals(list);
+      setPendingApprovalsCount(list.filter((x) => x.status === 'pending').length);
+    }
     if (rRes.ok) setReceipts(rRes.data.receipts || []);
-    if (lRes.ok) setAuditLogs(lRes.data.logs || []);
+    if (lRes.ok) setAuditLogs(lRes.data.logs || lRes.data.entries || []);
     if (eRes.ok) setEmergency(eRes.data);
-  };
+    setLoading(false);
+  }, [setPendingApprovalsCount]);
 
   useEffect(() => {
-    loadAll().catch(() => {});
+    void loadAll();
+  }, [loadAll]);
+
+  useEffect(() => {
+    const onHash = () => {
+      if (window.location.hash.includes('tab=security')) setTab('security');
+      else if (window.location.hash.includes('tab=approvals')) setTab('approvals');
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
   const decideApproval = async (approvalId: string, approve: boolean) => {
-    const res = await api.post(`/api/trust/approvals/${approvalId}/decide`, { approve });
+    const endpoint = approve
+      ? `/api/trust/approvals/${encodeURIComponent(approvalId)}/approve`
+      : `/api/trust/approvals/${encodeURIComponent(approvalId)}/reject`;
+    const res = await api.post(endpoint, {});
     if (res.ok) {
       toast({ title: approve ? 'Approved' : 'Rejected', description: `Approval ${approvalId} updated.` });
-      loadAll().catch(() => {});
+      await loadAll();
     } else {
-      toast({ title: 'Decision Failed', description: res.detail, variant: 'destructive' });
+      toast({ title: 'Decision failed', description: res.detail, variant: 'destructive' });
     }
   };
 
   const togglePause = async () => {
-    const nextPaused = !emergency?.autonomous_paused;
-    const res = await api.post('/api/trust/emergency/pause', {
-      paused: nextPaused,
-      reason: nextPaused ? 'Paused by operator in Trust Center' : 'Resumed by operator',
+    const isPaused = Boolean(emergency?.autonomous_paused);
+    const endpoint = isPaused ? '/api/trust/emergency/resume' : '/api/trust/emergency/pause';
+    const res = await api.post(endpoint, {
+      reason: isPaused ? 'Resumed by operator in Security Center' : 'Paused by operator in Security Center',
     });
     if (res.ok) {
-      toast({ title: nextPaused ? 'Execution Paused' : 'Execution Resumed' });
-      loadAll().catch(() => {});
+      toast({ title: isPaused ? 'Execution resumed' : 'Autonomous execution paused' });
+      await loadAll();
     } else {
-      toast({ title: 'Permission Required', description: res.detail, variant: 'destructive' });
+      toast({ title: 'Permission required', description: res.detail, variant: 'destructive' });
     }
   };
 
@@ -57,148 +108,220 @@ export function TrustPage() {
     if (!revokeToolName.trim()) return;
     const res = await api.post('/api/trust/emergency/revoke-tool', {
       tool_name: revokeToolName.trim(),
-      revoked: true,
     });
     if (res.ok) {
+      toast({ title: 'Tool revoked', description: `Blocked ${revokeToolName.trim()}` });
       setRevokeToolName('');
-      toast({ title: 'Tool Revoked', description: `Blocked ${revokeToolName.trim()}` });
-      loadAll().catch(() => {});
+      await loadAll();
     } else {
       toast({ title: 'Error', description: res.detail, variant: 'destructive' });
     }
   };
 
+  const restoreTool = async (toolName: string) => {
+    const res = await api.post('/api/trust/emergency/restore-tool', { tool_name: toolName });
+    if (res.ok) {
+      toast({ title: 'Tool restored', description: toolName });
+      await loadAll();
+    } else {
+      toast({ title: 'Restore failed', description: res.detail, variant: 'destructive' });
+    }
+  };
+
+  const pendingCount = approvals.filter((a) => a.status === 'pending').length;
+
   return (
-    <PageShell>
-      <PageHeader
-        title="Trust Center"
-        description="Durable human-in-the-loop approvals, fail-closed verification receipts, redacted audit trails, and emergency kill switches"
-        actions={
-          <button
-            onClick={togglePause}
-            className={`px-3 py-1.5 rounded text-xs font-semibold flex items-center gap-1.5 border ${
-              emergency?.autonomous_paused
-                ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
-                : 'bg-red-500/20 border-red-500/40 text-red-300'
-            }`}
+    <AppShell
+      title="Approvals & Security Center"
+      subtitle="Human-in-the-loop approvals, fail-closed verification receipts, redacted audit log & kill switches"
+      actions={
+        <div className="flex items-center gap-1.5">
+          <ActionButton
+            size="xs"
+            variant={emergency?.autonomous_paused ? 'success' : 'danger'}
+            onClick={() => void togglePause()}
           >
-            {emergency?.autonomous_paused ? <PlayCircle size={14} /> : <PauseCircle size={14} />}
-            {emergency?.autonomous_paused ? 'Resume Autonomous Execution' : 'Global Emergency Pause'}
-          </button>
-        }
-      />
+            {emergency?.autonomous_paused ? <PlayCircle size={13} /> : <PauseCircle size={13} />}
+            <span className="hidden sm:inline">{emergency?.autonomous_paused ? 'Resume' : 'Pause Runtime'}</span>
+          </ActionButton>
+          <ActionButton size="xs" variant="ghost" onClick={() => void loadAll()} title="Refresh">
+            <RefreshCw size={13} />
+          </ActionButton>
+        </div>
+      }
+      subbar={
+        <TabBar
+          tabs={[
+            { id: 'approvals', label: 'Approval Center', count: pendingCount },
+            { id: 'security', label: 'Security & Audit', count: auditLogs.length },
+          ]}
+          active={tab}
+          onChange={(id) => setTab(id as typeof tab)}
+        />
+      }
+    >
+      <div className="max-w-7xl mx-auto space-y-5">
+        {error && <ErrorBanner message={error} onRetry={() => void loadAll()} />}
 
-      <div className="p-6 max-w-7xl mx-auto w-full flex flex-col gap-6">
-        {/* Emergency Status + Tool Revocation */}
-        <div className="p-4 rounded-lg bg-black/35 border border-white/10 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-          <div className="text-xs">
-            <div className="text-zinc-400 uppercase tracking-wider mb-1">Emergency Controls</div>
-            <div className="flex items-center gap-3">
-              <span className={emergency?.autonomous_paused ? 'text-red-400 font-semibold' : 'text-green-400 font-semibold'}>
-                Status: {emergency?.autonomous_paused ? 'PAUSED' : 'ACTIVE'}
-              </span>
-              <span className="text-zinc-400">
-                Revoked tools: {(emergency?.revoked_tools || []).join(', ') || 'None'}
-              </span>
-            </div>
-          </div>
-          <div className="flex gap-2">
-            <input
-              value={revokeToolName}
-              onChange={(e) => setRevokeToolName(e.target.value)}
-              placeholder="Tool name to revoke..."
-              className="px-3 py-1.5 rounded bg-black/50 border border-white/15 text-xs text-white font-mono"
-            />
-            <button
-              onClick={revokeTool}
-              className="px-3 py-1.5 rounded bg-red-500/20 border border-red-500/40 text-red-300 text-xs flex items-center gap-1"
-            >
-              <Ban size={13} /> Revoke Tool
-            </button>
-          </div>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <MetricTile
+            label="Pending Approvals"
+            value={pendingCount}
+            tone={pendingCount > 0 ? 'warning' : 'success'}
+            icon={<ShieldAlert size={14} />}
+          />
+          <MetricTile
+            label="Runtime Gate"
+            value={emergency?.autonomous_paused ? 'Paused' : 'Active'}
+            tone={emergency?.autonomous_paused ? 'danger' : 'success'}
+            icon={<ShieldCheck size={14} />}
+          />
+          <MetricTile label="Verification Receipts" value={receipts.length} icon={<FileCheck2 size={14} />} />
+          <MetricTile label="Revoked Tools" value={(emergency?.revoked_tools || []).length} icon={<Ban size={14} />} />
         </div>
 
-        {/* Durable Approvals */}
-        <div className="p-4 rounded-lg bg-black/35 border border-white/10">
-          <h3 className="text-xs uppercase tracking-wider text-zinc-400 mb-3 flex items-center gap-2">
-            <ShieldAlert size={14} /> Durable Human Approvals ({approvals.length})
-          </h3>
-          {approvals.length === 0 ? (
-            <p className="text-xs text-zinc-500">No approval requests recorded.</p>
-          ) : (
-            <div className="flex flex-col gap-2">
-              {approvals.map((a) => (
-                <div key={a.id} className="p-3 rounded bg-black/45 border border-white/10 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
-                  <div>
-                    <div className="font-mono text-white">
-                      {a.tool_name} <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 ml-1">{a.risk_level}</span>
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-zinc-300 ml-1">{a.status}</span>
+        {loading ? (
+          <LoadingState rows={3} label="Loading security center" />
+        ) : tab === 'approvals' ? (
+          <SurfacePanel
+            title="Durable Human Approvals"
+            subtitle="Single-use SHA-256 argument-bound approval requests"
+          >
+            {approvals.length === 0 ? (
+              <EmptyState
+                title="No approval requests recorded"
+                description="High-risk tool invocations (desktop typing, shell commands, external writes) queue here for operator sign-off."
+              />
+            ) : (
+              <div className="space-y-2.5">
+                {approvals.map((a) => (
+                  <SurfaceCard
+                    key={a.id}
+                    className="flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-medium text-[var(--j-ice)]">{a.tool_name}</span>
+                        <StatusPill tone={a.risk_level === 'high' ? 'danger' : 'warning'}>{a.risk_level}</StatusPill>
+                        <StatusPill
+                          tone={
+                            a.status === 'approved'
+                              ? 'success'
+                              : a.status === 'rejected'
+                                ? 'danger'
+                                : 'warning'
+                          }
+                          dot
+                        >
+                          {a.status}
+                        </StatusPill>
+                      </div>
+                      {a.reason && <div className="text-[var(--j-slate)]">{a.reason}</div>}
+                      <div className="text-[10.5px] font-mono text-[var(--j-muted)]">
+                        ID: {a.id} · SHA-256: {String(a.args_sha256 || '').slice(0, 16)}…
+                      </div>
                     </div>
-                    <div className="text-zinc-400 mt-0.5">{a.reason}</div>
-                    <div className="text-[10px] text-zinc-500 font-mono mt-0.5">
-                      ID: {a.id} • SHA256: {String(a.args_sha256 || '').slice(0, 16)}...
-                    </div>
-                  </div>
-                  {a.status === 'pending' && (
-                    <div className="flex gap-2 shrink-0">
-                      <button
-                        onClick={() => decideApproval(a.id, true)}
-                        className="px-3 py-1.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 flex items-center gap-1"
+                    {a.status === 'pending' && (
+                      <div className="flex gap-2 shrink-0">
+                        <ActionButton size="xs" variant="success" onClick={() => void decideApproval(a.id, true)}>
+                          <Check size={12} /> Approve
+                        </ActionButton>
+                        <ActionButton size="xs" variant="danger" onClick={() => void decideApproval(a.id, false)}>
+                          <X size={12} /> Reject
+                        </ActionButton>
+                      </div>
+                    )}
+                  </SurfaceCard>
+                ))}
+              </div>
+            )}
+          </SurfacePanel>
+        ) : (
+          <div className="space-y-5">
+            <SurfacePanel title="Tool Revocation & Emergency Controls" subtitle="Immediately block or restore specific tools across all agents">
+              <div className="space-y-3">
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    value={revokeToolName}
+                    onChange={(e) => setRevokeToolName(e.target.value)}
+                    placeholder="Tool identifier to revoke (e.g. desktop_keyboard_type)..."
+                    aria-label="Tool name to revoke"
+                    className="flex-1 min-w-[220px] px-3 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono"
+                  />
+                  <ActionButton variant="danger" onClick={() => void revokeTool()} disabled={!revokeToolName.trim()}>
+                    <Ban size={13} /> Revoke Tool
+                  </ActionButton>
+                </div>
+
+                {(emergency?.revoked_tools || []).length > 0 && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {(emergency.revoked_tools as string[]).map((toolName) => (
+                      <div
+                        key={toolName}
+                        className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[var(--j-danger)]/10 border border-[var(--j-danger)]/35 text-xs font-mono text-[var(--j-danger)]"
                       >
-                        <Check size={13} /> Approve
-                      </button>
-                      <button
-                        onClick={() => decideApproval(a.id, false)}
-                        className="px-3 py-1.5 rounded bg-red-500/20 border border-red-500/40 text-red-300 flex items-center gap-1"
-                      >
-                        <X size={13} /> Reject
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Receipts + Audit Logs */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="p-4 rounded-lg bg-black/35 border border-white/10">
-            <h3 className="text-xs uppercase tracking-wider text-zinc-400 mb-3 flex items-center gap-2">
-              <FileCheck2 size={14} /> Verification Receipts ({receipts.length})
-            </h3>
-            <div className="flex flex-col gap-2 max-h-72 overflow-y-auto text-xs font-mono">
-              {receipts.map((r) => (
-                <div key={r.id} className="p-2 rounded bg-black/45 border border-white/5">
-                  <div className="flex justify-between">
-                    <span className="text-white">{r.tool_name}</span>
-                    <span className={r.verification_status === 'verified' ? 'text-green-400' : 'text-amber-300'}>
-                      {r.verification_status}
-                    </span>
+                        <span>{toolName}</span>
+                        <button
+                          type="button"
+                          onClick={() => void restoreTool(toolName)}
+                          className="text-[var(--j-ice)] hover:text-[var(--j-success)] cursor-pointer"
+                          title={`Restore ${toolName}`}
+                        >
+                          <RotateCcw size={12} />
+                        </button>
+                      </div>
+                    ))}
                   </div>
-                  <div className="text-[10px] text-zinc-500 truncate">{r.id} • {r.created_at}</div>
-                </div>
-              ))}
-            </div>
-          </div>
+                )}
+              </div>
+            </SurfacePanel>
 
-          <div className="p-4 rounded-lg bg-black/35 border border-white/10">
-            <h3 className="text-xs uppercase tracking-wider text-zinc-400 mb-3 flex items-center gap-2">
-              <ShieldCheck size={14} /> Redacted Audit Trail ({auditLogs.length})
-            </h3>
-            <div className="flex flex-col gap-1.5 max-h-72 overflow-y-auto text-[11px] font-mono">
-              {auditLogs.map((l) => (
-                <div key={l.id} className="p-2 rounded bg-black/45 border border-white/5 flex justify-between gap-2">
-                  <span className="text-zinc-200 truncate">{l.action}</span>
-                  <span className={l.outcome === 'denied' || l.outcome === 'failed' ? 'text-red-400' : 'text-zinc-400'}>
-                    {l.outcome}
-                  </span>
-                </div>
-              ))}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              <SurfacePanel title={`Verification Receipts (${receipts.length})`} subtitle="Truth-sealed post-execution verification records">
+                {receipts.length === 0 ? (
+                  <EmptyState title="No receipts yet" description="Verified tool runs record fail-closed receipts here." />
+                ) : (
+                  <div className="space-y-2 max-h-80 overflow-y-auto text-xs font-mono">
+                    {receipts.map((r) => (
+                      <div key={r.id} className="p-2.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)]">
+                        <div className="flex justify-between items-center gap-2">
+                          <span className="text-[var(--j-ice)] truncate">{r.tool_name}</span>
+                          <StatusPill tone={r.verification_status === 'verified' ? 'success' : 'warning'}>
+                            {r.verification_status}
+                          </StatusPill>
+                        </div>
+                        <div className="text-[10px] text-[var(--j-muted)] truncate mt-1">
+                          {r.id} · {r.created_at}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </SurfacePanel>
+
+              <SurfacePanel title={`Redacted Audit Trail (${auditLogs.length})`} subtitle="All policy decisions with secrets stripped">
+                {auditLogs.length === 0 ? (
+                  <EmptyState title="No audit events yet" description="Authorized and denied security decisions are logged here." />
+                ) : (
+                  <div className="space-y-1.5 max-h-80 overflow-y-auto text-[11px] font-mono">
+                    {auditLogs.map((l) => (
+                      <div
+                        key={l.id}
+                        className="p-2.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] flex justify-between items-center gap-2"
+                      >
+                        <span className="text-[var(--j-ice)] truncate">{l.action}</span>
+                        <StatusPill tone={l.outcome === 'denied' || l.outcome === 'failed' ? 'danger' : 'neutral'}>
+                          {l.outcome}
+                        </StatusPill>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </SurfacePanel>
             </div>
           </div>
-        </div>
+        )}
       </div>
-    </PageShell>
+    </AppShell>
   );
 }

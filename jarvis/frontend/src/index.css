@@ -6,26 +6,26 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --color-background: var(--bg-primary);
-  --color-foreground: var(--text-primary);
-  --color-border: var(--border-subtle);
-  --color-input: rgba(255, 255, 255, 0.05);
-  --color-ring: var(--border-glow);
-  --color-card: var(--bg-surface);
-  --color-card-foreground: var(--text-primary);
-  --color-card-border: var(--border-subtle);
-  --color-popover: var(--bg-surface);
-  --color-popover-foreground: var(--text-primary);
-  --color-popover-border: var(--border-subtle);
-  --color-primary: var(--accent-cyan);
-  --color-primary-foreground: #090b0f;
-  --color-secondary: var(--bg-secondary);
-  --color-secondary-foreground: var(--text-primary);
-  --color-muted: rgba(255, 255, 255, 0.06);
-  --color-muted-foreground: var(--text-muted);
-  --color-accent: var(--accent-violet);
+  --color-background: var(--j-canvas);
+  --color-foreground: var(--j-ice);
+  --color-border: var(--j-border);
+  --color-input: rgba(255, 255, 255, 0.04);
+  --color-ring: var(--j-cyan-ring);
+  --color-card: var(--j-surface);
+  --color-card-foreground: var(--j-ice);
+  --color-card-border: var(--j-border);
+  --color-popover: var(--j-surface-elevated);
+  --color-popover-foreground: var(--j-ice);
+  --color-popover-border: var(--j-border-strong);
+  --color-primary: var(--j-cyan);
+  --color-primary-foreground: #07090d;
+  --color-secondary: var(--j-rail);
+  --color-secondary-foreground: var(--j-ice);
+  --color-muted: rgba(255, 255, 255, 0.05);
+  --color-muted-foreground: var(--j-muted);
+  --color-accent: var(--j-violet);
   --color-accent-foreground: #ffffff;
-  --color-destructive: #e47b83;
+  --color-destructive: var(--j-danger);
   --color-destructive-foreground: #ffffff;
 
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -39,59 +39,92 @@
 }
 
 :root {
-  --bg-primary: #090b0f;
-  --bg-secondary: #101218;
-  --bg-surface: #151821;
-  --bg-panel: rgba(16, 18, 24, 0.88);
-  --bg-interactive: #1c202b;
-  --accent-cyan: #5ed0f5;
-  --accent-blue: #81b4e8;
-  --accent-violet: #9b8afb;
-  --accent-gold: #e2b568;
-  --status-success: #68c998;
-  --status-warning: #e2b568;
-  --status-danger: #e47b83;
-  --text-primary: #f0f2f7;
-  --text-secondary: #9ea5b3;
-  --text-muted: #666d7d;
-  --border-subtle: #252936;
-  --border-strong: #343949;
-  --border-glow: rgba(94, 208, 245, 0.4);
-  --glow-cyan: 0 0 32px rgba(94, 208, 245, 0.22);
-  --glow-blob: 0 0 96px rgba(129, 180, 232, 0.2);
+  /* Core Jarvis Graphite & Cool-Cyan Design Tokens */
+  --j-canvas: #080a0e;
+  --j-rail: #0d1016;
+  --j-surface: #12161f;
+  --j-surface-elevated: #161b26;
+  --j-interactive: #1b212e;
+  --j-panel-glass: rgba(13, 16, 22, 0.86);
+
+  --j-border: #222835;
+  --j-border-strong: #31394b;
+  --j-cyan: #38d2f4;
+  --j-cyan-soft: rgba(56, 210, 244, 0.12);
+  --j-cyan-ring: rgba(56, 210, 244, 0.42);
+  --j-ice: #edf2f8;
+  --j-slate: #97a3b6;
+  --j-muted: #687387;
+
+  --j-violet: #9b8afb;
+  --j-success: #4cc38a;
+  --j-warning: #e5b567;
+  --j-danger: #e56b7a;
+
+  /* Backward-compatible token aliases */
+  --bg-primary: var(--j-canvas);
+  --bg-secondary: var(--j-rail);
+  --bg-surface: var(--j-surface);
+  --bg-panel: var(--j-panel-glass);
+  --bg-interactive: var(--j-interactive);
+  --accent-cyan: var(--j-cyan);
+  --accent-blue: #7ab8f5;
+  --accent-violet: var(--j-violet);
+  --accent-gold: var(--j-warning);
+  --status-success: var(--j-success);
+  --status-warning: var(--j-warning);
+  --status-danger: var(--j-danger);
+  --text-primary: var(--j-ice);
+  --text-secondary: var(--j-slate);
+  --text-muted: var(--j-muted);
+  --border-subtle: var(--j-border);
+  --border-strong: var(--j-border-strong);
+  --border-glow: var(--j-cyan-ring);
+  --glow-cyan: 0 0 28px rgba(56, 210, 244, 0.18);
+  --glow-blob: 0 0 84px rgba(122, 184, 245, 0.16);
 }
 
 @layer base {
   *, ::before, ::after {
-    border-color: var(--border-subtle);
+    border-color: var(--j-border);
   }
 
   html, body {
     font-family: var(--font-sans);
-    background-color: var(--bg-primary);
-    color: var(--text-primary);
+    background-color: var(--j-canvas);
+    color: var(--j-ice);
     overflow-x: hidden;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
 
   .font-brand {
     font-family: var(--font-brand);
-    letter-spacing: -0.025em;
+    letter-spacing: -0.02em;
   }
 
   code, pre, .font-mono {
     font-family: var(--font-mono);
   }
 
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--j-cyan);
+  }
+
   *:focus-visible {
-    outline: 1.5px solid var(--accent-cyan);
+    outline: 1.5px solid var(--j-cyan);
     outline-offset: 2px;
   }
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: #252936 transparent;
+    scrollbar-color: var(--j-border) transparent;
   }
 
   *::-webkit-scrollbar {
@@ -104,23 +137,55 @@
   }
 
   *::-webkit-scrollbar-thumb {
-    background-color: #252936;
+    background-color: var(--j-border);
     border-radius: 3px;
   }
 
   *::-webkit-scrollbar-thumb:hover {
-    background-color: #343949;
+    background-color: var(--j-border-strong);
   }
 }
 
+/* Skip link for keyboard accessibility */
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 16px;
+  z-index: 100;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: var(--j-cyan);
+  color: #07090d;
+  font-size: 12px;
+  font-weight: 600;
+  transition: top 120ms ease;
+}
+
+.skip-link:focus {
+  top: 12px;
+}
+
+/* React Flow graphite integration */
 .react-flow__controls button {
-  background-color: #151821 !important;
-  color: #f0f2f7 !important;
-  border-color: #252936 !important;
+  background-color: var(--j-surface) !important;
+  color: var(--j-ice) !important;
+  border-color: var(--j-border) !important;
+}
+
+.react-flow__controls button:hover {
+  background-color: var(--j-interactive) !important;
 }
 
 .react-flow__attribution {
   display: none;
+}
+
+.hide-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.hide-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -128,5 +193,6 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

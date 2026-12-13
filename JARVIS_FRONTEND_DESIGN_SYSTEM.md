@@ -1,31 +1,29 @@
 # JARVIS OS — FRONTEND DESIGN SYSTEM & ARCHITECTURE
 
-## 1. Visual Language & Spatial Tokens (`jarvis/frontend/src/index.css`)
+## 1. Visual Language & Graphite Spatial Tokens (`jarvis/frontend/src/index.css`)
 
-- **Palette & Surfaces**: Inspired by `VAS.AI` dark architectural telemetry surfaces (`#060a10` deep obsidian canvas, `#0c131d` elevated panel, subtle `rgba(255,255,255,0.08)` hairline borders, refined slate text `#e2e8f0` / `#94a3b8`) combined with crisp cyan (`#38bdf8`) and semantic state accents (amber for `awaiting_approval`, emerald for `success`, rose for `error`).
-- **Typography**: Inter / system UI body typography paired with tabular monospace telemetry numbers and code blocks; reduced visual clutter, no decorative filler particles or fake telemetry widgets.
-- **Navigation Shell (`src/components/layout/AppShell.tsx`)**:
-  - Collapsible navigation rail with organized operational groups (Command, Workspace, Intelligence, System).
-  - Global Command Palette (`Ctrl+K` / `Cmd+K`), notification/approval indicators, and persistent global **Emergency Stop** button calling `POST /api/desktop/cancel`.
-  - Context-aware collapsible right inspector surfacing live session/state/agent status without obscuring main workspaces.
+- **Palette & Surfaces**: Inspired by `VAS.AI`'s calm obsidian engineering restraint while maintaining a distinct Jarvis OS identity: machined near-black graphite (`--j-canvas: #080a0e`, `--j-rail: #0d1016`, `--j-surface: #12161f`, `--j-surface-elevated: #161b26`, `--j-interactive: #1b212e`), hairline borders (`#222835` / `#31394b`), cool-white primary ink (`#edf2f8`), slate secondary ink (`#97a3b6`), and restrained cyan illumination (`#38d2f4`) paired with AA-accessible semantic accents (`#4cc38a` success, `#e5b567` approval/warning, `#e56b7a` danger/E-stop).
+- **Typography**: `Space Grotesk` for architectural titles, `Inter` (`cv02`, `cv03`, `cv04`, `cv11`) for UI & prose (capped at `76ch` in Markdown), and `JetBrains Mono` with `tabular-nums` for telemetry, WPM, code blocks, and trace IDs.
+- **Application Shell (`src/components/layout/AppShell.tsx`)**:
+  - Collapsible left rail (`Ctrl+B`) with 4 collapsible groups (`Core`, `Autonomy`, `Workspaces`, `Platform`), `+ New conversation`, and Operator account popover.
+  - Slim top architectural header + dedicated `subbar` tab strip preventing title crowding on multi-tab workspaces.
+  - Keyboard-navigable Command Palette & Global Search (`Ctrl+K`, `↑`/`↓`/`Enter`, deep search via `POST /api/research/search-all`), Notification Center popover, Quick Approval Center popover (inline Approve/Reject), Keyboard Shortcuts modal (`?`), persistent Global Emergency Stop (`Ctrl+Shift+E`), and Offline Banner with Reconnect.
+  - Context-aware Right Inspector (`Ctrl+I`, closed by default when idle) adapting to active workspace context.
 
 ## 2. Shared UI Primitives (`src/components/ui/`)
 
-- `WorkspacePrimitives.tsx`: reusable stat tiles, section frames, action buttons, and density-calibrated cards matching `PageShell.tsx` and `StateIndicator.tsx`.
-- `ErrorBoundary.tsx`: React Error Boundary wrapping workspace routes so runtime page errors degrade gracefully with recovery actions instead of crashing the shell.
+- `WorkspacePrimitives.tsx`: `SurfaceCard`, `SurfacePanel`, `StatusPill`, accessible `TabBar` (`role="tablist"`/`role="tab"`), `MetricTile`, `ActionButton`, `EmptyState`, `LoadingState`, `ErrorBanner`, `UnavailableState`, `OfflineBanner`, and zero-dependency `VirtualList`.
+- `MarkdownRenderer.tsx`: Safe Markdown parser with inline citations (`[C1]`/`[1]`), tables/lists/blockquotes, and syntax-highlighted code blocks with line numbers and one-click Copy.
+- `ErrorBoundary.tsx`: Route-level and top-level error recovery boundaries.
 
 ## 3. Living 3D AI Core (`src/components/core/`)
 
-- **Components**: `LivingCoreViewport.tsx` (lazy WebGL + viewport visibility pause + reduced-motion/low-power toggles), `JarvisCore3D.tsx` (React Three Fiber + custom GLSL vertex/fragment shaders), `WebGLFallbackBlob.tsx` (lightweight SVG/CSS fallback when WebGL or low-power mode is active).
-- **Shaders (`src/components/core/shaders/livingCoreShaders.ts`)**: GPU simplex/fbm organic fluid displacement, Fresnel rim glow, internal refraction-like luminescence, and instanced neural energy particles (`Adaptive` particle count based on low-power toggle and device DPR capped cleanly).
-- **Real Backend States (`src/store/jarvisStore.ts`)**: drives 15 distinct colors/turbulence/pulse profiles from real backend HUD SSE events (`idle`, `listening`, `transcribing`, `thinking`, `planning`, `researching`, `coding`, `executing`, `desktop_typing`, `speaking`, `awaiting_approval`, `paused`, `success`, `error`, `offline`).
-- **Audio Reactivity (`src/hooks/useAudioAnalyzer.ts`)**: Web Audio API `AnalyserNode` binding real microphone amplitude/frequency bands during voice capture and playback into core uniform parameters.
+- `coreStates.ts`: Pure TypeScript state specs (15 backend states) decoupled from Three.js so shell/non-3D routes never pull WebGL into their initial bundle.
+- `LivingCoreCanvas.tsx` (lazy-loaded) + `JarvisCore3D.tsx`: Custom GLSL liquid-glass + Fresnel + Fibonacci neural particles with iGPU Eco mode (`lowPowerMode`), DPR capping, and viewport visibility pause.
+- `WebGLFallbackBlob.tsx`: Smooth radial-glass 2D Canvas fallback that halts `requestAnimationFrame` completely under `prefers-reduced-motion: reduce`.
 
-## 4. Production Workspaces (`src/pages/` & `src/App.tsx`)
+## 4. Production Build & Playwright Verification (`docs/engineering/FRONTEND_REDESIGN_REPORT.md`)
 
-All 30 requested workspace views are organized across cohesive routed workspaces and contextual sub-tabs (`Command Center`, `Chat`, `Voice`, `Agents`, `Desktop Control + Live Screen`, `Workflows + Automation Builder (React Flow)`, `Developer Studio + Monaco Editor + Worktrees`, `Research Lab + Bookmarks/Search`, `Memory + Knowledge Graph + Experience + Time-Travel + Digital Twin`, `Personal Tracker + Goals/Tasks/Habits/Invoices`, `Tools + Plugin Catalog + Integrations`, `Trust & Safety + Approvals`, `System Monitor + Execution Logs + Diagnostics + Self-Heal`, `Settings + Models/Providers`).
-
-## 5. Production Build Output (`vite build` + `tsc --noEmit`)
-
-- TypeScript check (`tsc -p tsconfig.json --noEmit`): **0 errors**.
-- Production bundle built cleanly in **7.90s** (`2,797` modules transformed), with lazy route splitting (main entry `index-*.js` reduced from `1,551 kB` baseline to `359.02 kB` gzip `112.95 kB`; React Flow, Monaco, and Three.js isolated in their lazy route chunks).
+- TypeScript check (`npm run typecheck`): **0 errors**.
+- Vite production build (`npm run build`): **4.52s**, `2,791` modules; Three.js isolated in lazy `LivingCoreCanvas-*.js`; CSS `16.47 kB` gzip.
+- Playwright E2E + Accessibility + Responsive verification against live FastAPI backend: **49/49 passed**, **0 uncaught JS errors**, **0 API 404 mismatches**, **0 unlabeled buttons**, **FCP 604 ms**, zero horizontal overflow on desktop (`1440×900`) and mobile (`390×844`).

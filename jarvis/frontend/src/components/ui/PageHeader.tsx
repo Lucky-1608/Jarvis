@@ -7,23 +7,23 @@ interface PageHeaderProps {
   icon?: ReactNode;
 }
 
+/**
+ * Compact architectural section header for workspaces.
+ * Avoids duplicate full-width sticky banners inside AppShell.
+ */
 export function PageHeader({ title, description, actions, icon }: PageHeaderProps) {
   return (
-    <div className="w-full px-8 py-8 border-b border-[var(--border-subtle)] bg-[rgba(6,12,24,0.4)] backdrop-blur-xl sticky top-0 z-20 shrink-0">
-      <div className="max-w-7xl mx-auto flex items-end justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-wider text-[var(--text-primary)] mb-1 drop-shadow-[0_0_15px_rgba(255,255,255,0.1)] flex items-center gap-3">
-            {icon && icon}
-            {title}
-          </h1>
-          <p className="text-sm text-[var(--text-muted)] tracking-wide">{description}</p>
-        </div>
-        {actions && (
-          <div className="flex items-center gap-3">
-            {actions}
-          </div>
-        )}
+    <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[var(--j-border)]">
+      <div className="min-w-0">
+        <h2 className="font-brand text-lg sm:text-xl font-semibold text-[var(--j-ice)] flex items-center gap-2.5 tracking-tight">
+          {icon && <span className="text-[var(--j-cyan)] shrink-0">{icon}</span>}
+          <span className="truncate">{title}</span>
+        </h2>
+        <p className="text-xs text-[var(--j-slate)] mt-1 max-w-2xl leading-relaxed">
+          {description}
+        </p>
       </div>
+      {actions && <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>}
     </div>
   );
 }

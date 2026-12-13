@@ -4,6 +4,7 @@ import {
   Activity,
   ArrowRight,
   Bot,
+  Code2,
   Cpu,
   MessageSquare,
   Mic,
@@ -15,7 +16,8 @@ import {
 } from 'lucide-react';
 import { AppShell } from '../components/layout/AppShell';
 import { LivingCoreViewport } from '../components/core/LivingCoreViewport';
-import { StatusPill, SurfaceCard } from '../components/ui/WorkspacePrimitives';
+import { MarkdownRenderer } from '../components/ui/MarkdownRenderer';
+import { ActionButton, MetricTile, StatusPill, SurfaceCard } from '../components/ui/WorkspacePrimitives';
 import { apiFetch, checkBackendHealth } from '../lib/api';
 import { useJarvisStore } from '../store/jarvisStore';
 
@@ -24,7 +26,8 @@ export function Home() {
   const [sending, setSending] = useState(false);
   const [agentCount, setAgentCount] = useState<number | null>(null);
   const [toolCount, setToolCount] = useState<number | null>(null);
-  const [primaryProvider, setPrimaryProvider] = useState<string>('auto');
+  const [primaryProvider, setPrimaryProvider] = useState<string>('checking...');
+  const [healthy, setHealthy] = useState<boolean | null>(null);
 
   const messages = useJarvisStore((s) => s.messages);
   const addMessage = useJarvisStore((s) => s.addMessage);
@@ -33,10 +36,14 @@ export function Home() {
   const setReducedMotion = useJarvisStore((s) => s.setReducedMotion);
   const lowPowerMode = useJarvisStore((s) => s.lowPowerMode);
   const setLowPowerMode = useJarvisStore((s) => s.setLowPowerMode);
+  const pendingApprovalsCount = useJarvisStore((s) => s.pendingApprovalsCount);
   const setBackendConnected = useJarvisStore((s) => s.setBackendConnected);
 
   useEffect(() => {
-    void checkBackendHealth().then((ok) => setBackendConnected(ok));
+    void checkBackendHealth().then((ok) => {
+      setBackendConnected(ok);
+      setHealthy(ok);
+    });
     void apiFetch<{ count: number }>('/api/agents').then((r) => {
       if (r.ok) setAgentCount(r.data.count);
     });
@@ -45,6 +52,7 @@ export function Home() {
     });
     void apiFetch<{ primary_provider: string }>('/api/models/providers').then((r) => {
       if (r.ok && r.data.primary_provider) setPrimaryProvider(r.data.primary_provider);
+      else setPrimaryProvider('unavailable');
     });
   }, [setBackendConnected]);
 
@@ -57,22 +65,29 @@ export function Home() {
     setSending(true);
     setAIState('thinking');
     try {
-      const res = await apiFetch<{ content: string; provider: string; model: string; plan?: { id?: string } }>(
-        '/api/chat',
-        {
-          method: 'POST',
-          body: JSON.stringify({ message: text, channel: 'web' }),
-        }
-      );
+      const res = await apiFetch<{
+        content: string;
+        provider: string;
+        model: string;
+        latency_ms?: number;
+        plan?: { id?: string } | null;
+        tool_results?: any[];
+      }>('/api/chat', {
+        method: 'POST',
+        body: JSON.stringify({ message: text, channel: 'web' }),
+      });
       if (res.ok) {
         addMessage(res.data.content, false, {
           provider: res.data.provider,
           model: res.data.model,
+          latencyMs: res.data.latency_ms,
           planId: res.data.plan?.id,
+          plan: res.data.plan,
+          toolResults: res.data.tool_results,
         });
         setAIState('success');
       } else {
-        addMessage(`Request failed (${res.status}): ${res.detail}`, false);
+        addMessage(`Request failed (${res.status}): ${res.detail}`, false, { error: true });
         setAIState('error');
       }
     } finally {
@@ -82,26 +97,27 @@ export function Home() {
 
   return (
     <AppShell
-      title="Jarvis Command Center"
-      subtitle="Unified Multi-Agent Operating Platform"
+      title="Command Center"
+      subtitle="Unified multi-agent operating surface"
       actions={
-        <div className="flex items-center gap-1.5">
+        <div className="hidden sm:flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => setLowPowerMode(!lowPowerMode)}
-            className={`px-2.5 py-1 rounded-md text-[11px] font-mono border transition-colors ${
+            className={`px-2.5 py-1 rounded-md text-[11px] font-mono border transition-colors cursor-pointer ${
               lowPowerMode
-                ? 'bg-[#68c998]/15 text-[#68c998] border-[#68c998]/40'
-                : 'bg-[#151821] text-[#9ea5b3] border-[#252936]'
+                ? 'bg-[var(--j-success)]/12 text-[var(--j-success)] border-[var(--j-success)]/35'
+                : 'bg-[var(--j-surface)] text-[var(--j-slate)] border-[var(--j-border)] hover:border-[var(--j-border-strong)]'
             }`}
-            title="Adaptive particle & DPR limit for integrated GPUs"
+            title="Toggle integrated GPU eco rendering profile"
           >
             {lowPowerMode ? 'iGPU Eco' : 'Full 3D'}
           </button>
           <button
             type="button"
             onClick={() => setReducedMotion(!reducedMotion)}
-            className="px-2.5 py-1 rounded-md text-[11px] font-mono bg-[#151821] text-[#9ea5b3] border border-[#252936] hover:border-[#343949]"
+            className="px-2.5 py-1 rounded-md text-[11px] font-mono bg-[var(--j-surface)] text-[var(--j-slate)] border border-[var(--j-border)] hover:border-[var(--j-border-strong)] cursor-pointer"
+            title="Toggle 2D reduced-motion core"
           >
             {reducedMotion ? '2D Core' : 'WebGL'}
           </button>
@@ -109,155 +125,197 @@ export function Home() {
       }
     >
       <div className="max-w-6xl mx-auto space-y-6">
-        {/* Living AI Core Stage + Command Input */}
+        {/* Hero Stage: Living AI Core + Direct Command Thread */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-          <SurfaceCard className="lg:col-span-5 flex flex-col items-center justify-between min-h-[340px] relative overflow-hidden bg-gradient-to-b from-[#131722] to-[#0d1017]">
-            <div className="w-full flex items-center justify-between text-[11px] font-mono text-[#666d7d] z-10">
-              <span>JARVIS CORE v2.0</span>
-              <span className="text-[#81b4e8]">{primaryProvider}</span>
+          <SurfaceCard className="lg:col-span-5 flex flex-col items-center justify-between min-h-[360px] relative overflow-hidden bg-gradient-to-b from-[#111622] via-[#0c1018] to-[#080a0e]">
+            <div className="w-full flex items-center justify-between text-[11px] font-mono text-[var(--j-muted)] z-10">
+              <span>JARVIS CORE</span>
+              <span className="text-[var(--j-cyan)] truncate max-w-[140px]">{primaryProvider}</span>
             </div>
-            <div className="w-full h-[260px]">
-              <LivingCoreViewport scale={1.05} cameraZ={4.6} />
+
+            <div className="w-full h-[250px] my-1">
+              <LivingCoreViewport scale={1.06} cameraZ={4.6} />
             </div>
-            <div className="w-full flex items-center justify-center gap-2 z-10">
+
+            <div className="w-full flex items-center justify-center gap-2 z-10 pt-2 border-t border-[var(--j-border)]/70">
               <Link
                 href="/voice"
-                className="px-3 py-1.5 rounded-lg bg-[#1c202b] border border-[#343949] hover:border-[#5ed0f5] text-xs flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-lg bg-[var(--j-interactive)] border border-[var(--j-border-strong)] hover:border-[var(--j-cyan)]/50 text-xs flex items-center gap-1.5 transition-colors"
               >
-                <Mic size={13} className="text-[#5ed0f5]" />
+                <Mic size={13} className="text-[var(--j-cyan)]" />
                 Voice Mode
               </Link>
               <Link
                 href="/desktop"
-                className="px-3 py-1.5 rounded-lg bg-[#1c202b] border border-[#343949] hover:border-[#68c998] text-xs flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-lg bg-[var(--j-interactive)] border border-[var(--j-border-strong)] hover:border-[var(--j-success)]/50 text-xs flex items-center gap-1.5 transition-colors"
               >
-                <Monitor size={13} className="text-[#68c998]" />
+                <Monitor size={13} className="text-[var(--j-success)]" />
                 Desktop Control
               </Link>
             </div>
           </SurfaceCard>
 
-          <SurfaceCard className="lg:col-span-7 flex flex-col justify-between min-h-[340px]">
-            <div className="flex items-center justify-between pb-3 border-b border-[#252936]">
+          <SurfaceCard className="lg:col-span-7 flex flex-col justify-between min-h-[360px]">
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--j-border)]">
               <div className="flex items-center gap-2">
-                <Sparkles size={15} className="text-[#5ed0f5]" />
-                <span className="text-sm font-medium">Direct Command & Live Thread</span>
+                <Sparkles size={15} className="text-[var(--j-cyan)]" />
+                <span className="text-sm font-medium text-[var(--j-ice)]">Direct Command</span>
               </div>
-              <Link href="/chat" className="text-xs text-[#5ed0f5] hover:underline flex items-center gap-1">
-                Full Chat Workspace <ArrowRight size={12} />
+              <Link href="/chat" className="text-xs text-[var(--j-cyan)] hover:underline inline-flex items-center gap-1">
+                Open AI Chat <ArrowRight size={12} />
               </Link>
             </div>
 
-            <div className="flex-1 overflow-y-auto py-3 space-y-2.5 max-h-[220px]">
+            <div className="flex-1 overflow-y-auto py-3 space-y-3 max-h-[235px]">
               {messages.length === 0 ? (
-                <div className="text-xs text-[#666d7d] py-8 text-center">
-                  Issue a goal, invoke a specialist workflow, or ask Jarvis to inspect your workspace or desktop.
+                <div className="py-10 text-center space-y-3">
+                  <p className="text-xs text-[var(--j-slate)] max-w-md mx-auto leading-relaxed">
+                    Issue a goal, delegate to specialist agents, query memory, or launch a policy-gated desktop workflow.
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-1.5">
+                    {[
+                      'Summarize system diagnostics and provider health',
+                      'Search codebase for PolicyEngine approval rules',
+                      'Review pending goals and upcoming deadlines',
+                    ].map((suggestion) => (
+                      <button
+                        key={suggestion}
+                        type="button"
+                        onClick={() => setPrompt(suggestion)}
+                        className="px-2.5 py-1 rounded-md bg-[var(--j-rail)] border border-[var(--j-border)] hover:border-[var(--j-cyan)]/40 text-[11px] text-[var(--j-slate)] hover:text-[var(--j-ice)] transition-colors cursor-pointer"
+                      >
+                        {suggestion}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               ) : (
                 messages.slice(-6).map((m) => (
                   <div
                     key={m.id}
-                    className={`px-3 py-2 rounded-lg text-xs leading-relaxed ${
+                    className={`px-3.5 py-2.5 rounded-xl border text-xs ${
                       m.role === 'user'
-                        ? 'bg-[#1c202b] border border-[#343949] ml-8 text-[#f0f2f7]'
-                        : 'bg-[#101218] border border-[#252936] mr-8 text-[#d8dce6]'
+                        ? 'bg-[var(--j-interactive)] border-[var(--j-border-strong)] ml-8'
+                        : m.error
+                          ? 'bg-[var(--j-danger)]/8 border-[var(--j-danger)]/35 mr-6'
+                          : 'bg-[var(--j-rail)] border-[var(--j-border)] mr-6'
                     }`}
                   >
-                    <div className="flex items-center justify-between text-[10px] font-mono text-[#666d7d] mb-1">
-                      <span>{m.role === 'user' ? 'OPERATOR' : `JARVIS${m.model ? ` · ${m.model}` : ''}`}</span>
-                      <span>{m.timestamp}</span>
+                    <div className="flex items-center justify-between text-[10px] font-mono text-[var(--j-muted)] mb-1">
+                      <span>{m.role === 'user' ? 'Operator' : `Jarvis${m.model ? ` · ${m.model}` : ''}`}</span>
+                      <span className="tabular-nums">{m.timestamp}</span>
                     </div>
-                    <div className="whitespace-pre-wrap">{m.text}</div>
+                    {m.role === 'jarvis' ? (
+                      <MarkdownRenderer content={m.text} className="text-xs" />
+                    ) : (
+                      <div className="whitespace-pre-wrap text-[var(--j-ice)]">{m.text}</div>
+                    )}
                   </div>
                 ))
               )}
             </div>
 
-            <form onSubmit={handleQuickSend} className="pt-3 border-t border-[#252936] flex gap-2">
+            <form onSubmit={handleQuickSend} className="pt-3 border-t border-[var(--j-border)] flex gap-2">
               <input
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                placeholder="Ask Jarvis to research, edit code, automate, or control desktop..."
-                className="flex-1 px-3 py-2 rounded-lg bg-[#090b0f] border border-[#252936] focus:border-[#5ed0f5] text-xs text-[#f0f2f7] placeholder-[#666d7d] focus:outline-none"
+                aria-label="Direct command prompt"
+                placeholder="Ask Jarvis to research, edit code, inspect desktop, or orchestrate a plan..."
+                className="flex-1 px-3 py-2 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] focus:border-[var(--j-cyan)] text-xs text-[var(--j-ice)] placeholder-[var(--j-muted)] focus:outline-none"
               />
-              <button
-                type="submit"
-                disabled={sending || !prompt.trim()}
-                className="px-4 py-2 rounded-lg bg-[#5ed0f5] text-[#090b0f] font-medium text-xs hover:opacity-90 disabled:opacity-40 flex items-center gap-1.5"
-              >
+              <ActionButton type="submit" variant="primary" disabled={sending || !prompt.trim()}>
                 <Send size={13} />
                 {sending ? 'Running...' : 'Execute'}
-              </button>
+              </ActionButton>
             </form>
           </SurfaceCard>
         </div>
 
-        {/* Real Platform Metrics */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <Link href="/agents">
-            <SurfaceCard className="hover:border-[#343949] transition-colors cursor-pointer">
-              <div className="flex items-center justify-between text-xs text-[#9ea5b3] mb-1">
-                <span>Registered Agents</span>
-                <Bot size={14} className="text-[#9b8afb]" />
-              </div>
-              <div className="text-2xl font-brand font-semibold">{agentCount ?? '—'}</div>
-              <div className="text-[11px] font-mono text-[#666d7d] mt-1">56 roles + Desktop mapped</div>
-            </SurfaceCard>
+        {/* Live Platform Telemetry (100% real backend counts) */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <Link href="/agents" className="block">
+            <MetricTile
+              label="Registered Agents"
+              value={agentCount ?? '—'}
+              meta="56 logical roles + Desktop"
+              icon={<Bot size={15} className="text-[var(--j-violet)]" />}
+            />
           </Link>
-
-          <Link href="/tools">
-            <SurfaceCard className="hover:border-[#343949] transition-colors cursor-pointer">
-              <div className="flex items-center justify-between text-xs text-[#9ea5b3] mb-1">
-                <span>Tool Registry</span>
-                <Wrench size={14} className="text-[#5ed0f5]" />
-              </div>
-              <div className="text-2xl font-brand font-semibold">{toolCount ?? '—'}</div>
-              <div className="text-[11px] font-mono text-[#666d7d] mt-1">Schema & policy gated</div>
-            </SurfaceCard>
+          <Link href="/tools" className="block">
+            <MetricTile
+              label="Tool Registry"
+              value={toolCount ?? '—'}
+              meta="Schema & policy validated"
+              icon={<Wrench size={15} className="text-[var(--j-cyan)]" />}
+              tone="cyan"
+            />
           </Link>
-
-          <Link href="/settings">
-            <SurfaceCard className="hover:border-[#343949] transition-colors cursor-pointer">
-              <div className="flex items-center justify-between text-xs text-[#9ea5b3] mb-1">
-                <span>Primary Runtime</span>
-                <Cpu size={14} className="text-[#68c998]" />
-              </div>
-              <div className="text-lg font-mono font-semibold truncate">{primaryProvider}</div>
-              <div className="text-[11px] font-mono text-[#666d7d] mt-1">Circuit-breaker protected</div>
-            </SurfaceCard>
+          <Link href="/settings" className="block">
+            <MetricTile
+              label="Primary Runtime"
+              value={primaryProvider}
+              meta={healthy === false ? 'Backend unreachable' : 'Circuit-breaker guarded'}
+              icon={<Cpu size={15} className="text-[var(--j-success)]" />}
+              tone={healthy === false ? 'danger' : 'default'}
+            />
           </Link>
-
-          <Link href="/trust">
-            <SurfaceCard className="hover:border-[#343949] transition-colors cursor-pointer">
-              <div className="flex items-center justify-between text-xs text-[#9ea5b3] mb-1">
-                <span>Governance & Audit</span>
-                <ShieldCheck size={14} className="text-[#e2b568]" />
-              </div>
-              <div className="mt-1">
-                <StatusPill tone="success">PolicyEngine Active</StatusPill>
-              </div>
-              <div className="text-[11px] font-mono text-[#666d7d] mt-2">Single-use SHA-256 approvals</div>
-            </SurfaceCard>
+          <Link href="/trust" className="block">
+            <MetricTile
+              label="Pending Approvals"
+              value={pendingApprovalsCount}
+              meta="Single-use SHA-256 receipts"
+              icon={<ShieldCheck size={15} className="text-[var(--j-warning)]" />}
+              tone={pendingApprovalsCount > 0 ? 'warning' : 'success'}
+            />
           </Link>
         </div>
 
-        {/* Quick Workspace Launchers */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        {/* Focused Workspace Launchers */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
           {[
-            { title: 'AI Chat Workspace', desc: 'Streaming markdown, attachments, model/agent selection', path: '/chat', icon: MessageSquare },
-            { title: 'Desktop Control Center', desc: 'Win32 SendInput typing, UIA tree, live screen viewer', path: '/desktop', icon: Monitor },
-            { title: 'Coding & Terminal', desc: 'AST index, Monaco diff workspace, worktrees & pytest', path: '/developer', icon: Cpu },
-            { title: 'Monitoring & Logs', desc: 'Trace logs, system health, self-healing diagnostics', path: '/monitor', icon: Activity },
+            {
+              title: 'AI Chat Workspace',
+              desc: 'Streaming Markdown, code blocks, attachments, history & tool calls.',
+              path: '/chat',
+              icon: MessageSquare,
+              badge: 'Interactive',
+            },
+            {
+              title: 'Desktop Control Center',
+              desc: 'Native Win32 SendInput typing, UIA tree & live screen preview.',
+              path: '/desktop',
+              icon: Monitor,
+              badge: 'Win32 Engine',
+            },
+            {
+              title: 'Engineering Studio',
+              desc: 'Monaco diff editor, AST file explorer, worktrees & sandboxed pytest.',
+              path: '/developer',
+              icon: Code2,
+              badge: 'DevOps',
+            },
+            {
+              title: 'System & Execution Logs',
+              desc: 'Real-time CPU/RAM telemetry, traces, diagnostics & self-healing.',
+              path: '/monitor',
+              icon: Activity,
+              badge: 'Observability',
+            },
           ].map((card) => {
             const Icon = card.icon;
             return (
-              <Link key={card.path} href={card.path}>
-                <SurfaceCard className="h-full hover:border-[#5ed0f5]/40 transition-colors cursor-pointer">
-                  <div className="flex items-center gap-2 text-sm font-medium text-[#f0f2f7] mb-1">
-                    <Icon size={15} className="text-[#5ed0f5]" />
-                    {card.title}
+              <Link key={card.path} href={card.path} className="block">
+                <SurfaceCard className="h-full hover:border-[var(--j-cyan)]/40 transition-colors flex flex-col justify-between gap-2.5">
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <span className="flex items-center gap-2 text-xs font-semibold text-[var(--j-ice)]">
+                        <Icon size={14} className="text-[var(--j-cyan)] shrink-0" />
+                        {card.title}
+                      </span>
+                      <StatusPill tone="neutral">{card.badge}</StatusPill>
+                    </div>
+                    <p className="text-xs text-[var(--j-slate)] leading-relaxed">{card.desc}</p>
                   </div>
-                  <p className="text-xs text-[#666d7d]">{card.desc}</p>
                 </SurfaceCard>
               </Link>
             );

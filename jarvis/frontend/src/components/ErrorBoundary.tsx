@@ -1,4 +1,5 @@
 import React from 'react';
+import { AlertTriangle, Home, RotateCcw } from 'lucide-react';
 
 interface State {
   hasError: boolean;
@@ -9,24 +10,46 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   state: State = { hasError: false, message: '' };
 
   static getDerivedStateFromError(err: Error): State {
-    return { hasError: true, message: err?.message || 'Unexpected UI error' };
+    return { hasError: true, message: err?.message || 'Unexpected workspace rendering error.' };
+  }
+
+  componentDidCatch(error: Error) {
+    console.error('[Jarvis ErrorBoundary]', error);
   }
 
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex flex-col items-center justify-center min-h-[240px] p-6 rounded-xl border border-[#e47b83]/30 bg-[#151821] text-[#f0f2f7]">
-          <div className="text-xs font-mono uppercase tracking-widest text-[#e47b83] mb-2">
-            Workspace Recovery
+        <div
+          role="alert"
+          className="flex flex-col items-center justify-center min-h-[260px] p-8 rounded-xl border border-[var(--j-danger)]/35 bg-[var(--j-surface)] text-[var(--j-ice)]"
+        >
+          <div className="w-10 h-10 rounded-lg bg-[var(--j-danger)]/15 border border-[var(--j-danger)]/30 flex items-center justify-center mb-3">
+            <AlertTriangle size={18} className="text-[var(--j-danger)]" />
           </div>
-          <p className="text-sm text-[#9ea5b3] text-center max-w-md mb-4">{this.state.message}</p>
-          <button
-            type="button"
-            onClick={() => this.setState({ hasError: false, message: '' })}
-            className="px-3 py-1.5 rounded-md text-xs font-medium bg-[#1c202b] border border-[#343949] hover:border-[#5ed0f5] transition-colors"
-          >
-            Reload Workspace
-          </button>
+          <h2 className="font-brand text-base font-semibold mb-1">Workspace encountered an error</h2>
+          <p className="text-xs text-[var(--j-slate)] text-center max-w-md mb-5 leading-relaxed">
+            {this.state.message}
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => this.setState({ hasError: false, message: '' })}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--j-cyan)] text-[#07090d] cursor-pointer"
+            >
+              <RotateCcw size={13} /> Reload workspace
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                window.location.hash = '/';
+                this.setState({ hasError: false, message: '' });
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--j-interactive)] border border-[var(--j-border-strong)] text-[var(--j-ice)] cursor-pointer"
+            >
+              <Home size={13} /> Command Center
+            </button>
+          </div>
         </div>
       );
     }
