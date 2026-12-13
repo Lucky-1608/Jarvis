@@ -587,7 +587,8 @@ async def test_coding_agent_bounded_run_streams_and_summarizes(tmp_path) -> None
     assert result.exit_code == 0
     assert result.status == "completed"
     assert "got:refactor module" in result.stdout
-    assert result.changes["clean"] is True or isinstance(result.changes, dict)
+    assert isinstance(result.changes["clean"], bool)
+    assert "diff_stat" in result.changes
     types = [e["type"] for e in events]
     assert types[0] == "status" and types[-1] == "done"
 
@@ -779,3 +780,14 @@ async def test_experience_timeline_snapshot_and_scoped_deletion(isolated_db) -> 
     assert removed == 1
     remaining = await experience_engine.list_experiences(user_id=21, organization_id=3)
     assert remaining == []
+
+
+async def test_runner_preserves_argument_boundaries_and_caps_bytes(tmp_path: Path) -> None:
+    script = _write_script(tmp_path, "import sys; print(sys.argv[1]); sys.stdout.flush()")
+    cfg = CodingAgentConfig(command=sys.executable, args=[str(script), "a b"], repo_root=tmp_path)
+    result = await CodingAgentRunner(cfg).run("task", cwd=tmp_path)
+    assert result.success and result.stdout.strip() == "a b"
+    script.write_text("import sys; sys.stdout.buffer.write(b'x'*100000)", encoding="utf8")
+    cfg.max_output_bytes = 200
+    result = await CodingAgentRunner(cfg).run("bounded", cwd=tmp_path)
+    assert result.truncated and not result.success and result.status == "output_limit"
