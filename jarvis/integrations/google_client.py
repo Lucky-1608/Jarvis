@@ -155,7 +155,7 @@ class GoogleClient:
         import os
         from dotenv import load_dotenv
         
-        load_dotenv()
+        load_dotenv(".env")
 
         if not self._account.refresh_token:
             logger.error(

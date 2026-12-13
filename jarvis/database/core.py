@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import declarative_base
 
-load_dotenv()
+load_dotenv(".env")
 
 
 def normalize_postgres_url(raw_url: str) -> str:

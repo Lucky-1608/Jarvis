@@ -13,7 +13,7 @@ import time
 
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(".env")
 
 from contextlib import asynccontextmanager
 from pathlib import Path

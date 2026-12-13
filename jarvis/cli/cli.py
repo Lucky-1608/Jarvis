@@ -24,7 +24,7 @@ from rich.text import Text
 
 console = Console()
 
-load_dotenv()
+load_dotenv(".env")
 
 
 # ---------------------------------------------------------------------------

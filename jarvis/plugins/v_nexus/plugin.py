@@ -41,7 +41,7 @@ VNEXUS_RESOURCES = [
 def _resolve_vnexus_config() -> tuple[str, str]:
     """Resolve V-Nexus / LifeOS base URL and PAT, loading .env lazily if unset."""
     if not os.getenv("VNEXUS_PAT") and not os.getenv("LIFEOS_PAT"):
-        load_dotenv(override=False)
+        load_dotenv(".env", override=False)
     base_url = (
         os.getenv("VNEXUS_BASE_URL")
         or os.getenv("LIFEOS_BASE_URL")
