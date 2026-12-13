@@ -82,7 +82,9 @@ def check_browser(api, key: str, area: Path) -> None:
         page.get_by_text("openvino_local", exact=True).first.wait_for()
         model = Path(os.environ["OPENVINO_LLM_PATH"]).name
         page.get_by_text(model, exact=True).and_(page.locator("span")).first.wait_for(timeout=8000)
-        assert frames[-1].get("done") and frames[-1]["model"] == model
+        # The provider badge appears on the first delta, before the terminal frame.
+        page.get_by_role("button", name="Stop", exact=True).wait_for(state="hidden")
+        assert frames and frames[-1].get("done") and frames[-1]["model"] == model
         assert frames[-1]["provider"] == "openvino_local"
         assert sum(bool(f.get("chunk")) for f in frames) > 1
         page.screenshot(path=area / "chat.png")
@@ -100,6 +102,57 @@ def check_browser(api, key: str, area: Path) -> None:
         assert sent == ["stream", "stream"], sent
         assert not any(f.get("done") for f in frames)
         print("Chrome identity, live streaming and stop without HTTP replay passed", flush=True)
+        # Observe actual frequency reads without substituting any audio or values.
+        page.evaluate("""() => {
+            window.__readings = []
+            const get = AnalyserNode.prototype.getByteFrequencyData
+            AnalyserNode.prototype.getByteFrequencyData = function (bins) {
+              get.call(this, bins)
+              window.__readings.push(Math.max(...bins))
+            }
+        }""")
+        page.evaluate("location.hash='/voice'")
+        page.get_by_text("STT: openvino", exact=False).wait_for(timeout=10000)
+        assert page.get_by_label("Output voice").is_disabled()
+        page.get_by_placeholder("Type text to synthesize", exact=False).fill(
+            "Testing local speech synthesis. Listen to the sound of this voice. "
+            "Testing cancellation. This sentence will stop before it reaches the end."
+        )
+        page.get_by_role("button", name="Speak Text", exact=True).click()
+        page.wait_for_function("window.__readings.some(x => x > 0)", timeout=25000)
+        page.locator("[data-core-mode=voice][data-core-state=speaking]").wait_for(timeout=5000)
+        page.screenshot(path=area / "speaking.png")
+        page.get_by_role("button", name="Barge-In / Stop").click()
+        page.locator("[data-core-mode=voice][data-core-state=idle]").wait_for(timeout=5000)
+        page.wait_for_timeout(200)
+        count = page.evaluate("window.__readings.length")
+        page.wait_for_timeout(500)
+        assert page.evaluate("window.__readings.length") == count
+        print("speech playback, measured audio frames and stop", count, flush=True)
+
+        from PIL import Image
+
+        page.evaluate("location.hash='/vision'")
+        first = area / "first.png"
+        second = area / "second.png"
+        Image.new("RGB", (320, 320), "black").save(first)
+        Image.new("RGB", (320, 320), "white").save(second)
+        for faces in (False, True):
+            page.get_by_label("First image").set_input_files(first)
+            page.get_by_label("Second image").set_input_files(second)
+            button = page.get_by_role("button", name="Compare faces locally")
+            assert button.is_disabled()
+            if faces:
+                page.get_by_label("I have consent").check()
+                button.click()
+                page.get_by_text("Provide exactly one clearly visible face", exact=False).wait_for(
+                    timeout=10000
+                )
+                assert button.is_disabled()
+            else:
+                page.get_by_role("button", name="Compare Scenes").click()
+                page.get_by_text("100.0% mean pixel difference", exact=False).wait_for(timeout=8000)
+        print("scene comparison and real YuNet rejection of blank frames passed", flush=True)
         browser.close()
 
 
@@ -160,7 +213,7 @@ def check_speech(api, key: str, area: Path) -> None:
     (area / "reply.wav").write_bytes(wav)
     metrics = _audio_activity(decode_clip(wav), 16000)
     print("local wake, question, answer and synthesis", metrics, flush=True)
-    assert max(metrics.values()) > 0
+    assert metrics["peak"] > metrics["rms"] > 0
     if os.environ.get("FASTER_WHISPER_PATH"):
         other = asyncio.run(OfflineSpeechEngine().transcribe_bytes(data, language="en"))
         print("faster whisper", ascii(other[:100]), flush=True)
@@ -247,6 +300,36 @@ async def check_router() -> None:
         assert router._request_counts["openvino_local"] == 2
         print("fallback, cancellation after first delta, no replay and RPM cap passed", flush=True)
 
+        os.environ.update(
+            AI_PRIMARY_PROVIDER="openvino_local",
+            AI_FALLBACK_PROVIDERS="openai_compat",
+            PROVIDER_RPM_LIMITS="openvino_local=40",
+        )
+        get_settings.cache_clear()
+        timeout_router = AIRouter()
+        local = timeout_router.primary
+        await timeout_router.chat(messages, max_tokens=5, temperature=0)
+        local.timeout_seconds = 3
+        partial = []
+        try:
+            async for chunk in timeout_router.chat_stream(
+                [Message("user", "Give 50 detailed Python programming exercises.")],
+                max_tokens=700,
+                temperature=0,
+            ):
+                partial.append(chunk)
+                if chunk.content:
+                    # A slow reader puts backpressure on the actual 16-entry generation queue.
+                    await asyncio.sleep(3.1)
+        except TimeoutError:
+            pass
+        else:
+            raise AssertionError("Missing generation timeout")
+        assert len(partial) == 1 and partial[0].content
+        assert timeout_router._request_counts.get("openai_compat", 0) == 0
+        assert not local.busy
+        print("partial stream hit deadline, worker stopped without fallback replay", flush=True)
+
 
 def main() -> None:
     sys.path.insert(0, str(ROOT))
@@ -255,6 +338,7 @@ def main() -> None:
     area = ROOT / "build" / ("inference-" + secrets.token_hex(4))
     area.mkdir(parents=True)
     (area / "files").mkdir()
+    os.environ["JARVIS_DATABASE_URL"] = f"sqlite+aiosqlite:///{area.as_posix()}/checks.db"
     print(area.name, flush=True)
     key = secrets.token_urlsafe(32)
     failures = []
@@ -273,7 +357,9 @@ def main() -> None:
                     try:
                         run()
                     except Exception as exc:
-                        print(name, type(exc).__name__, str(exc)[:180], flush=True)
+                        import traceback
+                        line = traceback.extract_tb(exc.__traceback__)[-1].lineno
+                        print(name, type(exc).__name__, line, str(exc)[:180], flush=True)
                         failures.append(name)
             print("active_MiB", round(process.memory_info().rss / 2**20), flush=True)
     if "router" in selected:

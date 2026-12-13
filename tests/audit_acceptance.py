@@ -124,6 +124,8 @@ def running(
             OPENVINO_LLM_PATH=os.environ["OPENVINO_LLM_PATH"],
             OPENVINO_WHISPER_PATH=os.environ["OPENVINO_WHISPER_PATH"],
             OPENVINO_TELEMETRY_DISABLED="1",
+            JARVIS_YUNET_MODEL=str(ROOT / "build/models/face_detection_yunet_2023mar.onnx"),
+            JARVIS_SFACE_MODEL=str(ROOT / "build/models/face_recognition_sface_2021dec.onnx"),
             STT_PROVIDER="openvino",
             TTS_PROVIDER="pyttsx3",
             AI_PRIMARY_PROVIDER="openvino_local",
