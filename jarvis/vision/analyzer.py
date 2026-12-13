@@ -211,7 +211,7 @@ class VisionAnalyzer:
         await self._bus.publish(
             Event(
                 type=EventTypes.VISION_STARTED,
-                data={"query": query[:100]},
+                data={"provider": self._provider},
                 source="vision_analyzer",
             )
         )
@@ -254,7 +254,7 @@ class VisionAnalyzer:
                     logger.warning(
                         "vision.gateway_fallback",
                         fallback_provider=self._fallback_provider,
-                        error=str(primary_exc),
+                        error_type=type(primary_exc).__name__,
                     )
                     response = await router.chat(
                         messages,
@@ -273,18 +273,18 @@ class VisionAnalyzer:
             result.model = response.model
 
         except Exception as exc:
-            logger.error("vision.analysis_failed", error=str(exc))
+            logger.error("vision.analysis_failed", error_type=type(exc).__name__)
             result = VisionResult(
-                summary=f"Vision analysis failed: {exc}",
+                summary="Vision analysis failed",
                 confidence=0.0,
-                raw_response=str(exc),
+                raw_response="",
             )
 
         await self._bus.publish(
             Event(
                 type=EventTypes.VISION_COMPLETED,
                 data={
-                    "summary": result.summary[:100],
+                    "provider": result.provider,
                     "elements_count": len(result.elements),
                     "confidence": result.confidence,
                 },
@@ -294,7 +294,7 @@ class VisionAnalyzer:
 
         logger.info(
             "vision.analyzed",
-            summary=result.summary[:80],
+            provider=result.provider,
             elements=len(result.elements),
             confidence=result.confidence,
         )

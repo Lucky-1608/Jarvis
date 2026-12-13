@@ -308,11 +308,21 @@ async def desktop_screenshot(
     body: ScreenCaptureRequest | None = None,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
+    return await capture_authorized(request, body or ScreenCaptureRequest(), principal)
+
+
+async def capture_authorized(
+    request: Request,
+    req: ScreenCaptureRequest,
+    principal: AuthPrincipal,
+    *,
+    analysis: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Bind capture, destination and analysis in the same single-use authorization."""
     if not native_desktop_engine.is_available:
         raise HTTPException(
             status_code=503, detail="Native desktop capture unavailable on this host"
         )
-    req = body or ScreenCaptureRequest()
     if req.region:
         x, y, width, height = req.region
         if (
@@ -329,7 +339,10 @@ async def desktop_screenshot(
     decision = await policy_engine.evaluate_tool_call(
         principal=principal,
         tool=tool,
-        validated_args=req.model_dump(exclude={"approval_id"}),
+        validated_args={
+            **req.model_dump(exclude={"approval_id"}),
+            **({"analysis": analysis} if analysis else {}),
+        },
         approval_id=req.approval_id,
         target_resource=f"display:{req.monitor_index}",
         correlation_id=getattr(request.state, "correlation_id", None),
