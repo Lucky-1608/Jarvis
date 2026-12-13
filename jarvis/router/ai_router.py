@@ -48,6 +48,7 @@ from jarvis.providers.openai_compat import (
     OpenRouterProvider,
 )
 from jarvis.providers.opencode import OpenCodeProvider
+from jarvis.providers.openvino_local import OpenVINOLocalProvider
 from jarvis.providers.structured import (
     json_schema_response_format,
     validate_structured,
@@ -60,6 +61,7 @@ PROVIDER_REGISTRY: dict[str, type[AIProvider]] = {
     "ollama_cloud": OllamaCloudProvider,
     "ollama_gateway": OllamaGatewayProvider,
     "ollama_local": LocalOllamaProvider,
+    "openvino_local": OpenVINOLocalProvider,
     "openrouter": OpenRouterProvider,
     "nvidia": NvidiaNimProvider,
     "groq": GroqProvider,
@@ -68,15 +70,90 @@ PROVIDER_REGISTRY: dict[str, type[AIProvider]] = {
 }
 
 PROVIDER_CAPABILITIES: dict[str, ProviderCapabilities] = {
-    "ollama_gateway": ProviderCapabilities(reasoning=True, coding=True, fast=False, vision=True, local=False, max_concurrency=2, rpm_limit=40),
-    "ollama_local": ProviderCapabilities(reasoning=True, coding=True, fast=True, vision=True, embeddings=True, local=True, max_concurrency=2, rpm_limit=120),
-    "ollama_cloud": ProviderCapabilities(reasoning=True, coding=True, fast=True, vision=True, local=False, max_concurrency=4, rpm_limit=40),
-    "opencode": ProviderCapabilities(reasoning=True, coding=True, fast=True, vision=False, local=False, max_concurrency=4, rpm_limit=40),
-    "openrouter": ProviderCapabilities(reasoning=True, coding=True, fast=True, vision=True, local=False, max_concurrency=4, rpm_limit=40),
-    "groq": ProviderCapabilities(reasoning=False, coding=True, fast=True, vision=False, local=False, max_concurrency=4, rpm_limit=40),
-    "nvidia": ProviderCapabilities(reasoning=True, coding=True, fast=True, vision=True, local=False, max_concurrency=4, rpm_limit=40),
-    "gemini": ProviderCapabilities(reasoning=True, coding=True, fast=True, vision=True, local=False, max_concurrency=4, rpm_limit=40),
-    "openai_compat": ProviderCapabilities(reasoning=True, coding=True, fast=True, vision=True, embeddings=True, local=False, max_concurrency=4, rpm_limit=40),
+    "openvino_local": OpenVINOLocalProvider.capabilities,
+    "ollama_gateway": ProviderCapabilities(
+        reasoning=True,
+        coding=True,
+        fast=False,
+        vision=True,
+        local=False,
+        max_concurrency=2,
+        rpm_limit=40,
+    ),
+    "ollama_local": ProviderCapabilities(
+        reasoning=True,
+        coding=True,
+        fast=True,
+        vision=True,
+        embeddings=True,
+        local=True,
+        max_concurrency=2,
+        rpm_limit=120,
+    ),
+    "ollama_cloud": ProviderCapabilities(
+        reasoning=True,
+        coding=True,
+        fast=True,
+        vision=True,
+        local=False,
+        max_concurrency=4,
+        rpm_limit=40,
+    ),
+    "opencode": ProviderCapabilities(
+        reasoning=True,
+        coding=True,
+        fast=True,
+        vision=False,
+        local=False,
+        max_concurrency=4,
+        rpm_limit=40,
+    ),
+    "openrouter": ProviderCapabilities(
+        reasoning=True,
+        coding=True,
+        fast=True,
+        vision=True,
+        local=False,
+        max_concurrency=4,
+        rpm_limit=40,
+    ),
+    "groq": ProviderCapabilities(
+        reasoning=False,
+        coding=True,
+        fast=True,
+        vision=False,
+        local=False,
+        max_concurrency=4,
+        rpm_limit=40,
+    ),
+    "nvidia": ProviderCapabilities(
+        reasoning=True,
+        coding=True,
+        fast=True,
+        vision=True,
+        local=False,
+        max_concurrency=4,
+        rpm_limit=40,
+    ),
+    "gemini": ProviderCapabilities(
+        reasoning=True,
+        coding=True,
+        fast=True,
+        vision=True,
+        local=False,
+        max_concurrency=4,
+        rpm_limit=40,
+    ),
+    "openai_compat": ProviderCapabilities(
+        reasoning=True,
+        coding=True,
+        fast=True,
+        vision=True,
+        embeddings=True,
+        local=False,
+        max_concurrency=4,
+        rpm_limit=40,
+    ),
 }
 
 # Task vocabulary used by callers and specialists. Values are capability flags.
@@ -207,7 +284,9 @@ class AIRouter:
         self._request_counts.setdefault(name, 0)
         self._error_counts.setdefault(name, 0)
         self._token_totals.setdefault(name, 0)
-        self._breakers.setdefault(name, CircuitBreaker(failure_threshold=3, recovery_timeout_s=30.0))
+        self._breakers.setdefault(
+            name, CircuitBreaker(failure_threshold=3, recovery_timeout_s=30.0)
+        )
         rpm = self._rpm_overrides.get(name)
         if rpm is None:
             rpm = caps.rpm_limit if caps.local else min(caps.rpm_limit, self._default_rpm)
@@ -218,7 +297,9 @@ class AIRouter:
     def get_provider(self, name: str) -> AIProvider | None:
         return self._init_provider(name)
 
-    def register_provider(self, name: str, provider: AIProvider, capabilities: ProviderCapabilities | None = None) -> None:
+    def register_provider(
+        self, name: str, provider: AIProvider, capabilities: ProviderCapabilities | None = None
+    ) -> None:
         """Register a custom provider instance (useful for adapters and deterministic tests)."""
         self._providers[name] = provider
         caps = capabilities or getattr(provider, "capabilities", ProviderCapabilities())
@@ -227,15 +308,15 @@ class AIRouter:
         self._request_counts.setdefault(name, 0)
         self._error_counts.setdefault(name, 0)
         self._token_totals.setdefault(name, 0)
-        self._breakers.setdefault(name, CircuitBreaker(failure_threshold=3, recovery_timeout_s=30.0))
+        self._breakers.setdefault(
+            name, CircuitBreaker(failure_threshold=3, recovery_timeout_s=30.0)
+        )
         self._rate_limiters.setdefault(
             name,
             SlidingWindowRateLimiter(
                 max_rpm=self._rpm_overrides.get(
                     name,
-                    caps.rpm_limit
-                    if caps.local
-                    else min(caps.rpm_limit, self._default_rpm),
+                    caps.rpm_limit if caps.local else min(caps.rpm_limit, self._default_rpm),
                 )
             ),
         )
@@ -250,11 +331,7 @@ class AIRouter:
 
     @property
     def fallbacks(self) -> list[AIProvider]:
-        return [
-            p
-            for name in self._fallback_names
-            if (p := self.get_provider(name)) is not None
-        ]
+        return [p for name in self._fallback_names if (p := self.get_provider(name)) is not None]
 
     @property
     def fallback(self) -> AIProvider | None:
@@ -283,13 +360,20 @@ class AIRouter:
                 ordered.remove(local_prov)
                 ordered.insert(0, local_prov)
             if privacy_local_only:
-                ordered = [p for p in ordered if PROVIDER_CAPABILITIES.get(p.name, ProviderCapabilities()).local]
+                ordered = [
+                    p
+                    for p in ordered
+                    if PROVIDER_CAPABILITIES.get(p.name, ProviderCapabilities()).local
+                ]
 
         if capability:
             cap_key = capability.lower()
             matching = [
-                p for p in ordered
-                if getattr(PROVIDER_CAPABILITIES.get(p.name, ProviderCapabilities()), cap_key, False)
+                p
+                for p in ordered
+                if getattr(
+                    PROVIDER_CAPABILITIES.get(p.name, ProviderCapabilities()), cap_key, False
+                )
             ]
             non_matching = [p for p in ordered if p not in matching]
             if cap_key in ("vision", "embeddings"):
@@ -300,7 +384,8 @@ class AIRouter:
                 others = [p for p in matching if p.name != "opencode"]
                 ordered = opencode_first + others + non_matching
             elif cap_key in ("fast", "reasoning"):
-                # Prefer capability-matched providers while preserving configured primary first if matched
+                # Prefer capability-matched providers while preserving configured primary first if
+                # matched
                 ordered = matching + non_matching
         return ordered
 
@@ -316,7 +401,10 @@ class AIRouter:
         caps = PROVIDER_CAPABILITIES.get(provider.name, ProviderCapabilities())
         if caps.local:
             return
-        if self._daily_cost_ceiling_usd > 0.0 and self._daily_cost_usd >= self._daily_cost_ceiling_usd:
+        if (
+            self._daily_cost_ceiling_usd > 0.0
+            and self._daily_cost_usd >= self._daily_cost_ceiling_usd
+        ):
             raise BudgetExceededError(
                 f"Daily model cost ceiling (${self._daily_cost_ceiling_usd:.4f}) exceeded"
             )
@@ -329,8 +417,7 @@ class AIRouter:
         prompt_t = int(usage.get("prompt_tokens", 0) or 0)
         comp_t = int(usage.get("completion_tokens", 0) or 0)
         return round(
-            (prompt_t / 1000.0) * prices["prompt"]
-            + (comp_t / 1000.0) * prices["completion"],
+            (prompt_t / 1000.0) * prices["prompt"] + (comp_t / 1000.0) * prices["completion"],
             6,
         )
 
@@ -355,9 +442,7 @@ class AIRouter:
             "budget_enforced": self._daily_cost_ceiling_usd > 0.0,
             "prices_configured": sorted(self._prices),
             "cost_basis": (
-                "operator_configured_per_1k_tokens"
-                if self._prices
-                else "not_configured"
+                "operator_configured_per_1k_tokens" if self._prices else "not_configured"
             ),
             "provider_rpm_limits": {
                 name: limiter.max_rpm for name, limiter in self._rate_limiters.items()
@@ -438,11 +523,17 @@ class AIRouter:
             if cancel is not None and cancel.is_set():
                 raise RequestCancelledError("Model request cancelled by caller")
             breaker = self._breakers.setdefault(prov.name, CircuitBreaker())
-            limiter = self._rate_limiters.setdefault(prov.name, SlidingWindowRateLimiter(self._default_rpm))
+            limiter = self._rate_limiters.setdefault(
+                prov.name, SlidingWindowRateLimiter(self._default_rpm)
+            )
             sem = self._semaphores.setdefault(prov.name, asyncio.Semaphore(4))
 
             if prov.is_cooling_down():
-                logger.info("ai_router.chat.skip_cooling_down", provider=prov.name, remaining_seconds=prov.remaining_cooldown())
+                logger.info(
+                    "ai_router.chat.skip_cooling_down",
+                    provider=prov.name,
+                    remaining_seconds=prov.remaining_cooldown(),
+                )
                 continue
             if not breaker.allow_request():
                 logger.info("ai_router.chat.skip_circuit_open", provider=prov.name)
@@ -456,11 +547,17 @@ class AIRouter:
             self._request_counts[prov.name] = self._request_counts.get(prov.name, 0) + 1
             resolved_model = model or getattr(prov, "_default_model", "") or "default"
             try:
-                await self._bus.publish(Event(
-                    type=EventTypes.PROVIDER_SELECTED,
-                    data={"provider": prov.name, "model": resolved_model, "capability": capability or "chat"},
-                    source="ai_router",
-                ))
+                await self._bus.publish(
+                    Event(
+                        type=EventTypes.PROVIDER_SELECTED,
+                        data={
+                            "provider": prov.name,
+                            "model": resolved_model,
+                            "capability": capability or "chat",
+                        },
+                        source="ai_router",
+                    )
+                )
                 async with sem:
                     response = await prov.chat(
                         messages,
@@ -477,7 +574,10 @@ class AIRouter:
                     self._metrics[prov.name] = self._metrics[prov.name][-100:]
                 total_tok = int(
                     response.usage.get("total_tokens")
-                    or (response.usage.get("prompt_tokens", 0) + response.usage.get("completion_tokens", 0))
+                    or (
+                        response.usage.get("prompt_tokens", 0)
+                        + response.usage.get("completion_tokens", 0)
+                    )
                 )
                 self._token_totals[prov.name] = self._token_totals.get(prov.name, 0) + total_tok
                 estimated_cost = self._record_budget_usage(prov.name, response.usage)
@@ -537,9 +637,7 @@ class AIRouter:
         cancel: asyncio.Event | None = None,
     ) -> AsyncIterator[StreamChunk]:
         capability = capability or capability_for_task(task)
-        providers_to_try = self._select_candidates(
-            provider=provider, capability=capability
-        )
+        providers_to_try = self._select_candidates(provider=provider, capability=capability)
 
         last_error: Exception | None = None
         context_error: ContextWindowError | None = None
@@ -574,16 +672,18 @@ class AIRouter:
                 response_format=response_format,
             )
             try:
-                await self._bus.publish(Event(
-                    type=EventTypes.PROVIDER_SELECTED,
-                    data={
-                        "provider": prov.name,
-                        "model": served_model,
-                        "streaming": True,
-                        "capability": capability or "chat",
-                    },
-                    source="ai_router",
-                ))
+                await self._bus.publish(
+                    Event(
+                        type=EventTypes.PROVIDER_SELECTED,
+                        data={
+                            "provider": prov.name,
+                            "model": served_model,
+                            "streaming": True,
+                            "capability": capability or "chat",
+                        },
+                        source="ai_router",
+                    )
+                )
                 async for chunk in stream:
                     if chunk.model:
                         served_model = chunk.model
@@ -612,9 +712,7 @@ class AIRouter:
                     usage.get("total_tokens")
                     or (usage.get("prompt_tokens", 0) + usage.get("completion_tokens", 0))
                 )
-                self._token_totals[prov.name] = (
-                    self._token_totals.get(prov.name, 0) + total_tok
-                )
+                self._token_totals[prov.name] = self._token_totals.get(prov.name, 0) + total_tok
                 estimated_cost = self._record_budget_usage(prov.name, usage)
                 await self._persist_usage(
                     provider=prov.name,
@@ -627,17 +725,19 @@ class AIRouter:
                     correlation_id=correlation_id,
                     estimated_cost_usd=estimated_cost,
                 )
-                await self._bus.publish(Event(
-                    type=EventTypes.PROVIDER_STREAM_COMPLETED,
-                    data={
-                        "provider": prov.name,
-                        "model": served_model,
-                        "usage": usage,
-                        "latency_ms": round(latency_ms, 2),
-                        "finish_reason": "stop" if not done_seen else "done",
-                    },
-                    source="ai_router",
-                ))
+                await self._bus.publish(
+                    Event(
+                        type=EventTypes.PROVIDER_STREAM_COMPLETED,
+                        data={
+                            "provider": prov.name,
+                            "model": served_model,
+                            "usage": usage,
+                            "latency_ms": round(latency_ms, 2),
+                            "finish_reason": "stop" if not done_seen else "done",
+                        },
+                        source="ai_router",
+                    )
+                )
                 return
             except (asyncio.CancelledError, GeneratorExit):
                 await stream.aclose()
@@ -660,9 +760,7 @@ class AIRouter:
                     user_id=user_id,
                     correlation_id=correlation_id,
                 )
-                logger.warning(
-                    "ai_router.stream.failed", provider=prov.name, error=str(exc)
-                )
+                logger.warning("ai_router.stream.failed", provider=prov.name, error=str(exc))
                 if yielded_any:
                     # Never replay output from a provider that already emitted
                     # tokens or tool calls; a retry would duplicate the answer.
@@ -672,9 +770,7 @@ class AIRouter:
 
         if context_error is not None:
             raise context_error
-        raise ConnectionError(
-            f"All AI providers failed for streaming. Last error: {last_error}"
-        )
+        raise ConnectionError(f"All AI providers failed for streaming. Last error: {last_error}")
 
     @staticmethod
     def _cancelled_chunk(provider: AIProvider, model: str) -> StreamChunk:
@@ -724,6 +820,7 @@ class AIRouter:
                     continue
 
         from jarvis.memory.embeddings import embed_texts
+
         return await asyncio.to_thread(embed_texts, texts)
 
     async def health_check(self) -> dict[str, ProviderHealth]:
@@ -776,13 +873,17 @@ class AIRouter:
                             for m in resp.json().get("models", []):
                                 mid = m.get("name")
                                 if mid and not any(x["id"] == mid for x in models):
-                                    models.append({"id": mid, "source": "ollama_api", "size": m.get("size")})
+                                    models.append(
+                                        {"id": mid, "source": "ollama_api", "size": m.get("size")}
+                                    )
                 except Exception:
                     pass
             elif base_url and hasattr(prov, "_headers"):
                 try:
                     async with httpx.AsyncClient(timeout=2.5) as client:
-                        resp = await client.get(f"{base_url.rstrip('/')}/models", headers=prov._headers())
+                        resp = await client.get(
+                            f"{base_url.rstrip('/')}/models", headers=prov._headers()
+                        )
                         if resp.status_code == 200:
                             for m in resp.json().get("data", [])[:25]:
                                 mid = m.get("id")
@@ -831,9 +932,7 @@ class AIRouter:
                     if limiter is not None
                     else self._rpm_overrides.get(
                         name,
-                        caps.rpm_limit
-                        if caps.local
-                        else min(caps.rpm_limit, self._default_rpm),
+                        caps.rpm_limit if caps.local else min(caps.rpm_limit, self._default_rpm),
                     )
                 ),
                 "capabilities": {

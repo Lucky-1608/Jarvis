@@ -275,9 +275,31 @@ class SubAgent:
                         error="Execution paused or cancelled",
                     )
 
+                # A text-only local specialist can reason about supplied artifacts.
+                # It gets no tool schemas, and cannot claim a tool invocation.
+                schemas = openai_tools
+                if isinstance(self._router, AIRouter) and not any(
+                    provider.capabilities.tools
+                    for provider in [self._router.primary, *self._router.fallbacks]
+                ):
+                    schemas = None
+                options: dict[str, Any] = {}
+                if (
+                    isinstance(self._router, AIRouter)
+                    and self._router.primary.name == "openvino_local"
+                ):
+                    options["temperature"] = 0.0
+                    if self.name == "Reviewer Agent":
+                        from jarvis.providers.structured import json_schema_response_format
+                        from jarvis.team.runtime import ReviewDecision
+
+                        options["response_format"] = json_schema_response_format(
+                            ReviewDecision.model_json_schema()
+                        )
                 response = await self._router.chat(
                     messages,
-                    tools=openai_tools,
+                    tools=schemas,
+                    **options,
                     capability=self.model_tier,
                     max_tokens=max(1, budget - tokens_used),
                     user_id=principal.user_id if principal else None,
