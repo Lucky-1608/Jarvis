@@ -12,7 +12,7 @@ import secrets
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from sqlalchemy import select
 
 from jarvis.database import core
@@ -27,7 +27,7 @@ from jarvis.planner.planner import (
     save_plan,
 )
 from jarvis.security.approvals import approval_service
-from jarvis.server.auth import AuthPrincipal, get_current_principal
+from jarvis.server.auth import AuthPrincipal, get_current_principal, workspace_owner
 from jarvis.server.dependencies import get_brain
 from jarvis.server.routes.trust import authorize_decision
 from jarvis.team.registry import team_registry
@@ -39,6 +39,23 @@ router = APIRouter()
 class CreatePlanRequest(BaseModel):
     goal: str = Field(..., min_length=3, max_length=2000)
     auto_execute: bool = Field(default=False)
+
+
+class ToolPlanStep(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: StrictInt = Field(ge=0, le=2**31 - 1)
+    description: str = Field(min_length=1, max_length=500)
+    tool_name: str = Field(min_length=1, max_length=120)
+    tool_params: dict[str, Any] = Field(default_factory=dict)
+    depends_on: list[StrictInt] = Field(default_factory=list, max_length=MAX_PLAN_STEPS)
+
+
+class ToolPlanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    goal: str = Field(min_length=3, max_length=2000)
+    steps: list[ToolPlanStep] = Field(min_length=1, max_length=MAX_PLAN_STEPS)
 
 
 class EditPlanStepItem(BaseModel):
@@ -74,6 +91,8 @@ async def authorized_plan(plan_id: str, principal: AuthPrincipal) -> ExecutionPl
     plan = await load_plan(plan_id)
     if plan is None or not owned_by(plan, principal):
         raise HTTPException(404, "Workflow not found")
+    if plan.metadata.get("explicit_tools"):
+        await workspace_owner(principal)
     return plan
 
 
@@ -91,6 +110,42 @@ async def create_plan(
     await brain._orchestrator.event(plan, "planner.plan_created", "plan:1", steps=len(plan.steps))
     if body.auto_execute:
         return (await brain.execute_workflow(plan, principal)).plan
+    return plan.to_dict()
+
+
+@router.post("/plans/tools", dependencies=[Depends(workspace_owner)])
+async def create_tool_plan(
+    body: ToolPlanRequest,
+    request: Request,
+    principal: AuthPrincipal = Depends(get_current_principal),
+) -> dict[str, Any]:
+    """Save an owner-authored DAG without dispatching tools or asking a model."""
+    brain = get_brain()
+    plan = ExecutionPlan(
+        goal=body.goal,
+        user_id=principal.user_id,
+        organization_id=principal.organization_id,
+        correlation_id=request.state.correlation_id,
+        metadata={"runtime": True, "channel": "web", "explicit_tools": True},
+    )
+    for item in body.steps:
+        tool = brain.tools.get(item.tool_name)
+        if tool is None:
+            raise HTTPException(422, "Unknown or disabled tool")
+        try:
+            params = tool.metadata.validate_params(item.tool_params)
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise HTTPException(422, f"Invalid arguments at step {item.id}") from exc
+        plan.steps.append(
+            PlanStep(item.id, item.description, tool.name, params, depends_on=item.depends_on)
+        )
+    try:
+        plan.validate_dag()
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    brain._planner._annotate_risks(plan)
+    await save_plan(plan)
+    await brain._orchestrator.event(plan, "planner.plan_created", "plan:1", steps=len(plan.steps))
     return plan.to_dict()
 
 
@@ -117,6 +172,15 @@ async def edit_plan(
         plan = await authorized_plan(plan_id, principal)
         if plan.status != "pending" or any(s.attempts or s.approval_id for s in plan.steps):
             raise HTTPException(409, "Only a pending, unstarted plan can be edited")
+        if plan.metadata.get("explicit_tools"):
+            await workspace_owner(principal)
+            if any(not s.tool_name or s.agent_id != "master_orchestrator" for s in body.steps):
+                raise HTTPException(422, "Tool plans require registered tools only")
+            for item in body.steps:
+                tool = brain.tools.get(item.tool_name)
+                if tool is None:
+                    raise HTTPException(422, "Unknown or disabled tool")
+                item.tool_params = tool.metadata.validate_params(item.tool_params)
         plan.steps = [
             PlanStep(s.id, s.description, s.tool_name, s.tool_params, depends_on=s.depends_on,
                      agent_id=s.agent_id, expected_output=s.expected_output)
@@ -193,7 +257,11 @@ async def rerun_plan_route(plan_id: str, principal: AuthPrincipal = Depends(get_
         goal=original.goal, reasoning=original.reasoning,
         user_id=principal.user_id, organization_id=principal.organization_id,
         correlation_id=secrets.token_hex(12),
-        metadata={"runtime": True, "channel": original.metadata.get("channel", "web")},
+        metadata={
+            "runtime": True,
+            "channel": original.metadata.get("channel", "web"),
+            "explicit_tools": original.metadata.get("explicit_tools", False),
+        },
         steps=[
             PlanStep(s.id, s.description, s.tool_name, s.tool_params, depends_on=s.depends_on,
                      agent_id=s.agent_id, expected_output=s.expected_output)

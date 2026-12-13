@@ -597,6 +597,9 @@ class JarvisBrain:
     async def _synthesize(self, plan: ExecutionPlan, principal: AuthPrincipal) -> JarvisResponse:
         from jarvis.memory.context_manager import JARVIS_SYSTEM_PROMPT
 
+        if plan.metadata.get("explicit_tools"):
+            return self._execution_summary(plan)
+
         evidence = [
             {"task": s.description, "tool": s.tool_name, "status": s.status.value,
              "verification": s.verification_status, "result": str(s.result)[:2800], "error": s.error}
@@ -624,7 +627,11 @@ class JarvisBrain:
                 )
         except (ConnectionError, RuntimeError) as exc:
             logger.warning("brain.synthesis_failed", error=str(exc), workflow_id=plan.plan_id)
-        lines = [f"{step.description} ? {step.status.value}" for step in plan.steps]
+        return self._execution_summary(plan)
+
+    @staticmethod
+    def _execution_summary(plan: ExecutionPlan) -> JarvisResponse:
+        lines = [f"{step.description} - {step.status.value}" for step in plan.steps]
         return JarvisResponse(content=f"Workflow {plan.status}.\n" + "\n".join(lines), provider="deterministic")
 
     @staticmethod
