@@ -78,11 +78,16 @@ class MCPClient:
 
     async def _send(self, payload: dict[str, Any]) -> dict[str, Any]:
         last_exc: Exception | None = None
-        attempts = max(1, self.config.max_attempts)
+        # The server may have completed a tool even when its response was lost.
+        safe_to_retry = payload["method"] in {
+            "initialize", "ping", "tools/list", "resources/list", "prompts/list",
+        }
+        attempts = max(1, min(3, self.config.max_attempts)) if safe_to_retry else 1
         for attempt in range(1, attempts + 1):
             try:
                 if self._transport is not None:
-                    return await self._transport(payload)
+                    async with asyncio.timeout(self.config.timeout_s):
+                        return await self._transport(payload)
                 if not self.config.allow_private_network:
                     validate_public_url(self.config.endpoint_url)
                 async with httpx.AsyncClient(
@@ -94,12 +99,16 @@ class MCPClient:
                         headers={"Content-Type": "application/json", **self.config.headers},
                     )
                     resp.raise_for_status()
-                    return resp.json()
+                    return resp.json() if "id" in payload else {}
             except Exception as exc:  # transport-level failure, retry bounded
                 last_exc = exc
                 if attempt < attempts:
                     await asyncio.sleep(0.05 * attempt)
-        raise ConnectionError(f"MCP transport failed for '{self.config.server_id}': {last_exc}")
+        self.connected = False
+        self.connected_at = None
+        raise ConnectionError(
+            f"MCP transport failed for '{self.config.server_id}' ({type(last_exc).__name__})"
+        ) from last_exc
 
     async def _rpc(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         payload = {
@@ -113,7 +122,17 @@ class MCPClient:
         except Exception as exc:
             self.last_error = str(exc)
             raise
-        if "error" in data and data["error"]:
+        if (
+            not isinstance(data, dict) or data.get("jsonrpc") != "2.0"
+            or data.get("id") != payload["id"]
+            or ("error" in data) == ("result" in data)
+            or not isinstance(data.get("error", data.get("result")), dict)
+        ):
+            self.connected = False
+            self.connected_at = None
+            self.last_error = "Invalid MCP response envelope or request ID"
+            raise ValueError(self.last_error)
+        if "error" in data:
             err = data["error"]
             msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
             self.last_error = msg
@@ -229,6 +248,7 @@ class MCPProxyTool(Tool):
                 else "read_external"
             ),
             idempotent=False,
+            max_retries=0,
             source=f"mcp:{client.config.server_id}",
         )
 

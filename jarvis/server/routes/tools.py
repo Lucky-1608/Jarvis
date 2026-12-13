@@ -20,7 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from jarvis.database.core import get_db
 from jarvis.database.models import ToolCallRecord
 from jarvis.security.policy import policy_engine
-from jarvis.server.auth import AuthPrincipal, get_current_principal, require_roles
+from jarvis.server.auth import (
+    AuthPrincipal, get_current_principal, require_roles, workspace_owner,
+)
 from jarvis.server.dependencies import get_brain
 from jarvis.tools.base import RiskLevel
 from jarvis.tools.mcp_adapter import MCPServerConfig, mcp_manager
@@ -107,6 +109,39 @@ async def list_tool_executions(
             for r in rows
         ],
     }
+
+
+@router.post("/tools/mcp/host", dependencies=[Depends(workspace_owner)])
+async def local_mcp_host(
+    payload: dict[str, Any], principal: AuthPrincipal = Depends(get_current_principal)
+):
+    """Expose an explicit read-only subset via authenticated JSON-RPC over HTTP."""
+    from fastapi import Response
+
+    from jarvis.tools.mcp_host import MCPHost
+    from jarvis.tools.registry import ToolRegistry
+
+    if payload.get("jsonrpc") != "2.0" or not isinstance(payload.get("method"), str):
+        raise HTTPException(422, "Expected a JSON-RPC 2.0 request")
+    brain = get_brain()
+    catalog = ToolRegistry()
+    for name in ("get_datetime", "structure_meeting", "build_document_outline", "review_writing"):
+        tool = brain.tools.get(name)
+        if tool and policy_engine.classify_risk(tool, {}) == RiskLevel.LOW:
+            catalog.register(tool)
+
+    async def execute(name: str, args: dict[str, Any], actor: AuthPrincipal) -> dict[str, Any]:
+        if catalog.get(name) is None or catalog.get(name) is not brain.tools.get(name):
+            raise PermissionError("Tool unavailable")
+        result = await brain._executor.execute_single_tool(
+            name, args, principal=actor, enforce_policy=True,
+        )
+        return result.to_dict()
+
+    response = await MCPHost(catalog, tool_executor=execute).handle(payload, principal=principal)
+    if response is None:
+        return Response(status_code=204)
+    return response
 
 
 @router.get("/tools/mcp")
