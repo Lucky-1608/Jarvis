@@ -5,7 +5,6 @@ Tools to sync knowledge and read/write notes directly
 to a local Obsidian Markdown vault.
 """
 
-import os
 from pathlib import Path
 from typing import Any
 

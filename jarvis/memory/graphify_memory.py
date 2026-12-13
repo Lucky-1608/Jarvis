@@ -21,7 +21,7 @@ class GraphifyMemory:
         self._data_dir = Path(data_dir)
         self._data_dir.mkdir(parents=True, exist_ok=True)
         self._graph_path = self._data_dir / "graph.json"
-        self._graph: Optional[nx.DiGraph] = None
+        self._graph: nx.DiGraph | None = None
         self._bus = get_event_bus()
 
     async def initialize(self) -> None:

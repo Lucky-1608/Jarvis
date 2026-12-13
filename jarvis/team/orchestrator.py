@@ -22,7 +22,7 @@ from sqlalchemy import desc, select
 
 from jarvis.database import core as db_core
 from jarvis.database.models import AgentHandoffRecord
-from jarvis.events.bus import Event, EventTypes, get_event_bus
+from jarvis.events.bus import Event, get_event_bus
 from jarvis.planner.planner import Planner
 from jarvis.router.ai_router import AIRouter
 from jarvis.security.policy import policy_engine

@@ -3,7 +3,6 @@ Jarvis OS - Email Briefing Automation
 
 Background task for checking emails, analyzing them, and pushing summaries to mobile.
 """
-import asyncio
 import datetime
 import structlog
 from jarvis.events.bus import Event, EventTypes, get_event_bus

@@ -94,7 +94,7 @@ class MobileTypeTool(Tool):
                 timeout=15
             )
             if result.get("status") == "success":
-                return ToolResult(success=True, output=f"Successfully typed text.")
+                return ToolResult(success=True, output="Successfully typed text.")
             else:
                 return ToolResult(success=False, error=result.get("error", "Unknown error from companion."))
         except Exception as e:

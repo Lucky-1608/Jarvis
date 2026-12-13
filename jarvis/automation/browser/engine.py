@@ -6,7 +6,10 @@ Manages the Playwright lifecycle for browser automation.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from playwright.async_api import Page
 
 import structlog
 
@@ -29,7 +32,7 @@ class BrowserEngine:
         global _playwright, _browser, _context, _page
 
         try:
-            from playwright.async_api import Page, async_playwright
+            from playwright.async_api import async_playwright
         except ImportError:
             raise RuntimeError(
                 "playwright is required for browser automation. "
