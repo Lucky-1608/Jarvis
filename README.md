@@ -7,10 +7,10 @@ Jarvis is a Python assistant with a React workspace, a policy-controlled tool ex
 ## What ran locally
 
 - Authenticated HTTP requests, approval-bound file writes and replay rejection
-- SQLite memory and a scheduled reminder across process restarts
+- SQLite memory backup and restore, a scheduled reminder and an approved tool workflow across process restarts
 - Document search and deletion, cited research from a supplied excerpt and an interactive code graph
 - A limited authenticated MCP host and client, including disconnect handling
-- Chrome navigation across the 30 workspace entries and a WebGL core render
+- Chrome navigation across 30 workspace entries, live approval and pause states, receipt filtering and offline recovery
 
 ![Jarvis command workspace](docs/images/jarvis-command.png)
 

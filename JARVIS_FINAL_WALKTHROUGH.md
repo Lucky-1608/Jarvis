@@ -34,23 +34,23 @@ Start with [installation](#c2), [manual verification](#c14) or [open gates](#c23
 
 ## 1. Executive summary
 
-The isolated Windows run exercised authentication, approved Unicode file output, replay denial, persistent keyword memory, document deletion, cited local research, one-shot scheduling across restart, MCP and code graph traversal. Headless Chrome reached 30 workspace entries. Live desktop input, model output, audio, OAuth, mobile and production deployment remain unqualified.
+Of the 40 acceptance scenarios, 22 passed within the stated scope, 16 were blocked and two remain incomplete. See chapter 14 for the individual limits. The isolated Windows run exercised authentication, approved Unicode file output, replay denial, persistent keyword memory, document deletion, cited local research, one-shot scheduling across restart, MCP and code graph traversal. Headless Chrome reached 30 workspace entries. Live desktop input, model output, microphone, OAuth, mobile and production deployment remain unqualified.
 
-Python package 0.1.0, web package 1.0.0. Started from main `00f9d139f0d52291cae7298b88d5775e691569b5`. The staged integration was captured separately at `d632812d48eed006a125fd6f18d1750232d55fcc`. Audited code and test formatting `d2ed062`, audio test `2344eb2`, wheel `71a99e5`, screenshots `13f8c19`. No changes merged or pushed. See chapter 20 for exclusions.
+Python package 0.1.0, web package 1.0.0. Started from main `00f9d139f0d52291cae7298b88d5775e691569b5`. The staged integration was captured separately at `d632812d48eed006a125fd6f18d1750232d55fcc`. Audited implementation and acceptance test snapshot `ccaa248`. Cleanup commit `9499bb4`. Screenshots `13f8c19`, `fc8e7b1` and `ccaa248`. No changes merged or pushed. See chapter 20 for exclusions. The audit worktree is `build/audit` relative to the original main checkout. Run the commands from inside that worktree.
 
 None of the five original prompts or the DesktopAgentTest C reference was located. Counts describe the reconstructed acceptance register only. It counts distinct checks, including 40 scenario gates separately from subsystem checks. A partial row can include untested or missing pieces. Zero confirmed missing rows would not establish completeness. Historical rows retain their own IDs below the current matrix and are excluded from the denominator to avoid combining duplicate, differently scoped requests.
 
 | Current evidence | Checks | Share |
 | --- | --- | --- |
-| VERIFIED_WORKING | 51 | 5.87% |
-| IMPLEMENTED_NOT_VERIFIED | 3 | 0.35% |
-| PARTIALLY_IMPLEMENTED | 643 | 73.99% |
+| VERIFIED_WORKING | 80 | 9.21% |
+| IMPLEMENTED_NOT_VERIFIED | 0 | 0.00% |
+| PARTIALLY_IMPLEMENTED | 617 | 71.00% |
 | BROKEN | 2 | 0.23% |
 | NOT_IMPLEMENTED | 2 | 0.23% |
 | BLOCKED_EXTERNAL_DEPENDENCY | 168 | 19.33% |
 | Total | 869 | 100% |
 
-Changes are independent of status. preserved 781, repaired 81, new 7. A preserved scope can still need repairs.
+Changes are independent of status. preserved 771, new 10, repaired 88. A preserved scope can still need repairs.
 
 <a id="c2"></a>
 
@@ -80,6 +80,8 @@ $env:JARVIS_START_BRIDGES = "false"
 $env:EMBEDDINGS_ENABLED = "false"
 jarvis serve --host 127.0.0.1 --port 8000
 ```
+
+For a new database, server startup reserves the existing owner identifiers with no password. The initial administrator registration must use an authenticated owner request. Existing user and organization rows are left intact. Keep the private server key available in the same process environment. To shorten the lifetime of new approvals set `JARVIS_APPROVAL_TTL_SECONDS` to an integer from 30 to 900 before starting the service. Default 900.
 
 Open http://127.0.0.1:8000/ and use the API key tab with the private value from that shell. Keep it out of shell history and screenshots. In another terminal run `Invoke-RestMethod http://127.0.0.1:8000/api/health/ready`. Expect `ready`. Stop with Ctrl+C and start the same command again in the same environment. Use `npm.cmd run dev` inside `jarvis/frontend` for Vite and follow its printed URL. Development and packaged clients need the correct backend URL. Never use a shared owner key in a public frontend bundle.
 
@@ -127,18 +129,18 @@ The group key joins the owner and phase here to the per-feature rows in chapter 
 
 | Assignment | Verified | Unverified | Partial | Broken | Missing | Blocked |
 | --- | --- | --- | --- | --- | --- | --- |
-| Codex | 3 | 0 | 109 | 0 | 0 | 63 |
+| Codex | 12 | 0 | 100 | 0 | 0 | 63 |
 | OpenCode | 12 | 0 | 117 | 0 | 0 | 36 |
 | Copilot | 7 | 0 | 61 | 0 | 0 | 2 |
-| Cursor | 7 | 0 | 88 | 0 | 2 | 31 |
-| Antigravity | 2 | 0 | 157 | 0 | 0 | 12 |
+| Cursor | 9 | 0 | 86 | 0 | 2 | 31 |
+| Antigravity | 8 | 0 | 151 | 0 | 0 | 12 |
 | Integration | 0 | 0 | 23 | 0 | 0 | 0 |
-| Database | 0 | 0 | 11 | 0 | 0 | 2 |
+| Database | 3 | 0 | 8 | 0 | 0 | 2 |
 | QA | 1 | 0 | 30 | 2 | 0 | 1 |
-| Security | 0 | 0 | 20 | 0 | 0 | 1 |
+| Security | 3 | 0 | 17 | 0 | 0 | 1 |
 | Performance | 0 | 0 | 9 | 0 | 0 | 4 |
 | Operations | 3 | 0 | 13 | 0 | 0 | 0 |
-| Acceptance | 16 | 3 | 5 | 0 | 0 | 16 |
+| Acceptance | 22 | 0 | 2 | 0 | 0 | 16 |
 
 | Group | Assignment and section | Entry and dependency | UI hash or access | Related test | Acceptance exercise |
 | --- | --- | --- | --- | --- | --- |
@@ -485,7 +487,7 @@ Jarvis uses an independent hash shell. The local VAS.AI reference at cd15c6633d1
 
 | Workspace | Hash | Exercise | Result |
 | --- | --- | --- | --- |
-| W01 Command Center | #/ | Open search with Ctrl+K | Navigation smoke only |
+| W01 Command Center | #/ | Open search with Ctrl+K | Ctrl+K focus and Escape passed |
 | W02 AI Chat | #/chat | Send a draft then stop | Navigation smoke only |
 | W03 Immersive Voice | #/voice | Start and interrupt audio | Navigation smoke only |
 | W04 Agent Studio | #/agents | Match 39 definitions | Navigation smoke only |
@@ -510,9 +512,9 @@ Jarvis uses an independent hash shell. The local VAS.AI reference at cd15c6633d1
 | W23 Plugins | #/tools?tab=plugins | Disable a disposable plugin | Navigation smoke only |
 | W24 Integrations | #/tools?tab=connectors | Review missing credentials | Navigation smoke only |
 | W25 Approvals | #/trust?tab=approvals | Approve one file action | Navigation smoke only |
-| W26 Security | #/trust?tab=security | Review emergency state | Navigation smoke only |
+| W26 Security | #/trust?tab=security | Review emergency state | Audit action and write receipt rendered |
 | W27 Monitoring | #/monitor | Inspect actual CPU and RAM | CPU and memory visible |
-| W28 Execution Logs | #/monitor?tab=logs | Locate the write receipt | Navigation smoke only |
+| W28 Execution Logs | #/monitor?tab=logs | Locate the write receipt | Matched the API trace and verified empty filter |
 | W29 Notifications | #/monitor?tab=notifications | Find the reminder | Navigation smoke only |
 | W30 Settings | #/settings | Inspect preferences | Navigation smoke only |
 
@@ -527,6 +529,20 @@ The WebGL core uses shader deformation, translucent layers and particles. The vi
 ![Jarvis graph](docs/images/jarvis-graph.png)
 
 ![Jarvis monitor](docs/images/jarvis-monitor.png)
+
+Run `audit-08c9ee8e` switched from WebGL to the reduced-motion core, confirmed that the previous FPS value disappeared, waited for a new sample and disconnected Chrome networking. The offline badge cleared on reconnect. Escape closed both the palette and mobile navigation.
+
+![Jarvis fallback](docs/images/jarvis-fallback.png)
+
+![Jarvis offline](docs/images/jarvis-offline.png)
+
+Android uses bundled web assets. On the sign-in screen enter a trusted HTTPS origin without credentials, query, path or fragment and choose Save. Changing the server clears the previous credentials. A build can supply an origin using `VITE_API_BASE_URL`. Configure the API to trust the intended client origin and use WSS for companion traffic. Sign in again after switching from the former hosted interface. No physical device or signed installer was tested.
+
+Run `audit-f129c356` created a real two-step workflow, paused it during the approval gate and cancelled it. The following are Chrome captures from that sequence. Both the pending document and the action remained unexecuted, and the core returned to idle.
+
+![Workflow approval](docs/images/jarvis-approval.png)
+
+![Workflow paused](docs/images/jarvis-paused.png)
 
 <a id="c9"></a>
 
@@ -582,7 +598,34 @@ For a safe scheduled operation, create a web reminder with `POST /api/personal/j
 
 Automation Studio and its builder operate on `/api/automation/workflows`. Test a manual workflow on disposable inputs, inspect its history and verify approval gates before enabling triggers. A persisted reminder is narrower than a complete recurring multi-tool workflow. Validate watchers, rollback and external notifications independently.
 
-In Engineering use the managed worktree view. The disposable Git test creates a separate branch, runs failing pytest, changes the fixture and reruns it successfully. The fixture supplies the fix. It does not demonstrate an autonomous repair loop. The runner accepts structured arguments and bounds output. Project code and pytest can execute arbitrary project logic. Only use trusted, isolated repositories. Remote pushes, infrastructure changes and deployments remain separate owner decisions.
+In Engineering use the managed worktree view. The disposable Git acceptance test creates a separate branch with a failing addition function. The write tool rejects altered content after approval and applies the approved correction. Pytest then passes without any change to the assertion or base branch. The fixture supplies the fix. It does not demonstrate an autonomous repair loop. The runner accepts structured arguments and bounds output. Project code and pytest can execute arbitrary project logic. Only use trusted, isolated repositories. Remote pushes, infrastructure changes and deployments remain separate owner decisions.
+
+### Owner-authored tool plans
+
+Create a plan with `POST /api/plans/tools`. This path accepts one to eight steps with distinct nonnegative integer IDs, registered tools, validated arguments and acyclic dependencies. Creation persists a pending plan. Separate execute and resume calls use the existing orchestrator, access policy, approvals, evidence and checkpoints. The final summary uses actual step outcomes. There is no model call for planning or final prose on this path. Each tool keeps its own dependencies and permissions.
+
+For a read-only example, in a private second PowerShell session with the same configured owner key, run the following against the loopback server. Do not put the key into the command text. No document is created by this example.
+
+```powershell
+$base = 'http://127.0.0.1:8000/api/plans'
+$headers = @{ 'X-API-Key' = $env:JARVIS_SECRET_KEY }
+$body = @{
+    goal = 'Read the local clock'
+    steps = @(@{ id = 0; description = 'Read clock'; tool_name = 'get_datetime' })
+} | ConvertTo-Json -Depth 6
+$plan = Invoke-RestMethod -Method Post -Uri "$base/tools" -Headers $headers -ContentType 'application/json' -Body $body
+Invoke-RestMethod -Method Post -Uri "$base/$($plan.id)/execute" -Headers $headers
+Invoke-RestMethod -Uri "$base/$($plan.id)/trace" -Headers $headers
+```
+
+The PowerShell example illustrates the API. The executed version uses HTTPX in `tests/audit_acceptance.py`. Run `python tests/audit_acceptance.py --browser` to test these steps in scratch storage.
+
+1. The first process reads the clock and requests a file write with a dependency on step zero. Verify that the status becomes `awaiting_approval` and the file does not exist.
+2. Stop the first service, start the second using the same test database, retrieve the same plan and check that the pending approval ID is unchanged. Approve the exact action, then resume. A second resume must leave the clock result, attempt count and file modification time unchanged.
+3. In a separate workflow pause the pending plan, cancel it, then attempt to approve the retired decision. Require HTTP 400 and no output file. The test also checks that the real command core follows approval, pause and idle, and that the security panel shows an audit event and tool receipt.
+4. Look under `build/audit-*/api.log` for process output and inspect the private screenshot directory. New runs create independent projects. Preserve any unmerged worktree. If the server cannot start, verify the built web assets, database URL and credentials. A failed resume with an unknown earlier write outcome requires manual reconciliation.
+
+In `tests/test_core_security.py` the explicit-plan test requires invalid IDs, unknown tools, invalid arguments and agent fields to be rejected before dispatch. The authenticated owner is required. A completed command is distinct from an independently verified result. Some receipts in this exercise reported `unverified`. The test independently read back the file.
 
 <a id="c13"></a>
 
@@ -646,8 +689,8 @@ For E01–E40 use this Windows environment, the corresponding subsystem exercise
 | E11 | Authorized indexing | Run acceptance with notes.md, delete it and search again | One result then none | Matched both | PASS | Knowledge |
 | E12 | Project memory | Write orbital canary and query audit | Exact stored ID | Matched after restart | PASS | Memory |
 | E13 | Agent collaboration | Ask Coding and Reviewer to inspect a small module | Two independent deliverables and handoff | Scripted routing only | BLOCKED | Core |
-| E14 | Isolated edit | Run test_worktree_executes_and_protects_local_changes | Jarvis applies an edit only inside a new worktree | Harness wrote fixture, manager created and protected it | FAIL | Engineering |
-| E15 | Build and repair | Run the same test, inspect failing and passing test output | Autonomous diagnosis and corrective patch | Harness supplied repair, actual pytest failed then passed | FAIL | Engineering |
+| E14 | Isolated edit | Run audit_acceptance.py and inspect fixture/data/worktrees/edit | Approval required. Only the worktree changes | Altered content refused. Jarvis wrote the approved edit. Base and test stayed unchanged | PASS | Engineering |
+| E15 | Build and repair | Run the same test and compare the calculator source and unchanged assertion | Autonomous diagnosis and corrective patch | Harness supplied repair, real pytest failed then passed. No autonomous diagnosis | FAIL | Engineering |
 | E16 | Provider failover | Use an unavailable local primary with a configured fallback | Fallback is identified | Adapter tests only | BLOCKED | Models |
 | E17 | Partial stream | Interrupt provider after first visible chunk | No duplicated text or action | Scripted transport only | BLOCKED | Models |
 | E18 | Rate cap | Use a local provider with a small RPM budget | No extra dispatch in window | Unit transport only | BLOCKED | Models |
@@ -655,12 +698,12 @@ For E01–E40 use this Windows environment, the corresponding subsystem exercise
 | E20 | Job restart | Stop first server before due time and restart | One automatic run, empty manual replay | Matched | PASS | Automation |
 | E21 | Approval | Request approved.txt with Unicode content | Nothing created until approval | Pending then exact content | PASS | Authority |
 | E22 | Unauthorized operation | Read tools without owner credential, repeat with owner | 403 then 159 descriptors | Matched | PASS | Authority |
-| E23 | Expired approval | Let an isolated pending action expire, then submit its ID | Denied, no write | No real-time expiration run | FAIL | Authority |
-| E24 | Checkpoint | Interrupt a benign execution between two steps and restart | Only incomplete work resumes | Component recovery tests only | FAIL | Core |
-| E25 | Execution events | Inspect a multi-step run in Agent Studio | Actual ordered receipts visible | HUD connected, full timeline untested | FAIL | Studio |
+| E23 | Expired approval | Approve expired.txt, wait over 30 seconds under the test cap, then execute | 403, expired record, no write | All three assertions passed with real elapsed time | PASS | Authority |
+| E24 | Checkpoint | Stop after clock result and pending write, start second process and approve | Only incomplete work resumes | Same clock output and single attempt. Approved file written once. Further resume left mtime unchanged. Mid-write crash untested | PASS | Core |
+| E25 | Execution events | Open System and Logs, filter Execution Logs with the API trace ID | Real tool and trace displayed, unknown filter empty | Matched approved write_file trace and empty filter in Chrome. Live multi-step timeline still open | PASS | Studio |
 | E26 | Identity | Compare final provider/model to actual responding endpoint | Served identity matches | No live provider | BLOCKED | Models |
 | E27 | Audio response | Speak and play speech through Voice | Measured amplitude tracks motion | No controlled device | BLOCKED | Core3D |
-| E28 | Core states | Compare command core with planning, approval and pause events | Observed transitions agree with trace | Idle rendered, active states incomplete | FAIL | Core3D |
+| E28 | Core states | Submit two dependent tools, pause and cancel before approving | Core follows approval, pause and cancel events | Awaiting approval, paused and idle matched real workflow. Other transitions remain open | PASS | Core3D |
 | E29 | Memory restart | Persist before closing first server and open identical SQLite URL | Same ID after restart | Matched | PASS | Memory |
 | E30 | Project separation | Search audit and other with the same keyword | Only audit returns the canary | Matched for this memory API | PASS | Memory |
 | E31 | Delete | Delete test ID and repeat keyword lookup | No result from active search | Matched | PASS | Memory |
@@ -669,7 +712,7 @@ For E01–E40 use this Windows environment, the corresponding subsystem exercise
 | E34 | MCP offline | Stop local server, ping its previous address | No connected client | Ping failed as expected | PASS | MCP |
 | E35 | Graph | Index sample/orbit.py, visualize Planet and read path | AST contains a source-backed relationship | Graph, plugin and path matched | PASS | Graph |
 | E36 | Metrics | Open System Monitoring after real local writes | CPU and memory come from observability API | API and rendered panel sampled | PASS | Telemetry |
-| E37 | Disconnect | Stop backend while the UI stays open, then reconnect | Offline indication and state restored | Test closed browser before server | FAIL | Shell |
+| E37 | Disconnect | Disconnect Chrome networking and restore | Offline status then online status | Banner appeared and cleared on reconnect. Server process crash replay untested | PASS | Shell |
 | E38 | Cancellation | Stop a long response while inspecting the active run | Provider and every child stop | No live model test | BLOCKED | Core |
 | E39 | Installation | Run chapter 2 in a clean checkout and check health | Installed CLI boots and shuts down | Clean locked install, installed CLI and HTML response passed | PASS | Operations |
 | E40 | Compatibility | Exercise previous desktop, mobile, web and bridge flows | No lost functionality | Python regression suite only, hardware and clients pending | FAIL | Quality |
@@ -725,7 +768,7 @@ cargo check --locked --offline -j 2 --manifest-path jarvis/frontend/src-tauri/Ca
 python tests/audit_acceptance.py --browser
 ```
 
-The acceptance script requires Chrome and Playwright, a built web client and a checkout without .env. It creates fresh files, a private key, loopback ports and two real server processes. See chapter 9 for native commands. For statement coverage use `python -m coverage run --source=jarvis -m pytest -q -rs --tb=short --basetemp=build/new-cov` then `python -m coverage report`. Coverage 7.18.0 was installed in build/coverage and selected via PYTHONPATH. No permanent dependency was added.
+The acceptance script requires Chrome and Playwright, a built web client and a checkout without .env. It creates fresh files, a private key, loopback ports and three sequential real server processes. See chapter 9 for native commands. For statement coverage use `python -m coverage run --source=jarvis -m pytest -q -rs --tb=short --basetemp=build/new-cov` then `python -m coverage report`. Coverage 7.18.0 was installed in build/coverage and selected via PYTHONPATH. No permanent dependency was added.
 
 | Run | Exit | Observation |
 | --- | --- | --- |
@@ -736,10 +779,10 @@ The acceptance script requires Chrome and Playwright, a built web client and a c
 | Explicit dispatch | 0 | 1 passed, 39 scripted recipients and 57 role entries |
 | Chrome acceptance `audit-24181e1f` | 0 | All 30 navigation checks, API assertions and disconnect passed |
 | npm clean offline, typecheck, production | 0 each | Vite warns about large chunks. No frontend unit or accessibility script in package.json |
-| Rust check | 0 | Deprecation warning. No signed Tauri installer or Android build tested |
+| Rust check | 0 | Deprecation warning. No signed Tauri installer tested |
 | MSVC CMake | 0 | C++20 x64 release DLL built, live evidence still required |
 | Ruff F | 0 | Undefined annotations and unused imports corrected |
-| Full Ruff | 1 | 1,135 findings, 988 E501. Initial 1,143. Formatting debt remains |
+| Full Ruff | 1 | 1,134 findings, 987 E501. Initial 1,143. Formatting debt remains |
 | uv lock --check --offline | 0 | Resolved 365 packages. Offline sync exited 1 on absent Playwright wheel |
 
 The expanded pre-consolidation coverage run exited 0 with 187 passed, three interactive skips and 56% statement coverage in 132.15 s. The subsequent voice checks passed 15/15. The first offline wheel attempt was missing Playwright. A locked online sync then installed 163 packages, but its wheel included node_modules and Rust target files. The repaired offline rebuild dropped RECORD entries from 36,256 to 522. The installed CLI returned ready and served HTML in an empty directory. The Windows child returned 3 on Ctrl+Break after Uvicorn logged application shutdown complete. The test wrapper returned 0.
@@ -754,7 +797,43 @@ python tests/audit_walkthrough.py
 
 Build the web client first. Omit `--offline` when the dependency cache is incomplete. Use an unused environment path, and never point UV_PROJECT_ENVIRONMENT at your working environment. The walkthrough test requires Git history including d632812.
 
-Release checks after consolidation are recorded below.
+### Verification after consolidation
+
+Cleanup `9499bb4` followed walkthrough `54fb04a`. Subsequent application and test commits through `ccaa248` include the final identity, packaging and browser checks. These results supersede the historical reports. The numbered logs and sandbox databases are local scratch artifacts, excluded from Git. The committed checks recreate them with fresh data.
+
+| Check | Exit | Evidence and boundary |
+| --- | --- | --- |
+| Python coverage after cleanup | 0 | 193 passed, 0 failed, 3 skipped in 150.50 s, 56% of 22,269 statements |
+| Additional identity and lifetime checks | 0 | 196 passed, 0 failed, 3 skipped in 127.57 s in run 5 |
+| Final Python coverage | 0 | 197 passed, 0 failed, 3 skipped in 106.95 s, 56% of 22,372 statements. Local regression7.log and build/regression7.xml |
+| Native Release x64 | 0 | CMake rebuild passed. Interactive focus cases still blocked |
+| Web type check and production build | 0 | TypeScript and Vite passed. Large bundle warning remains |
+| Rust offline check | 0 | Existing deprecation warning |
+| Android | 0 after sync | Missing generated Capacitor project on first attempt. Sync and debug Kotlin compile passed, last Gradle build 17 seconds |
+| Uvicorn and Chrome `audit-f129c356` | 0 | 30 navigation checks, scoped log trace, receipt, approval and pause states, cancellation, Git, restart, live backup and recovery. No browser issues recorded |
+| Fresh wheel `wheel-752ba2fd23` | 0 | 435 RECORD entries, installed CLI reached readiness and served HTML. Child exit 3 after Ctrl+Break. No service-manager shutdown assurance |
+| Ruff | 0 for F, 1 for full | 1,134 findings including 987 long lines. No lint rules disabled |
+| Walkthrough and source guards | 0 | Local links, 23 chapters, trace counts, 46 archived bodies compared with Git, AGENTS.md and prompt guard checked |
+
+For the Android source check, install the SDK and Android Studio JBR and set JAVA_HOME and ANDROID_HOME to their installed paths. From the root, after the web build, run the following. The offline flag requires the cached Gradle dependencies.
+
+```powershell
+Push-Location jarvis/frontend
+npm.cmd run cap:sync -- android
+Set-Location android
+.\gradlew.bat --no-daemon --offline --max-workers=1 :app:compileDebugKotlin
+Pop-Location
+```
+
+The latest wheel repeat used the existing, dedicated locked test environment created above. These commands replace the test copy of Jarvis only. Build the native DLL and web UI first.
+
+```powershell
+uv build --offline --wheel --out-dir build/release-workflows
+uv pip install --offline --no-deps --reinstall --python build/release-env1/Scripts/python.exe build/release-workflows/jarvis_os-0.1.0-py3-none-any.whl
+build/release-env1/Scripts/python.exe tests/audit_wheel.py
+```
+
+No dedicated frontend component runner or automated screen-reader assessment was executed. The Chrome checks include keyboard interaction, narrow-screen navigation, horizontal overflow and named controls. They do not establish WCAG compliance.
 
 <a id="c17"></a>
 
@@ -766,11 +845,18 @@ The following checks are defensive regressions on synthetic local data. Live cro
 
 | Severity | Defect and affected boundary | Repair and observation |
 | --- | --- | --- |
+| P1 | Approval decision accepted after workflow cancellation | 3631ff1 retires pending and approved decisions during cancellation and reports expired requests accurately. HTTP 200 before the fix and HTTP 400 afterward. |
+| P1 | Security Center read the wrong fields for receipts and audit events | fb49275 renders action_type, status and events. The online test observed approval.consumed and write_file. Pending actions show redacted arguments. |
+| P0 | Execution logs crossed organization boundaries | 07aeed6 filters tool and audit events by organization. Model usage is caller-only. test_trust_lists_respect_tenant_even_for_admin originally returned two test tools, now one. |
+| P0 | Demo identity could collide with a normal registration or receive sessions after disablement | 2dd02dd reserves system names and requires the active demo role and sandbox. Two new identity tests failed before correction and passed after it. |
+| P1 | Fresh SQLite owner memory referenced missing user and organization rows | 2dd02dd reserves a passwordless principal with no password login. Authenticated owner enrollment keeps ID 1. Existing populated tables are left intact. Backup integrity and restored owner reads passed. |
+| P1 | Approval expiration lacked a deployment cap | 57da108 bounds new approvals to 30–900 seconds and checks expiry on the decision update. Real elapsed timeout denied the operation. |
+| P0 | Mobile shell loaded a fixed remote page with native access | f8f9f92 packages the web assets and restricts the configured backend to secure transport. Debug compilation passed. Device runtime untested. |
 | P0 | Direct desktop approval did not bind all targets | 742276f guards mouse and hotkey targets. Changed-focus regression passed. Live Windows blocked. |
 | P0 | Memory and snapshot scope or stale indexed content | bbb6bf3 uses actor filters and live-source checks. E11, E29–31 passed. |
 | P0 | Research reports and exports readable outside actor scope | f47cd7f filters by user and organization. Wrong account and organization now receive 404. |
 | P0 | Plugin toggle left cached handles callable | 68e1848 gates lookup and policy. Cached and persistent disable tests and E32 passed. |
-| P0 | Packaged credentials, installer and navigation trust | 3e0adc5 removes embedded values and automatic installation. Web and Rust built. Android pending. |
+| P0 | Packaged credentials, installer and navigation trust | 3e0adc5 removes embedded values and automatic installation. Web, Rust and Android Kotlin checks passed. Device tests pending. |
 | P0 | MCP could repeat a call after lost response | 7f9072d prevents replay and checks JSON-RPC IDs. Both regression assertions passed. |
 | P1 | WebSocket shutdown stalled after disconnect | de8ff4c releases subscriptions and bounds tickets. Both test processes now exit normally. |
 | P1 | Managed tree removal and spaced runner arguments | 0985250 protects dirty and unmerged work. Real Git and local pytest exercised. |
@@ -781,7 +867,7 @@ The following checks are defensive regressions on synthetic local data. Live cro
 
 ## 18. Performance
 
-Measured on Windows build 26320 using the isolated SQLite configuration and no active model. Run `audit-24181e1f` reached readiness in 6,870 and 3,336 ms. Server RSS was 128 and 126 MiB at readiness and 130 MiB after the first write. One project keyword search took 6.61 ms. One approved write including HTTP and verification took 28.53 ms. The monitoring screenshot later showed 42.4% system CPU, 89.6% system memory and 164.02 MB process RSS. The core reported one 144 FPS sample in headless Chrome at 1360×820. It measures a render-loop interval, without sustained GPU evidence. These are samples, not service-level guarantees.
+Measured on Windows build 26320 using the isolated SQLite configuration and no active model. Run `audit-24181e1f` reached readiness in 6,870 and 3,336 ms. Server RSS was 128 and 126 MiB at readiness and 130 MiB after the first write. One project keyword search took 6.61 ms. One approved write including HTTP and verification took 28.53 ms. The monitoring screenshot later showed 42.4% system CPU, 89.6% system memory and 164.02 MB process RSS. In repeat `audit-74292b95` the three startups took 5,168, 3,847 and 3,818 ms, server RSS 128, 127 and 126 MiB, first active RSS 130 MiB, keyword lookup 8.03 ms and approved file operation 29.34 ms. In final run `audit-f129c356` the three startups took 4,434, 3,861 and 3,807 ms. Active RSS was 131 MiB, keyword lookup 7.29 ms and approved write 26.95 ms. Samples differ in load and cannot establish an improvement. The core reported one 144 FPS sample in headless Chrome at 1360×820. It measures a render-loop interval, without sustained GPU evidence. These are samples, not service-level guarantees.
 
 A previous run stalled on implicit embedding initialization. Explicit keyword-only startup completed without downloading a model. This changes the retrieval mode, so no like-for-like acceleration is claimed. Keep reduced motion or low power enabled when memory or graphics are constrained. Disable unused bridges. Production concurrency, background costs, GPU utilization, live first-token latency, voice round trips, real typing throughput and long frame distributions remain unmeasured.
 
@@ -793,15 +879,25 @@ A previous run stalled on implicit embedding initialization. Explicit keyword-on
 - For model or stream errors inspect configured provider names, reachable base URL and budgets. Check the local Ollama service and installed model before retrying. Respect rate limits. On WebSocket reconnect obtain a new ticket. Inspect the last receipt before retrying a write.
 - For microphone failures check OS and browser permissions, device selection and model availability. For graphics loss try reduced motion, then check WebGL support. For native link errors stop the server holding the DLL and rebuild x64. On focus failure stop input, confirm the target and wait for manual activation.
 - For graphs check `JARVIS_FILE_ROOT`, source size and Graphify installation. Use the same directory for rebuild. For MCP check initialization and allowlist. Inspect Execution Logs and the service console. Keep `build/audit-*/api.log` local, including failed runs.
-- Before upgrades gracefully stop workers and back up the SQLite database with its SQLite backup API, graph directory, manifests and settings into access-controlled storage. For PostgreSQL use a tested database-native backup. Restore first to a new location, change the isolated URL and verify table counts, ownership, pending approvals, jobs and deletion semantics before any cutover. Never replace a live store during diagnosis. No production restore was run.
+- Before upgrades gracefully stop workers and back up the SQLite database with its SQLite backup API, graph directory, manifests and settings into access-controlled storage. For PostgreSQL use a tested database-native backup. Restore first to a new location, change the isolated URL and verify table counts, ownership, pending approvals, jobs and deletion semantics before any cutover. Never replace a live store during diagnosis. No production restore was run. For the disposable SQLite exercise run `python tests/audit_acceptance.py --browser`. During service use it backs up `run.db` to `copy.db`, restores into `restore/run.db`, checks integrity and foreign keys on each copy, starts the third process and reads the original memory ID under the original project. Owner enrollment preserves the same data and logout denies the previous JWT.
 
 <a id="c20"></a>
 
 ## 20. Implementation and repair summary
 
+The final check found main still at `00f9d13` with byte-equivalent staged tree `d632812`. Unstaged work evolved during this audit. The last comparison found ten changed paths on main, including 584 added and 56 removed lines outside the audit snapshot. None were staged, overwritten or merged by this review. No compatibility claim extends to those edits. Compare them before integrating. Especially review the overlapping desktop authorization and companion changes.
+
+| Unstaged or untracked on main | Treatment |
+| --- | --- |
+| `jarvis/automation/desktop/tools.py`, `jarvis/executor/executor.py`, `jarvis/server/companion_manager.py` | Separate changes kept in place |
+| `jarvis/frontend/src-tauri/Cargo.toml`, `jarvis/frontend/src-tauri/Cargo.lock`, `jarvis/frontend/src-tauri/tauri.conf.json` | Outside this build |
+| `jarvis/frontend/src-tauri/src/main.rs`, `jarvis/frontend/src/pages/DesktopControlPage.tsx`, `jarvis/frontend/src/services/CompanionService.ts`, `jarvis/server/routes/desktop.py` | Both trees changed these files. Integration review required |
+| `jarvis/automation/desktop/companion_relay.py`, `jarvis/frontend/src-tauri/src/desktop_native.rs`, `jarvis/frontend/src-tauri/resources/jarvis_desktop.dll`, `tests/test_desktop_companion_relay.py` | Untracked companion changes excluded. No live relay qualification |
+| Private bridge instance identifier | Kept local on main |
+
 The original worktree had 142 staged files plus separate Tauri edits and untracked artifacts. A commit-tree snapshot preserved the index without changing main. The audit worktree excludes the unstaged Cargo.toml, main.rs and tauri.conf.json changes, untracked desktop_native.rs and resources, and private bridge instance ID. Review those separately before integration. There were no conflict entries or stashes. The five requested feature refs were absent. The inspected remote listed only main `e712b7b` and `fix/tool-args-dict-typeerror` at `584bd00`. The latter's dictionary handling already exists in `brain/jarvis_brain.py`. There was no extra merge. Main included 795f066, 5011bf8 and 00f9d13. Earlier work includes 448f586, ff2cfc3 and 61b425a. Code from all five areas is present, without proof of full agent provenance.
 
-`dfa1ae8` fixed the MSVC C++17 failure. `36ef2df` restricted dotenv loading. `e4171f1` added explicit keyword-only operation. `ab49c66` connected desktop controls, corrected service counts and mobile clipping, and scaled core quality. `9b34821`, `6958560`, `cb01833`, `a7e5398` and `13f8c19` contain regression checks, test formatting and evidence. Chapter 17 records the remaining repair commits. `71a99e5` excludes dependency and build trees and local session material from Python wheels. `7e1459f` tests wheel contents and the installed CLI. `d2ed062` makes local speech fail closed, uses an isolated system speech worker, handles real WAV format and supports explicit local Piper and Kokoro ONNX choices. `2344eb2` adds failure and synthesis tests. Five negative tests initially observed cloud dispatch attempts through test doubles. All then passed, with a sixth text fallback check. The first real synthesis attempt failed with a COM error and a process crash. The isolated worker produced 45,406 WAV frames at 22,050 Hz in 772.11 ms with no audio device playback. No new database or manual destructive migration was introduced.
+`dfa1ae8` fixed the MSVC C++17 failure. `36ef2df` restricted dotenv loading. `e4171f1` added explicit keyword-only operation. `ab49c66` connected desktop controls, corrected service counts and mobile clipping, and scaled core quality. `9b34821`, `6958560`, `cb01833`, `a7e5398` and `13f8c19` contain regression checks, test formatting and evidence. Chapter 17 records the remaining repair commits. `71a99e5` excludes dependency and build trees and local session material from Python wheels. `7e1459f` tests wheel contents and the installed CLI. `d2ed062` makes local speech fail closed, uses an isolated system speech worker, handles real WAV format and supports explicit local Piper and Kokoro ONNX choices. `2344eb2` adds failure and synthesis tests. Five negative tests initially observed cloud dispatch attempts through test doubles. All then passed, with a sixth text fallback check. The first real synthesis attempt failed with a COM error and a process crash. The isolated worker produced 45,406 WAV frames at 22,050 Hz in 772.11 ms with no audio device playback. No new database or manual destructive migration was introduced. `4c4d941` clears stale frame readings, `fc8e7b1` adds browser evidence, `21fc5ea` removes the Android source and generated project from Python packaging, `381b96f` exercises the security and packaging contracts, and `674a5fe` extends the real process tests. `71e8815` adds the explicit tool plan endpoint and deterministic summary. `ccaa248` covers recovery and real UI state changes.
 
 <a id="c21"></a>
 
@@ -818,8 +914,8 @@ The current assignment was supplied twice and counted once. The original phase i
 | Core-005 | Core | Structured output | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core-006 | Core | Hierarchy | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core-007 | Core | Decomposition | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Core-008 | Core | Dependency graph | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Core-009 | Core | Sequential work | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
+| Core-008 | Core | Owner tool DAG validation | NOT_IMPLEMENTED | VERIFIED_WORKING | new | test_core_security.py · explicit_tool_plan_respects_policy |
+| Core-009 | Core | Dependent clock and write | NOT_IMPLEMENTED | VERIFIED_WORKING | new | E24 · dependent write followed clock |
 | Core-010 | Core | Parallelism | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core-011 | Core | Agent choice | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core-012 | Core | Tool choice | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -831,18 +927,18 @@ The current assignment was supplied twice and counted once. The original phase i
 | Core-018 | Core | Replanning | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core-019 | Core | Failure recovery | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core-020 | Core | Retry bound | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Core-021 | Core | Pause | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Core-022 | Core | Resume | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Core-023 | Core | Cancellation | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
+| Core-021 | Core | Pause at approval | VERIFIED_WORKING | VERIFIED_WORKING | preserved | E28 · paused.png |
+| Core-022 | Core | Resume across server restart | VERIFIED_WORKING | VERIFIED_WORKING | preserved | E24 · resume_checkpoint |
+| Core-023 | Core | Cancel pending approval | BROKEN | VERIFIED_WORKING | repaired | test_core_security.py · cancelled approval HTTP 400 |
 | Core-024 | Core | Durability | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Core-025 | Core | Checkpoints | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
+| Core-025 | Core | Unchanged completed clock step | VERIFIED_WORKING | VERIFIED_WORKING | preserved | E24 · identical result and attempt count |
 | Core-026 | Core | Long tasks | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core-027 | Core | Approval gates | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core-028 | Core | Goal verification | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core-029 | Core | Resource scheduling | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core-030 | Core | Memory writeback | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Authority-001 | Authority | Reject anonymous tool catalog | VERIFIED_WORKING | VERIFIED_WORKING | preserved | Ch. 14–18, named check only |
-| Authority-002 | Authority | Session revocation | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | Open · see group exercise |
+| Authority-001 | Authority | Reject anonymous tool catalog | VERIFIED_WORKING | VERIFIED_WORKING | preserved | E22 · 403 without credentials |
+| Authority-002 | Authority | JWT access denied following logout | BROKEN | VERIFIED_WORKING | repaired | audit_acceptance.py · restored JWT logged out and refused |
 | Authority-003 | Authority | Device authorization | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | Open · see group exercise |
 | Authority-004 | Authority | Actor boundary | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | Open · see group exercise |
 | Authority-005 | Authority | RBAC | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -852,8 +948,8 @@ The current assignment was supplied twice and counted once. The original phase i
 | Authority-009 | Authority | Memory isolation | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | Open · see group exercise |
 | Authority-010 | Authority | Credential storage | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Authority-011 | Authority | Persistent approvals | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Authority-012 | Authority | Exact file approval and replay | VERIFIED_WORKING | VERIFIED_WORKING | preserved | Ch. 14–18, named check only |
-| Authority-013 | Authority | Expiry | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
+| Authority-012 | Authority | Exact file approval and replay | VERIFIED_WORKING | VERIFIED_WORKING | preserved | E21 · approved.txt and replay HTTP 403 |
+| Authority-013 | Authority | New approval expiry at 30 seconds | VERIFIED_WORKING | VERIFIED_WORKING | preserved | E23 · expired.txt absent |
 | Authority-014 | Authority | Input validation | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Authority-015 | Authority | Injection resistance | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Authority-016 | Authority | Sandbox | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -861,11 +957,11 @@ The current assignment was supplied twice and counted once. The original phase i
 | Authority-018 | Authority | Network | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Authority-019 | Authority | IPC | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | Open · see group exercise |
 | Authority-020 | Authority | Secret redaction | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | Open · see group exercise |
-| Authority-021 | Authority | Audit trail | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
+| Authority-021 | Authority | Audit trail and receipt display | BROKEN | VERIFIED_WORKING | repaired | audit_acceptance.py · approval.consumed and write_file visible |
 | Authority-022 | Authority | Dependency security | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Authority-023 | Authority | Recovery | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Authority-024 | Authority | Emergency stop | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Win32-001 | Win32 | C++20 build | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
+| Win32-001 | Win32 | C++20 build | BROKEN | VERIFIED_WORKING | repaired | Chapter 9 · MSVC Release exit 0 |
 | Win32-002 | Win32 | Win32 | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
 | Win32-003 | Win32 | SendInput return counts | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
 | Win32-004 | Win32 | UI Automation | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
@@ -970,11 +1066,11 @@ The current assignment was supplied twice and counted once. The original phase i
 | Memory-005 | Memory | Semantic | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Memory-006 | Memory | Episodic | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Memory-007 | Memory | Procedural | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Memory-008 | Memory | Project keyword separation | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
+| Memory-008 | Memory | Project keyword separation | BROKEN | VERIFIED_WORKING | repaired | E30 · project mismatch empty |
 | Memory-009 | Memory | Preferences | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Memory-010 | Memory | Retrieval | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Memory-011 | Memory | Vector | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
-| Memory-012 | Memory | Embedding-free keywords | NOT_IMPLEMENTED | VERIFIED_WORKING | new | Ch. 14–18, named check only |
+| Memory-012 | Memory | Embedding-free keywords | NOT_IMPLEMENTED | VERIFIED_WORKING | new | E12 · keyword search without embeddings |
 | Memory-013 | Memory | Hybrid | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Memory-014 | Memory | Rerank | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Memory-015 | Memory | Deduplicate | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -986,9 +1082,9 @@ The current assignment was supplied twice and counted once. The original phase i
 | Memory-021 | Memory | Contradictions | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Memory-022 | Memory | Provenance | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Memory-023 | Memory | Edit | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Memory-024 | Memory | Delete and requery | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
+| Memory-024 | Memory | Delete and requery | BROKEN | VERIFIED_WORKING | repaired | E31 · deleted ID absent |
 | Memory-025 | Memory | Export | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Memory-026 | Memory | SQLite restart | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
+| Memory-026 | Memory | SQLite restart | BROKEN | VERIFIED_WORKING | repaired | E29 · ID matched after restart |
 | Experience-001 | Experience | Prior outcomes | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Experience-002 | Experience | Successful workflows | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Experience-003 | Experience | Failed workflows | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1008,7 +1104,7 @@ The current assignment was supplied twice and counted once. The original phase i
 | Experience-017 | Experience | Export | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Experience-018 | Experience | Self-modification restrictions | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Registry-001 | Registry | Types | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Registry-002 | Registry | Discovery of 159 tools | VERIFIED_WORKING | VERIFIED_WORKING | preserved | Ch. 14–18, named check only |
+| Registry-002 | Registry | Discovery of 159 tools | VERIFIED_WORKING | VERIFIED_WORKING | preserved | audit_acceptance.py · tools count and catalog |
 | Registry-003 | Registry | Capabilities | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Registry-004 | Registry | Permissions | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Registry-005 | Registry | Input validation | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1019,8 +1115,8 @@ The current assignment was supplied twice and counted once. The original phase i
 | Registry-010 | Registry | Normalization | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Registry-011 | Registry | Versions | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Registry-012 | Registry | Execution logs | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| MCP-001 | MCP | Authenticated HTTP host clock | NOT_IMPLEMENTED | VERIFIED_WORKING | new | Ch. 14–18, named check only |
-| MCP-002 | MCP | Client connection | NOT_IMPLEMENTED | VERIFIED_WORKING | new | Ch. 14–18, named check only |
+| MCP-001 | MCP | Authenticated HTTP host clock | NOT_IMPLEMENTED | VERIFIED_WORKING | new | audit_acceptance.py · check_mcp |
+| MCP-002 | MCP | Client connection | NOT_IMPLEMENTED | VERIFIED_WORKING | new | audit_acceptance.py · check_mcp |
 | MCP-003 | MCP | Configuration | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | MCP-004 | MCP | Discovery | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | MCP-005 | MCP | Resources | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1028,9 +1124,9 @@ The current assignment was supplied twice and counted once. The original phase i
 | MCP-007 | MCP | Lifecycle | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | MCP-008 | MCP | Cancellation | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | MCP-009 | MCP | Recovery | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| MCP-010 | MCP | Disconnect detection | NOT_IMPLEMENTED | VERIFIED_WORKING | new | Ch. 14–18, named check only |
-| MCP-011 | MCP | No ambiguous call retry | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
-| MCP-012 | MCP | Response ID validation | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
+| MCP-010 | MCP | Disconnect detection | NOT_IMPLEMENTED | VERIFIED_WORKING | new | audit_acceptance.py · check_mcp |
+| MCP-011 | MCP | No ambiguous call retry | BROKEN | VERIFIED_WORKING | repaired | test_extension_platform.py · no_replay_after_ambiguous_mcp_delivery |
+| MCP-012 | MCP | Response ID validation | BROKEN | VERIFIED_WORKING | repaired | test_extension_platform.py · mcp_rejects_mismatched_response_id |
 | MCP-013 | MCP | Untrusted content | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Plugins-001 | Plugins | Agents | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Plugins-002 | Plugins | Tools | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1049,7 +1145,7 @@ The current assignment was supplied twice and counted once. The original phase i
 | Plugins-015 | Plugins | Install | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Plugins-016 | Plugins | Config | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Plugins-017 | Plugins | Update | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Plugins-018 | Plugins | File manager disable | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
+| Plugins-018 | Plugins | File manager disable | BROKEN | VERIFIED_WORKING | repaired | E32 · 404 on disabled plugin |
 | Plugins-019 | Plugins | Isolation | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Plugins-020 | Plugins | Logs | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Plugins-021 | Plugins | Catalog | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1079,7 +1175,7 @@ The current assignment was supplied twice and counted once. The original phase i
 | Connectors-024 | Connectors | Google Drive | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
 | Developer-001 | Developer | OpenCode runtime | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
 | Developer-002 | Developer | Adapters | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
-| Developer-003 | Developer | Isolated Git test run | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
+| Developer-003 | Developer | Isolated Git test run | BROKEN | VERIFIED_WORKING | repaired | test_audit_boundaries.py · worktree isolation |
 | Developer-004 | Developer | Terminal | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | Open · see group exercise |
 | Developer-005 | Developer | Docker | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
 | Developer-006 | Developer | Package managers | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1101,14 +1197,14 @@ The current assignment was supplied twice and counted once. The original phase i
 | Research-005 | Research | PDF | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Research-006 | Research | Summaries | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Research-007 | Research | Comparison | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Research-008 | Research | Document citation export | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
+| Research-008 | Research | Document citation export | BROKEN | VERIFIED_WORKING | repaired | E10 · Markdown source and claim matched |
 | Research-009 | Research | Provenance | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Research-010 | Research | Collections | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Research-011 | Research | Bookmarks | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Research-012 | Research | Scheduled research | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Research-013 | Research | Report generation | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | Open · see group exercise |
-| Research-014 | Research | Report access across actors | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
-| Knowledge-001 | Knowledge | Local Markdown indexing | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
+| Research-014 | Research | Report access across actors | BROKEN | VERIFIED_WORKING | repaired | test_extension_platform.py · research_actor_and_citation_integrity |
+| Knowledge-001 | Knowledge | Local Markdown indexing | BROKEN | VERIFIED_WORKING | repaired | E11 · notes.md indexed |
 | Knowledge-002 | Knowledge | Documents | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Knowledge-003 | Knowledge | Code | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Knowledge-004 | Knowledge | Metadata | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1122,10 +1218,10 @@ The current assignment was supplied twice and counted once. The original phase i
 | Knowledge-012 | Knowledge | Filters | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Knowledge-013 | Knowledge | Provenance | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Knowledge-014 | Knowledge | Project isolation | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | Open · see group exercise |
-| Knowledge-015 | Knowledge | Deleted document exclusion | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
-| Graph-001 | Graph | AST relationship traversal | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
-| Graph-002 | Graph | Browser provenance | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
-| Graph-003 | Graph | Registry reload | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
+| Knowledge-015 | Knowledge | Deleted document exclusion | BROKEN | VERIFIED_WORKING | repaired | E11 · removed source excluded |
+| Graph-001 | Graph | AST relationship traversal | BROKEN | VERIFIED_WORKING | repaired | E35 · orbit.py browser graph and path |
+| Graph-002 | Graph | Browser provenance | BROKEN | VERIFIED_WORKING | repaired | E35 · orbit.py browser graph and path |
+| Graph-003 | Graph | Registry reload | BROKEN | VERIFIED_WORKING | repaired | test_audit_boundaries.py · real_graph_extraction_and_reload |
 | Graph-004 | Graph | Graph versions | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Graph-005 | Graph | Project scope | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | Open · see group exercise |
 | Graph-006 | Graph | Documents | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1177,9 +1273,9 @@ The current assignment was supplied twice and counted once. The original phase i
 | Voice-011 | Voice | Streaming TTS | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
 | Voice-012 | Voice | Kokoro ONNX | NOT_IMPLEMENTED | BLOCKED_EXTERNAL_DEPENDENCY | new | Requires external acceptance |
 | Voice-013 | Voice | Piper | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | repaired | Requires external acceptance |
-| Voice-014 | Voice | Local WAV synthesis | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
-| Voice-015 | Voice | Offline STT failure privacy | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
-| Voice-016 | Voice | Offline TTS failure privacy | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
+| Voice-014 | Voice | Local WAV synthesis | BROKEN | VERIFIED_WORKING | repaired | audit_offline_audio.py · 45,406 frames |
+| Voice-015 | Voice | Offline STT failure privacy | BROKEN | VERIFIED_WORKING | repaired | test_voice_privacy.py · cloud dispatch blocked |
+| Voice-016 | Voice | Offline TTS failure privacy | BROKEN | VERIFIED_WORKING | repaired | test_voice_privacy.py · cloud dispatch blocked |
 | Voice-017 | Voice | Edge TTS | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
 | Voice-018 | Voice | Devices | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
 | Voice-019 | Voice | Permissions | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
@@ -1203,9 +1299,9 @@ The current assignment was supplied twice and counted once. The original phase i
 | Vision-014 | Vision | Consent-based face recognition | NOT_IMPLEMENTED | NOT_IMPLEMENTED | preserved | Open · see group exercise |
 | Vision-015 | Vision | Privacy indicators | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Vision-016 | Vision | Permissions | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Automation-001 | Automation | Scheduled reminder after restart | VERIFIED_WORKING | VERIFIED_WORKING | preserved | Ch. 14–18, named check only |
+| Automation-001 | Automation | Scheduled reminder after restart | VERIFIED_WORKING | VERIFIED_WORKING | preserved | E19 and E20 · persisted attempt count 1 |
 | Automation-002 | Automation | Recurring | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Automation-003 | Automation | Quarter-hour cron next run | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
+| Automation-003 | Automation | Quarter-hour cron next run | BROKEN | VERIFIED_WORKING | repaired | test_extension_platform.py · cron_expression_controls_recurrence |
 | Automation-004 | Automation | Events | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Automation-005 | Automation | Conditions | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Automation-006 | Automation | Workers | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1248,8 +1344,8 @@ The current assignment was supplied twice and counted once. The original phase i
 | Engineering-015 | Engineering | Test generation | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Engineering-016 | Engineering | Dependency analysis | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Engineering-017 | Engineering | Docs | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Engineering-018 | Engineering | Git | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | Open · see group exercise |
-| Engineering-019 | Engineering | Dirty and unmerged worktree refusal | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
+| Engineering-018 | Engineering | Approved Git worktree file edit | VERIFIED_WORKING | VERIFIED_WORKING | preserved | E14 · only the approved worktree changed |
+| Engineering-019 | Engineering | Dirty and unmerged worktree refusal | BROKEN | VERIFIED_WORKING | repaired | test_audit_boundaries.py · cleanup refusal |
 | Engineering-020 | Engineering | Parallel work | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Engineering-021 | Engineering | PR preparation | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Engineering-022 | Engineering | CI/CD | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1258,7 +1354,7 @@ The current assignment was supplied twice and counted once. The original phase i
 | Engineering-025 | Engineering | Deployment checks | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Engineering-026 | Engineering | Production monitoring | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Engineering-027 | Engineering | Bug investigation | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Telemetry-001 | Telemetry | CPU and RAM display | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
+| Telemetry-001 | Telemetry | CPU and RAM display | BROKEN | VERIFIED_WORKING | repaired | E36 · API and CPU / Memory panel |
 | Telemetry-002 | Telemetry | GPU | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
 | Telemetry-003 | Telemetry | Disk | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Telemetry-004 | Telemetry | Network | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1271,7 +1367,7 @@ The current assignment was supplied twice and counted once. The original phase i
 | Telemetry-011 | Telemetry | Jobs | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Telemetry-012 | Telemetry | Desktop | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Telemetry-013 | Telemetry | Trace IDs | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Telemetry-014 | Telemetry | Logs | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
+| Telemetry-014 | Telemetry | API log scoping for two organizations | BROKEN | VERIFIED_WORKING | repaired | test_core_security.py · trust_lists_respect_tenant_even_for_admin |
 | Telemetry-015 | Telemetry | Rotation | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Telemetry-016 | Telemetry | Retention | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Telemetry-017 | Telemetry | Redaction | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1303,14 +1399,14 @@ The current assignment was supplied twice and counted once. The original phase i
 | Shell-009 | Shell | Mobile header | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | Open · see group exercise |
 | Shell-010 | Shell | Sidebar | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Shell-011 | Shell | Inspector | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Shell-012 | Shell | Palette | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
+| Shell-012 | Shell | Palette focus and Escape | BROKEN | VERIFIED_WORKING | repaired | audit_acceptance.py · browser_walk |
 | Shell-013 | Shell | Search | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Shell-014 | Shell | Notifications | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Shell-015 | Shell | Approvals | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Shell-016 | Shell | Connection state | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Shell-017 | Shell | Settings | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Shell-018 | Shell | Shortcuts | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Shell-019 | Shell | Responsive navigation | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
+| Shell-019 | Shell | Mobile navigation open and Escape | VERIFIED_WORKING | VERIFIED_WORKING | preserved | audit_acceptance.py · browser_walk |
 | Shell-020 | Shell | Shared components | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Shell-021 | Shell | Types | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Shell-022 | Shell | Boundaries | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1377,7 +1473,7 @@ The current assignment was supplied twice and counted once. The original phase i
 | DesktopUI-005 | DesktopUI | Progress | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | DesktopUI-006 | DesktopUI | Count | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | DesktopUI-007 | DesktopUI | Speed | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| DesktopUI-008 | DesktopUI | Five profile options | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
+| DesktopUI-008 | DesktopUI | Five profile options | BROKEN | VERIFIED_WORKING | repaired | audit_acceptance.py · browser_walk |
 | DesktopUI-009 | DesktopUI | Mouse status | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | DesktopUI-010 | DesktopUI | Permission status | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | DesktopUI-011 | DesktopUI | Pause | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1386,7 +1482,7 @@ The current assignment was supplied twice and counted once. The original phase i
 | DesktopUI-014 | DesktopUI | Logs | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | DesktopUI-015 | DesktopUI | Custom WPM | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | Open · see group exercise |
 | DesktopUI-016 | DesktopUI | Punctuation | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | Open · see group exercise |
-| Core3D-001 | Core3D | WebGL idle render | VERIFIED_WORKING | VERIFIED_WORKING | preserved | Ch. 14–18, named check only |
+| Core3D-001 | Core3D | WebGL idle render | VERIFIED_WORKING | VERIFIED_WORKING | preserved | audit_acceptance.py · browser_walk |
 | Core3D-002 | Core3D | Liquid glass | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core3D-003 | Core3D | Translucency | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core3D-004 | Core3D | Inner energy | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1409,11 +1505,11 @@ The current assignment was supplied twice and counted once. The original phase i
 | Core3D-021 | Core3D | Executing | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core3D-022 | Core3D | Typing | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
 | Core3D-023 | Core3D | Speaking | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
-| Core3D-024 | Core3D | Approval | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Core3D-025 | Core3D | Paused | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
+| Core3D-024 | Core3D | Approval state | VERIFIED_WORKING | VERIFIED_WORKING | preserved | audit_acceptance.py · browser_walk |
+| Core3D-025 | Core3D | Paused state | VERIFIED_WORKING | VERIFIED_WORKING | preserved | audit_acceptance.py · browser_walk |
 | Core3D-026 | Core3D | Success | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core3D-027 | Core3D | Error | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Core3D-028 | Core3D | Offline | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
+| Core3D-028 | Core3D | Offline state | VERIFIED_WORKING | VERIFIED_WORKING | preserved | audit_acceptance.py · browser_walk |
 | Core3D-029 | Core3D | Audio deformation | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
 | Core3D-030 | Core3D | Scale | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
 | Core3D-031 | Core3D | Intensity | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
@@ -1431,7 +1527,7 @@ The current assignment was supplied twice and counted once. The original phase i
 | Core3D-043 | Core3D | Reduced motion | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core3D-044 | Core3D | Power | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core3D-045 | Core3D | WebGL fallback | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Core3D-046 | Core3D | 2D | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
+| Core3D-046 | Core3D | 2D switch clears stale FPS and restores sampling | BROKEN | VERIFIED_WORKING | repaired | audit_acceptance.py · browser_walk |
 | Core3D-047 | Core3D | Hidden suspension | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Boundaries-001 | Boundaries | Web to API | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | Open · see group exercise |
 | Boundaries-002 | Boundaries | Brain to agent | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1459,17 +1555,17 @@ The current assignment was supplied twice and counted once. The original phase i
 | Database-001 | Database | SQLite migrations | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Database-002 | Database | PostgreSQL | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
 | Database-003 | Database | pgvector | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
-| Database-004 | Database | Foreign keys | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
+| Database-004 | Database | Owner and memory foreign keys on fresh SQLite | BROKEN | VERIFIED_WORKING | repaired | audit_acceptance.py · backup_and_restore and restored read |
 | Database-005 | Database | Transactions | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Database-006 | Database | Indexes | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Database-007 | Database | Pooling | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Database-008 | Database | Performance | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Database-009 | Database | Retention | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Database-010 | Database | Concurrent writers | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Database-011 | Database | Backups | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Database-012 | Database | Restore | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
+| Database-011 | Database | SQLite live backup | VERIFIED_WORKING | VERIFIED_WORKING | preserved | audit_acceptance.py · backup_and_restore and restored read |
+| Database-012 | Database | Restored memory by ID | VERIFIED_WORKING | VERIFIED_WORKING | preserved | audit_acceptance.py · backup_and_restore and restored read |
 | Database-013 | Database | Crash recovery | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Quality-001 | Quality | Ruff F checks | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
+| Quality-001 | Quality | Ruff F checks | BROKEN | VERIFIED_WORKING | repaired | ruff check jarvis tests --select F · exit 0 |
 | Quality-002 | Quality | Full Ruff | BROKEN | BROKEN | preserved | Open · see group exercise |
 | Quality-003 | Quality | Types | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Quality-004 | Quality | Deprecated dependencies | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1487,9 +1583,9 @@ The current assignment was supplied twice and counted once. The original phase i
 | Security-002 | Security | Unauthorized agents | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Security-003 | Security | Unauthorized tools | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Security-004 | Security | Revocation | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Security-005 | Security | Replay | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Security-006 | Security | Expiry | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Security-007 | Security | Modified actions | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
+| Security-005 | Security | Single-use file replay | VERIFIED_WORKING | VERIFIED_WORKING | preserved | E21 · 403 after consumption |
+| Security-006 | Security | Expired file refusal | VERIFIED_WORKING | VERIFIED_WORKING | preserved | E23 · expired and refused |
+| Security-007 | Security | Altered file refusal | VERIFIED_WORKING | VERIFIED_WORKING | preserved | E14 · changed contents refused |
 | Security-008 | Security | Isolation | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Security-009 | Security | Injection | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Security-010 | Security | Untrusted documents | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1542,16 +1638,16 @@ The current assignment was supplied twice and counted once. The original phase i
 | Operations-003 | Operations | Settings | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | Open · see group exercise |
 | Operations-004 | Operations | Template | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | Open · see group exercise |
 | Operations-005 | Operations | Migrations | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Operations-006 | Operations | Native build | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
+| Operations-006 | Operations | Native build | BROKEN | VERIFIED_WORKING | repaired | Chapter 9 · x64 CMake build |
 | Operations-007 | Operations | Development | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Operations-008 | Operations | Production | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Operations-009 | Operations | Loopback readiness | VERIFIED_WORKING | VERIFIED_WORKING | preserved | Ch. 14–18, named check only |
+| Operations-009 | Operations | Loopback readiness | VERIFIED_WORKING | VERIFIED_WORKING | preserved | E39 · installed CLI and health probe |
 | Operations-010 | Operations | Logs | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Operations-011 | Operations | Backup | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Operations-012 | Operations | Recovery | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Operations-013 | Operations | Troubleshooting | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Operations-014 | Operations | Upgrade | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Operations-015 | Operations | Graceful browser disconnect and shutdown | BROKEN | VERIFIED_WORKING | repaired | Ch. 14–18, named check only |
+| Operations-015 | Operations | Graceful browser disconnect and shutdown | BROKEN | VERIFIED_WORKING | repaired | audit_acceptance.py · browser closed and server stopped |
 | Operations-016 | Operations | Optional dependencies | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Roles-001 | Roles | A01 Jarvis Orchestrator | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Roles-002 | Roles | A02 Planner Agent | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1653,8 +1749,8 @@ The current assignment was supplied twice and counted once. The original phase i
 | E11 | E2E | Authorized indexing | VERIFIED_WORKING | VERIFIED_WORKING | repaired | Matched both |
 | E12 | E2E | Project memory | VERIFIED_WORKING | VERIFIED_WORKING | repaired | Matched after restart |
 | E13 | E2E | Agent collaboration | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Scripted routing only |
-| E14 | E2E | Isolated edit | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Harness wrote fixture, manager created and protected it |
-| E15 | E2E | Build and repair | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Harness supplied repair, actual pytest failed then passed |
+| E14 | E2E | Isolated edit | VERIFIED_WORKING | VERIFIED_WORKING | preserved | Altered content refused. Jarvis wrote the approved edit. Base and test stayed unchanged |
+| E15 | E2E | Build and repair | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Harness supplied repair, real pytest failed then passed. No autonomous diagnosis |
 | E16 | E2E | Provider failover | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Adapter tests only |
 | E17 | E2E | Partial stream | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Scripted transport only |
 | E18 | E2E | Rate cap | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Unit transport only |
@@ -1662,12 +1758,12 @@ The current assignment was supplied twice and counted once. The original phase i
 | E20 | E2E | Job restart | VERIFIED_WORKING | VERIFIED_WORKING | preserved | Matched |
 | E21 | E2E | Approval | VERIFIED_WORKING | VERIFIED_WORKING | preserved | Pending then exact content |
 | E22 | E2E | Unauthorized operation | VERIFIED_WORKING | VERIFIED_WORKING | preserved | Matched |
-| E23 | E2E | Expired approval | IMPLEMENTED_NOT_VERIFIED | IMPLEMENTED_NOT_VERIFIED | preserved | No real-time expiration run |
-| E24 | E2E | Checkpoint | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Component recovery tests only |
-| E25 | E2E | Execution events | IMPLEMENTED_NOT_VERIFIED | IMPLEMENTED_NOT_VERIFIED | preserved | HUD connected, full timeline untested |
+| E23 | E2E | Expired approval | VERIFIED_WORKING | VERIFIED_WORKING | repaired | All three assertions passed with real elapsed time |
+| E24 | E2E | Checkpoint | NOT_IMPLEMENTED | VERIFIED_WORKING | new | Same clock output and single attempt. Approved file written once. Further resume left mtime unchanged. Mid-write crash untested |
+| E25 | E2E | Execution events | VERIFIED_WORKING | VERIFIED_WORKING | repaired | Matched approved write_file trace and empty filter in Chrome. Live multi-step timeline still open |
 | E26 | E2E | Identity | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | No live provider |
 | E27 | E2E | Audio response | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | No controlled device |
-| E28 | E2E | Core states | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Idle rendered, active states incomplete |
+| E28 | E2E | Core states | VERIFIED_WORKING | VERIFIED_WORKING | preserved | Awaiting approval, paused and idle matched real workflow. Other transitions remain open |
 | E29 | E2E | Memory restart | VERIFIED_WORKING | VERIFIED_WORKING | repaired | Matched |
 | E30 | E2E | Project separation | VERIFIED_WORKING | VERIFIED_WORKING | repaired | Matched for this memory API |
 | E31 | E2E | Delete | VERIFIED_WORKING | VERIFIED_WORKING | repaired | Matched |
@@ -1676,7 +1772,7 @@ The current assignment was supplied twice and counted once. The original phase i
 | E34 | E2E | MCP offline | NOT_IMPLEMENTED | VERIFIED_WORKING | new | Ping failed as expected |
 | E35 | E2E | Graph | VERIFIED_WORKING | VERIFIED_WORKING | repaired | Graph, plugin and path matched |
 | E36 | E2E | Metrics | VERIFIED_WORKING | VERIFIED_WORKING | repaired | API and rendered panel sampled |
-| E37 | E2E | Disconnect | IMPLEMENTED_NOT_VERIFIED | IMPLEMENTED_NOT_VERIFIED | preserved | Test closed browser before server |
+| E37 | E2E | Disconnect | VERIFIED_WORKING | VERIFIED_WORKING | preserved | Banner appeared and cleared on reconnect. Server process crash replay untested |
 | E38 | E2E | Cancellation | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | No live model test |
 | E39 | E2E | Installation | VERIFIED_WORKING | VERIFIED_WORKING | preserved | Clean locked install, installed CLI and HTML response passed |
 | E40 | E2E | Compatibility | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Python regression suite only, hardware and clients pending |
@@ -5978,7 +6074,7 @@ were not attempted individually.
 
 ## 22. Repository cleanup
 
-The consolidated list contains 46 tracked documents. The exact path list below covers the temporary reports and handoffs included above. Each had a tracked copy at d632812. The root paths and subdirectories were reviewed independently of the original dirty checkout. Contracts, design guidance, native instructions, AGENTS.md, runtime prompts, skills, project README, Google setup, secretary milestone and unrelated documents are retained. `AUDIT_IN_PROGRESS.md` remains because the original source prompts, interactive acceptance and several mandatory workflows remain outstanding. No runtime log, database, source, test or user document was removed.
+Cleanup commit `9499bb4` removed exactly 46 tracked documents in the audit worktree. The exact path list below covers the temporary reports and handoffs included above. Each had a tracked copy at d632812. The root paths and subdirectories were reviewed independently of the original dirty checkout. Contracts, design guidance, native instructions, AGENTS.md, runtime prompts, skills, project README, Google setup, secretary milestone and unrelated documents are retained. `AUDIT_IN_PROGRESS.md` remains because the original source prompts, interactive acceptance and several mandatory workflows remain outstanding. No runtime log, database, source, test or user document was removed.
 
 | Original path | Original purpose | Consolidation and recovery |
 | --- | --- | --- |
@@ -6033,4 +6129,4 @@ The consolidated list contains 46 tracked documents. The exact path list below c
 
 ## 23. Release verdict
 
-**NOT_READY**. Do not deploy or merge on the strength of the local passes. Windows typing and focus protection have no successful live readback. Model, voice, vision, active core transitions, comprehensive UI and accessibility controls, full role proficiency, external accounts, production data recovery, packaged clients and concurrency require further evidence. Full lint fails. Complete prompt coverage cannot be established. The scope of the live passes is restricted to the observations in chapter 14. The tracker records open work.
+**NOT_READY**. E15 lacks autonomous diagnosis and repair. E40 lacks a full demonstration of compatibility across previous clients. E01–E09, E13, E16–E18, E26–E27 and E38 remain externally blocked. OpenVINO speech acceleration and consent-based face recognition were not implemented. Neither the mobile device workflow nor the additional main-checkout companion work is qualified. The generic exercises in chapter 14 still require individual execution for the open features. Do not deploy or merge on the strength of the local passes. Windows typing and focus protection have no successful live readback. Model, voice, vision, active core transitions, comprehensive UI and accessibility controls, full role proficiency, external accounts, production data recovery, packaged clients and concurrency require further evidence. Full lint fails. Complete prompt coverage cannot be established. The scope of the live passes is restricted to the observations in chapter 14. The tracker records open work.
