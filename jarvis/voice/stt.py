@@ -102,6 +102,7 @@ def _detect_container_and_prepare(audio_bytes: bytes, filename: str) -> tuple[by
     # If filename already has a known extension and we didn't match raw PCM, check if it's raw PCM
     # Raw PCM from AudioRecorder has no header; wrap it in a WAV container for cloud STT APIs
     from jarvis.voice.audio import pcm_to_wav
+
     wav_bytes = pcm_to_wav(audio_bytes)
     return wav_bytes, "audio.wav", "audio/wav"
 
@@ -119,7 +120,9 @@ class SpeechToText:
         self._settings = get_settings()
         api_keys = []
         if self._settings.elevenlabs.api_keys:
-            api_keys.extend([k.strip() for k in self._settings.elevenlabs.api_keys.split(",") if k.strip()])
+            api_keys.extend(
+                [k.strip() for k in self._settings.elevenlabs.api_keys.split(",") if k.strip()]
+            )
 
         for key in [
             self._settings.elevenlabs.api_key_1,
@@ -130,14 +133,13 @@ class SpeechToText:
             if key and key.strip():
                 api_keys.append(key.strip())
 
-        self._elevenlabs_rotator = APIKeyRotator(
-            api_keys,
-            self._settings.elevenlabs.api_key
-        )
+        self._elevenlabs_rotator = APIKeyRotator(api_keys, self._settings.elevenlabs.api_key)
 
         groq_keys = []
         if self._settings.groq.api_keys:
-            groq_keys.extend([k.strip() for k in self._settings.groq.api_keys.split(",") if k.strip()])
+            groq_keys.extend(
+                [k.strip() for k in self._settings.groq.api_keys.split(",") if k.strip()]
+            )
         if self._settings.groq.api_key:
             groq_keys.append(self._settings.groq.api_key.strip())
         env_groq = os.environ.get("GROQ_API_KEYS", "") or os.environ.get("GROQ_API_KEY", "")
@@ -149,15 +151,23 @@ class SpeechToText:
 
     def _get_speech_config(self, language: str | None = None) -> Any:
         import azure.cognitiveservices.speech as speechsdk
+
         speech_key = os.environ.get("AZURE_SPEECH_KEY") or (
             self._settings.azure_speech.key if hasattr(self._settings, "azure_speech") else ""
         )
         service_region = os.environ.get("AZURE_SPEECH_REGION") or (
-            self._settings.azure_speech.region if hasattr(self._settings, "azure_speech") else "centralindia"
+            self._settings.azure_speech.region
+            if hasattr(self._settings, "azure_speech")
+            else "centralindia"
         )
         if not speech_key or not service_region:
-            logger.error("stt.azure_missing_credentials", msg="AZURE_SPEECH_KEY or AZURE_SPEECH_REGION not set")
-            raise ValueError("Missing Azure Speech credentials (AZURE_SPEECH_KEY, AZURE_SPEECH_REGION)")
+            logger.error(
+                "stt.azure_missing_credentials",
+                msg="AZURE_SPEECH_KEY or AZURE_SPEECH_REGION not set",
+            )
+            raise ValueError(
+                "Missing Azure Speech credentials (AZURE_SPEECH_KEY, AZURE_SPEECH_REGION)"
+            )
 
         speech_config = speechsdk.SpeechConfig(subscription=speech_key, region=service_region)
         if language:
@@ -172,12 +182,15 @@ class SpeechToText:
         """Transcribe audio bytes using Azure STT."""
         try:
             import azure.cognitiveservices.speech as speechsdk
+
             speech_config = self._get_speech_config(language)
 
             # Note: Azure expects a specific audio format, typically 16kHz 16-bit mono.
             push_stream = speechsdk.audio.PushAudioInputStream()
             audio_config = speechsdk.audio.AudioConfig(stream=push_stream)
-            speech_recognizer = speechsdk.SpeechRecognizer(speech_config=speech_config, audio_config=audio_config)
+            speech_recognizer = speechsdk.SpeechRecognizer(
+                speech_config=speech_config, audio_config=audio_config
+            )
 
             push_stream.write(audio_bytes)
             push_stream.close()
@@ -197,7 +210,6 @@ class SpeechToText:
             logger.error("stt.azure_error", error_type=type(e).__name__)
             raise
 
-
     async def _transcribe_groq(
         self,
         audio_bytes: bytes,
@@ -206,10 +218,10 @@ class SpeechToText:
     ) -> str:
         """Transcribe audio bytes using Groq Whisper API (whisper-large-v3-turbo)."""
         url = "https://api.groq.com/openai/v1/audio/transcriptions"
-        prepared_bytes, resolved_filename, mime_type = _detect_container_and_prepare(audio_bytes, filename)
-        files = {
-            "file": (resolved_filename, prepared_bytes, mime_type)
-        }
+        prepared_bytes, resolved_filename, mime_type = _detect_container_and_prepare(
+            audio_bytes, filename
+        )
+        files = {"file": (resolved_filename, prepared_bytes, mime_type)}
         data: dict[str, Any] = {
             "model": "whisper-large-v3-turbo",
             "response_format": "verbose_json",
@@ -231,7 +243,9 @@ class SpeechToText:
                     resp.raise_for_status()
                     result = resp.json()
                     raw_text = result.get("text", "").strip()
-                    segments = result.get("segments") if isinstance(result.get("segments"), list) else None
+                    segments = (
+                        result.get("segments") if isinstance(result.get("segments"), list) else None
+                    )
                     return _clean_whisper_output(raw_text, segments)
             except httpx.HTTPStatusError as e:
                 logger.warning("stt.groq_key_error", status=e.response.status_code)
@@ -248,30 +262,28 @@ class SpeechToText:
                 raise
         return ""
 
-    async def _transcribe_elevenlabs(self, audio_bytes: bytes, language: str | None = None, filename: str = "audio.wav") -> str:
+    async def _transcribe_elevenlabs(
+        self, audio_bytes: bytes, language: str | None = None, filename: str = "audio.wav"
+    ) -> str:
         """Transcribe audio bytes using ElevenLabs STT."""
         url = f"{self._settings.elevenlabs.base_url.rstrip('/')}/v1/speech-to-text"
 
-        prepared_bytes, resolved_filename, mime_type = _detect_container_and_prepare(audio_bytes, filename)
-        files = {
-            "file": (resolved_filename, prepared_bytes, mime_type)
-        }
+        prepared_bytes, resolved_filename, mime_type = _detect_container_and_prepare(
+            audio_bytes, filename
+        )
+        files = {"file": (resolved_filename, prepared_bytes, mime_type)}
 
-        data = {
-            "model_id": "scribe_v1"
-        }
+        data = {"model_id": "scribe_v1"}
 
         if language:
-            data["language_code"] = language.split('-')[0]
+            data["language_code"] = language.split("-")[0]
 
         for attempt in range(self._settings.elevenlabs.max_retries):
             api_key = self._elevenlabs_rotator.get_key()
             if not api_key:
                 raise ValueError("ElevenLabs API key not configured.")
 
-            headers = {
-                "xi-api-key": api_key
-            }
+            headers = {"xi-api-key": api_key}
 
             try:
                 async with httpx.AsyncClient(timeout=self._settings.elevenlabs.timeout) as client:
@@ -280,8 +292,13 @@ class SpeechToText:
                     result = response.json()
                     return _clean_whisper_output(result.get("text", ""))
             except httpx.HTTPStatusError as e:
-                if e.response.status_code == 401 and attempt < self._settings.elevenlabs.max_retries - 1:
-                    logger.debug("stt.elevenlabs.rotator", status=e.response.status_code, msg="Rotating key")
+                if (
+                    e.response.status_code == 401
+                    and attempt < self._settings.elevenlabs.max_retries - 1
+                ):
+                    logger.debug(
+                        "stt.elevenlabs.rotator", status=e.response.status_code, msg="Rotating key"
+                    )
                     self._elevenlabs_rotator.rotate()
                     continue
 
@@ -297,28 +314,30 @@ class SpeechToText:
         filename: str = "audio.webm",
     ) -> str:
         """Transcribe audio bytes using configured STT provider with multi-tier fallback."""
+        self.last_backend = None
+        self.audio_sent_to_cloud = False
         if not audio_bytes or len(audio_bytes) < 200:
             return ""
 
         preferred = self._settings.stt_provider or "groq"
-        self.last_backend = None
-        self.audio_sent_to_cloud = False
         providers = [preferred]
-        for p in ["offline", "groq", "azure", "elevenlabs"]:
-            if p not in providers:
-                providers.append(p)
+        if preferred in {"groq", "azure", "elevenlabs"}:
+            for p in ["offline", "groq", "azure", "elevenlabs"]:
+                if p not in providers:
+                    providers.append(p)
 
         last_error = None
         for provider in providers:
             try:
                 if provider in ("offline", "faster_whisper"):
                     self.last_backend = "faster_whisper"
-                    self.audio_sent_to_cloud = False
                     from jarvis.voice.offline import OfflineSpeechEngine
 
                     engine = OfflineSpeechEngine()
                     suffix = Path(filename or "audio.wav").suffix or ".wav"
-                    text = await engine.transcribe_bytes(audio_bytes, language=language, suffix=suffix)
+                    text = await engine.transcribe_bytes(
+                        audio_bytes, language=language, suffix=suffix
+                    )
                     if text and text.strip():
                         return _clean_whisper_output(text.strip())
                     continue
@@ -348,12 +367,14 @@ class SpeechToText:
                     text = await self._transcribe_elevenlabs(audio_bytes, language, filename)
                     return text.strip()
             except Exception as e:
-                logger.debug("stt.provider_fallback", provider=provider, error=str(e))
+                logger.debug(
+                    "stt.provider_fallback", provider=provider, error_type=type(e).__name__
+                )
                 last_error = e
                 continue
 
         if last_error:
-            logger.error("stt.all_providers_failed", error=str(last_error))
+            logger.error("stt.all_providers_failed", error_type=type(last_error).__name__)
         return ""
 
     async def transcribe_file(
@@ -366,7 +387,6 @@ class SpeechToText:
         with open(filepath, "rb") as f:
             audio_bytes = f.read()
         return await self.transcribe_bytes(audio_bytes, language, filename=filepath.name)
-
 
     async def transcribe_stream(
         self,

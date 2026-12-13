@@ -72,6 +72,12 @@ class TextToSpeech:
 
         self._elevenlabs_rotator = APIKeyRotator(api_keys, self._settings.elevenlabs.api_key)
 
+    @property
+    def output_suffix(self) -> str:
+        if self._settings.tts_provider in {"offline", "piper", "pyttsx3", "kokoro"}:
+            return ".wav"
+        return ".mp3"
+
     async def speak(self, text: str) -> None:
         """Speak the text, falling back to Edge-TTS."""
         if not text or not text.strip():
@@ -99,17 +105,16 @@ class TextToSpeech:
             self.last_status = "cancelled"
             raise
         except Exception as exc:
-            if self.last_backend in {"offline", "piper", "pyttsx3", "kokoro"}:
+            if self.last_backend not in {"azure", "edge_tts", "elevenlabs"}:
                 self.last_status = "failed"
                 logger.error("tts.offline_failed", error_type=type(exc).__name__)
                 return
-            logger.warning(
-                "tts.primary_failed_using_edge", error_type=type(exc).__name__
-            )
+            logger.warning("tts.primary_failed_using_edge", error_type=type(exc).__name__)
             try:
                 self.last_backend = "edge_tts"
                 self.text_sent_to_cloud = True
                 await self._speak_edge_tts(text)
+                self.last_status = "cancelled" if self._stop_requested else "completed"
             except Exception as fallback_exc:
                 self.last_status = "failed"
                 logger.error("tts.all_failed", error_type=type(fallback_exc).__name__)
@@ -136,8 +141,9 @@ class TextToSpeech:
         provider = self._settings.tts_provider
         self.last_backend = (
             provider
-            if provider in {"azure", "edge_tts", "elevenlabs", "offline", "piper", "pyttsx3", "kokoro"}
-            else "azure"
+            if provider
+            in {"azure", "edge_tts", "elevenlabs", "offline", "piper", "pyttsx3", "kokoro"}
+            else "unknown"
         )
         self.text_sent_to_cloud = self.last_backend in {"azure", "edge_tts", "elevenlabs"}
         if provider == "azure":
@@ -149,7 +155,7 @@ class TextToSpeech:
         elif provider in ("offline", "piper", "pyttsx3", "kokoro"):
             await self._speak_offline(text)
         else:
-            await self._speak_azure(text)
+            raise ValueError("Unknown speech provider")
 
     async def _speak_offline(self, text: str) -> None:
         from jarvis.voice.audio import AudioPlayer
@@ -158,7 +164,9 @@ class TextToSpeech:
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
             tmp_path = Path(tmp.name)
         try:
-            await OfflineSpeechEngine().synthesize_to_file(text, tmp_path)
+            engine = OfflineSpeechEngine()
+            await engine.synthesize_to_file(text, tmp_path, backend=self._settings.tts_provider)
+            self.last_backend = engine.last_backend
             if self._stop_requested:
                 return
             await AudioPlayer.play_file(
@@ -343,16 +351,19 @@ class TextToSpeech:
         text: str,
         output_path: str | Path,
     ) -> Path:
-        """Synthesize speech to an audio file (MP3) without playing, using multi-tier fallback."""
+        """Generate local WAV or provider audio. Local requests never leave this host."""
 
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
         preferred = self._settings.tts_provider or "azure"
+        self.last_backend = None
+        self.text_sent_to_cloud = False
         providers = [preferred]
-        for p in ["offline", "azure", "edge_tts", "elevenlabs"]:
-            if p not in providers:
-                providers.append(p)
+        if preferred in {"azure", "edge_tts", "elevenlabs"}:
+            for p in ["offline", "azure", "edge_tts", "elevenlabs"]:
+                if p not in providers:
+                    providers.append(p)
 
         last_error = None
         for provider in providers:
@@ -361,25 +372,36 @@ class TextToSpeech:
                     from jarvis.voice.offline import OfflineSpeechEngine
 
                     engine = OfflineSpeechEngine()
-                    return await engine.synthesize_to_file(text, output_path)
+                    self.last_backend = provider
+                    path = await engine.synthesize_to_file(text, output_path, backend=provider)
+                    self.last_backend = engine.last_backend
+                    return path
                 has_azure = bool(
                     os.environ.get("AZURE_SPEECH_KEY")
                     or (hasattr(self._settings, "azure_speech") and self._settings.azure_speech.key)
                 )
                 if provider == "azure" and has_azure:
+                    self.last_backend = "azure"
+                    self.text_sent_to_cloud = True
                     return await self._synthesize_azure_to_file(text, output_path)
                 elif provider == "edge_tts":
+                    self.last_backend = "edge_tts"
+                    self.text_sent_to_cloud = True
                     return await self._synthesize_edge_tts_to_file(text, output_path)
                 elif provider == "elevenlabs" and self._elevenlabs_rotator.keys:
+                    self.last_backend = "elevenlabs"
+                    self.text_sent_to_cloud = True
                     return await self._synthesize_elevenlabs_to_file(text, output_path)
             except Exception as exc:
-                logger.warning("tts.provider_failed", provider=provider, error=str(exc))
+                logger.warning(
+                    "tts.provider_failed", provider=provider, error_type=type(exc).__name__
+                )
                 last_error = exc
                 continue
 
         if last_error:
             raise last_error
-        return output_path
+        raise RuntimeError("Speech synthesis backend is unavailable")
 
     async def _synthesize_elevenlabs_to_file(self, text: str, output_path: Path) -> Path:
         """Synthesize using ElevenLabs."""

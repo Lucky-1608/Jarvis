@@ -13,11 +13,18 @@ import base64
 import tempfile
 from pathlib import Path
 
+import structlog
 from fastapi import APIRouter, Depends, File, UploadFile, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
-from jarvis.server.auth import AuthPrincipal, authenticate_websocket, get_current_principal
+from jarvis.server.auth import (
+    AuthPrincipal,
+    authenticate_websocket,
+    credential_active,
+    get_current_principal,
+)
 
+logger = structlog.get_logger(__name__)
 router = APIRouter()
 
 
@@ -75,13 +82,21 @@ async def transcribe_audio(
         Path(tmp_path).unlink(missing_ok=True)
 
 
+def _audio_format(data: bytes) -> str:
+    if data.startswith(b"RIFF") and data[8:12] == b"WAVE" and len(data) > 44:
+        return "wav"
+    if data.startswith(b"ID3") or (len(data) > 2 and data[0] == 255 and data[1] & 224 == 224):
+        return "mp3"
+    raise ValueError("Invalid synthesized audio")
+
+
 @router.post("/voice/speak")
 async def speak_text(
     request: SpeakRequest,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     """
-    Synthesize text to speech and return the audio as base64 MP3.
+    Synthesize text to speech and return base64 audio with its actual format.
     """
     from jarvis.voice.tts import TextToSpeech
 
@@ -91,7 +106,7 @@ async def speak_text(
         organization_id=principal.organization_id,
     )
 
-    with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tmp:
+    with tempfile.NamedTemporaryFile(suffix=tts.output_suffix, delete=False) as tmp:
         tmp_path = tmp.name
 
     try:
@@ -104,12 +119,15 @@ async def speak_text(
 
         return {
             "audio_base64": audio_b64,
-            "format": "mp3",
+            "format": _audio_format(audio_bytes),
+            "backend": tts.last_backend,
+            "text_sent_to_cloud": tts.text_sent_to_cloud,
             "voice": request.voice,
             "size_bytes": len(audio_bytes),
             "text_fallback": False,
         }
     except Exception as exc:
+        logger.warning("voice.synthesis_failed", error_type=type(exc).__name__)
         return {
             "audio_base64": None,
             "format": "text",
@@ -117,7 +135,9 @@ async def speak_text(
             "size_bytes": 0,
             "text_fallback": True,
             "text": request.text,
-            "fallback_reason": f"TTS synthesis unavailable: {exc}",
+            "fallback_reason": "TTS synthesis unavailable",
+            "backend": tts.last_backend,
+            "text_sent_to_cloud": tts.text_sent_to_cloud,
         }
     finally:
         Path(tmp_path).unlink(missing_ok=True)
@@ -235,11 +255,7 @@ async def transcribe_stream(ws: WebSocket):
     await ws.accept()
     import json
 
-    import structlog
-
     from jarvis.voice.stt import SpeechToText
-
-    logger = structlog.get_logger(__name__)
 
     stt = SpeechToText(model_size="base")
 
@@ -250,6 +266,9 @@ async def transcribe_stream(ws: WebSocket):
             if message.get("type") == "websocket.disconnect":
                 break
 
+            if not await credential_active(ws.state.principal, ws.url.path):
+                await ws.close(code=1008, reason="Session revoked")
+                return
             audio_bytes = message.get("bytes")
             text_data = message.get("text")
 
@@ -317,11 +336,9 @@ async def tts_stream(ws: WebSocket):
     if not await authenticate_websocket(ws):
         return
     await ws.accept()
-    import structlog
 
     from jarvis.voice.tts import TextToSpeech
 
-    logger = structlog.get_logger(__name__)
     tts = TextToSpeech(
         voice="en-US-GuyNeural",
         user_id=ws.state.principal.user_id,
@@ -331,6 +348,9 @@ async def tts_stream(ws: WebSocket):
     try:
         while True:
             data = await ws.receive_json()
+            if not await credential_active(ws.state.principal, ws.url.path):
+                await ws.close(code=1008, reason="Session revoked")
+                return
             text = data.get("text", "")
             from jarvis.server.limits import MAX_TTS_CHARACTERS
 
@@ -343,7 +363,7 @@ async def tts_stream(ws: WebSocket):
             if not text:
                 continue
 
-            with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tmp:
+            with tempfile.NamedTemporaryFile(suffix=tts.output_suffix, delete=False) as tmp:
                 tmp_path = tmp.name
 
             try:
@@ -355,7 +375,15 @@ async def tts_stream(ws: WebSocket):
                     audio_bytes = f.read()
 
                 audio_b64 = base64.b64encode(audio_bytes).decode("utf-8")
-                await ws.send_json({"audio_base64": audio_b64, "text": text})
+                await ws.send_json(
+                    {
+                        "audio_base64": audio_b64,
+                        "text": text,
+                        "format": _audio_format(audio_bytes),
+                        "backend": tts.last_backend,
+                        "text_sent_to_cloud": tts.text_sent_to_cloud,
+                    }
+                )
             except WebSocketDisconnect:
                 raise
             except RuntimeError as e:

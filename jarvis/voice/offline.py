@@ -16,9 +16,12 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
+import wave
 from pathlib import Path
 from typing import Any
 
@@ -43,9 +46,14 @@ def get_offline_speech_capabilities() -> dict[str, Any]:
     """Return honest runtime availability of offline STT, TTS, and wake-word backends."""
     has_faster_whisper = _module_available("faster_whisper")
     has_openvino = _module_available("openvino")
-    has_kokoro = _module_available("kokoro") or _module_available("kokoro_onnx")
-    has_piper_py = _module_available("piper")
-    has_piper_bin = shutil.which("piper") is not None
+    has_kokoro = (
+        _module_available("kokoro_onnx")
+        and Path(os.getenv("KOKORO_MODEL_PATH", "")).is_file()
+        and Path(os.getenv("KOKORO_VOICES_PATH", "")).is_file()
+    )
+    has_piper_bin = bool(
+        shutil.which("piper") and Path(os.getenv("PIPER_MODEL_PATH", "")).is_file()
+    )
     has_pyttsx3 = _module_available("pyttsx3")
     has_openwakeword = _module_available("openwakeword")
     has_edge_tts = _module_available("edge_tts")
@@ -71,10 +79,10 @@ def get_offline_speech_capabilities() -> dict[str, Any]:
             "text_fallback_supported": True,
         },
         "tts": {
-            "offline_available": has_kokoro or has_piper_py or has_piper_bin or has_pyttsx3,
+            "offline_available": has_kokoro or has_piper_bin or has_pyttsx3,
             "backends": {
                 "kokoro": has_kokoro,
-                "piper": has_piper_py or has_piper_bin,
+                "piper": has_piper_bin,
                 "pyttsx3": has_pyttsx3,
                 "edge_tts": has_edge_tts,
                 "azure_speech": has_azure_speech,
@@ -105,6 +113,7 @@ class OfflineSpeechEngine:
         self.compute_type = compute_type
         self.cpu_threads = cpu_threads
         self._whisper_model: Any = None
+        self.last_backend: str | None = None
 
     def _load_whisper(self) -> Any:
         if self._whisper_model is not None:
@@ -121,6 +130,7 @@ class OfflineSpeechEngine:
             device="cpu",
             compute_type=self.compute_type,
             cpu_threads=self.cpu_threads,
+            local_files_only=True,
         )
         return self._whisper_model
 
@@ -159,13 +169,44 @@ class OfflineSpeechEngine:
         text: str,
         output_path: Path,
         piper_model_path: str | None = None,
+        *,
+        backend: str = "offline",
     ) -> Path:
         """Synthesize speech locally using Piper or pyttsx3."""
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
-        piper_bin = shutil.which("piper")
+        self.last_backend = backend
+        if backend == "kokoro":
+            model = Path(os.getenv("KOKORO_MODEL_PATH", ""))
+            voices = Path(os.getenv("KOKORO_VOICES_PATH", ""))
+            if not model.is_file() or not voices.is_file() or not _module_available("kokoro_onnx"):
+                raise RuntimeError("Kokoro ONNX requires a local model and voices file")
+
+            def synthesize_kokoro() -> Path:
+                import numpy as np
+                from kokoro_onnx import Kokoro
+
+                samples, rate = Kokoro(str(model), str(voices)).create(
+                    text,
+                    voice=os.getenv("KOKORO_VOICE") or "af_sarah",
+                    speed=1.0,
+                    lang="en-us",
+                )
+                if not len(samples) or not np.isfinite(samples).all():
+                    raise RuntimeError("Kokoro returned no valid audio")
+                with wave.open(str(output_path), "wb") as stream:
+                    stream.setparams((1, 2, int(rate), 0, "NONE", "not compressed"))
+                    stream.writeframes((np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes())
+                return output_path
+
+            return await asyncio.to_thread(synthesize_kokoro)
+
+        piper_model_path = piper_model_path or os.getenv("PIPER_MODEL_PATH")
+        piper_bin = shutil.which("piper") if backend in {"offline", "piper"} else None
         if piper_bin and piper_model_path and Path(piper_model_path).is_file():
+            self.last_backend = "piper"
+
             def _run_piper() -> Path:
                 proc = subprocess.run(
                     [piper_bin, "--model", piper_model_path, "--output_file", str(output_path)],
@@ -174,7 +215,11 @@ class OfflineSpeechEngine:
                     timeout=30,
                     check=False,
                 )
-                if proc.returncode != 0 or not output_path.exists():
+                if (
+                    proc.returncode != 0
+                    or not output_path.is_file()
+                    or not output_path.stat().st_size
+                ):
                     raise RuntimeError(
                         f"Piper synthesis failed: {proc.stderr.decode('utf-8', errors='replace')[:200]}"
                     )
@@ -183,19 +228,29 @@ class OfflineSpeechEngine:
             loop = asyncio.get_running_loop()
             return await loop.run_in_executor(None, _run_piper)
 
-        if _module_available("pyttsx3"):
-            def _run_pyttsx3() -> Path:
-                import pyttsx3
+        if backend in {"offline", "pyttsx3"} and _module_available("pyttsx3"):
+            self.last_backend = "pyttsx3"
 
-                engine = pyttsx3.init()
-                engine.save_to_file(text, str(output_path))
-                engine.runAndWait()
-                if not output_path.exists():
-                    raise RuntimeError("pyttsx3 failed to create output audio file.")
-                return output_path
-
-            loop = asyncio.get_running_loop()
-            return await loop.run_in_executor(None, _run_pyttsx3)
+            # SAPI uses COM. A native driver failure must not terminate the server.
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-I",
+                str(Path(__file__).with_name("local_synthesis.py")),
+                str(output_path.resolve()),
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            try:
+                async with asyncio.timeout(30):
+                    await proc.communicate(text.encode("utf-8"))
+            finally:
+                if proc.returncode is None:
+                    proc.kill()
+                    await proc.wait()
+            if proc.returncode or not output_path.is_file() or output_path.stat().st_size <= 44:
+                raise RuntimeError("System speech driver did not return audio")
+            return output_path
 
         raise RuntimeError(
             "No offline TTS backend available. Install `piper-tts` or `pyttsx3`, "
