@@ -51,6 +51,11 @@ export function ChatPage() {
   const abortRef = useRef<AbortController | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
+  useEffect(() => () => {
+    abortRef.current?.abort();
+    wsRef.current?.close();
+  }, []);
+
   const sessions = useJarvisStore((s) => s.sessions);
   const activeSessionId = useJarvisStore((s) => s.activeSessionId);
   const messages = useJarvisStore((s) => s.messages);
@@ -168,7 +173,9 @@ export function ChatPage() {
   const sendMessage = async (overrideText?: string) => {
     const raw = (overrideText ?? input).trim();
     const staged = overrideText ? [] : attachments;
-    if (!raw && staged.length === 0) return;
+    if (streaming || (!raw && staged.length === 0)) return;
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
     setStreamError(null);
 
     const contextDirectives: string[] = [];
@@ -205,23 +212,34 @@ export function ChatPage() {
     try {
       const base = await getBaseUrl();
       const ticket = await getWebSocketTicket('/api/chat/stream');
+      if (ctrl.signal.aborted) return;
       if (ticket) {
         const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const host = base ? base.replace(/^http/, 'ws') : `${wsProto}//${window.location.host}`;
         const ws = new WebSocket(`${host}/api/chat/stream?ticket=${encodeURIComponent(ticket)}`);
         wsRef.current = ws;
         let acc = '';
-        let wsFailed = false;
+        let dispatched = false;
+        let terminal = false;
 
         await new Promise<void>((resolve) => {
-          ws.onopen = () => ws.send(JSON.stringify({ message: composed }));
+          ws.onopen = () => {
+            if (ctrl.signal.aborted) {
+              ws.close();
+              resolve();
+              return;
+            }
+            ws.send(JSON.stringify({ message: composed }));
+            dispatched = true;
+          };
           ws.onmessage = (ev) => {
+            if (ctrl.signal.aborted || terminal) return;
             try {
               const payload = JSON.parse(ev.data);
               if (payload.error) {
-                wsFailed = true;
+                terminal = true;
                 setStreamError(payload.error);
-                updateLastJarvisMessage(`Request error: ${payload.error}`, { error: true });
+                if (!acc) updateLastJarvisMessage(`Request error: ${payload.error}`, { error: true });
                 setAIState('error');
                 ws.close();
                 resolve();
@@ -237,27 +255,32 @@ export function ChatPage() {
                 });
               }
               if (payload.done) {
+                terminal = true;
                 setAIState('success');
                 ws.close();
                 resolve();
               }
             } catch {
+              ws.close();
               resolve();
             }
           };
-          ws.onerror = () => resolve();
+          ws.onerror = () => { ws.close(); resolve(); };
           ws.onclose = () => resolve();
         });
-        wsRef.current = null;
-        if (acc || wsFailed) {
-          setStreaming(false);
+        if (wsRef.current === ws) wsRef.current = null;
+        if (ctrl.signal.aborted || terminal) return;
+        if (dispatched) {
+          const detail = 'Connection interrupted. Check the execution history before retrying.';
+          setStreamError(detail);
+          if (!acc) updateLastJarvisMessage(detail, { error: true });
+          setAIState('error');
           return;
         }
       }
 
-      // REST fallback (also returns full tool_results & latency_ms)
-      const ctrl = new AbortController();
-      abortRef.current = ctrl;
+      // HTTP is safe only before the WebSocket has dispatched the request.
+      if (ctrl.signal.aborted) return;
       const res = await apiFetch<{
         content: string;
         provider: string;
@@ -271,6 +294,7 @@ export function ChatPage() {
         body: JSON.stringify({ message: composed, channel: 'web' }),
       });
 
+      if (ctrl.signal.aborted) return;
       if (res.ok) {
         updateLastJarvisMessage(res.data.content, {
           provider: res.data.provider,
@@ -288,14 +312,17 @@ export function ChatPage() {
         setAIState('error');
       }
     } catch (err: any) {
-      if (err?.name !== 'AbortError') {
+      if (!ctrl.signal.aborted && err?.name !== 'AbortError') {
         const msg = err?.message || 'Connection interrupted during response generation.';
         setStreamError(msg);
         updateLastJarvisMessage(msg, { error: true });
         setAIState('error');
       }
     } finally {
-      setStreaming(false);
+      if (abortRef.current === ctrl) {
+        abortRef.current = null;
+        setStreaming(false);
+      }
     }
   };
 
