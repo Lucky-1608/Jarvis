@@ -45,15 +45,6 @@ export function getApiKey(): string {
   } catch {
     // ignore storage errors
   }
-  const envKey = (import.meta.env.VITE_JARVIS_SECRET_KEY as string | undefined)?.trim();
-  if (envKey) {
-    try {
-      localStorage.setItem(API_KEY_STORAGE, envKey);
-    } catch {
-      // ignore
-    }
-    return envKey;
-  }
   return '';
 }
 
@@ -160,7 +151,7 @@ export async function getBaseUrl(forceRefresh = false): Promise<string> {
   }
 
   let found: string | null = null;
-  for (const url of candidateUrls) {
+  for (const url of customUrl ? [customUrl] : candidateUrls) {
     try {
       const pingUrl = url ? `${url}/api/health` : '/api/health';
       const res = await fetch(pingUrl, { signal: AbortSignal.timeout(3500) });
@@ -173,6 +164,7 @@ export async function getBaseUrl(forceRefresh = false): Promise<string> {
     }
   }
 
+  if (found === null && customUrl) found = customUrl;
   if (found === null) {
     found = isTauri
       ? candidateUrls.find((u) => u.startsWith('https://')) || 'http://127.0.0.1:8000'
@@ -244,7 +236,7 @@ export async function apiFetch<T = any>(
   options: RequestInit = {},
   isRetry = false,
 ): Promise<ApiResult<T>> {
-  const base = await getBaseUrl(isRetry);
+  const base = await getBaseUrl();
   const url = `${base}${path}`;
 
   const headers: Record<string, string> = {
@@ -268,11 +260,13 @@ export async function apiFetch<T = any>(
     useJarvisStore.getState().setBackendConnected(true);
 
     if (!res.ok) {
-      if ((res.status === 401 || res.status === 403) && !isRetry && path !== '/api/auth/refresh') {
-        if (token && (await tryRefreshAccessToken(base))) {
+      const invalidSession = res.status === 401 ||
+        (res.status === 403 && res.headers.get('WWW-Authenticate') === 'Bearer');
+      if (invalidSession && path !== '/api/auth/refresh') {
+        if (!isRetry && token && (await tryRefreshAccessToken(base))) {
           return apiFetch<T>(path, options, true);
         }
-        if (res.status === 401) {
+        if (token || apiKey) {
           clearAuthSession();
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('jarvis:unauthorized'));
@@ -309,12 +303,14 @@ export async function apiFetch<T = any>(
     const data: T = await res.json();
     return { ok: true, data };
   } catch (err: any) {
-    if (!isRetry) {
-      return apiFetch(path, options, true);
+    const method = (options.method || 'GET').toUpperCase();
+    if (!isRetry && !options.signal?.aborted && ['GET', 'HEAD'].includes(method)) {
+      return apiFetch<T>(path, options, true);
     }
 
+    if (options.signal?.aborted) return { ok: false, status: 0, detail: 'Request cancelled' };
+    useJarvisStore.getState().setBackendConnected(false);
     const detail = err?.message || 'Backend unreachable';
-    useJarvisStore.getState().setAIState('error');
     useJarvisStore.getState().addLog({
       message: `Backend connection failed: ${detail}`,
       type: 'error',

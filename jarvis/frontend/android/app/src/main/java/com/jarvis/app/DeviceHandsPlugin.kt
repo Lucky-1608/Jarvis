@@ -420,74 +420,7 @@ class DeviceHandsPlugin : Plugin() {
 
     @PluginMethod
     fun installApk(call: PluginCall) {
-        val url = call.getString("url")
-        if (url.isNullOrBlank()) {
-            call.reject("Missing APK download URL")
-            return
-        }
-
-        // On Android 8.0+ verify if the user granted Unknown App Install permission
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            if (!context.packageManager.canRequestPackageInstalls()) {
-                try {
-                    val manageIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-                        data = Uri.parse("package:${context.packageName}")
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    context.startActivity(manageIntent)
-                } catch (e: Exception) {
-                    Log.w("DeviceHands", "Cannot open ACTION_MANAGE_UNKNOWN_APP_SOURCES", e)
-                }
-            }
-        }
-
-        Thread {
-            try {
-                val destFile = File(context.cacheDir, "jarvis-update.apk")
-                if (destFile.exists()) {
-                    destFile.delete()
-                }
-
-                val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-                connection.connectTimeout = 15000
-                connection.readTimeout = 45000
-                connection.instanceFollowRedirects = true
-                connection.connect()
-
-                if (connection.responseCode in 200..299) {
-                    connection.inputStream.use { input ->
-                        FileOutputStream(destFile).use { output ->
-                            input.copyTo(output)
-                        }
-                    }
-
-                    val apkUri = FileProvider.getUriForFile(
-                        context,
-                        "${context.packageName}.fileprovider",
-                        destFile
-                    )
-
-                    val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(apkUri, "application/vnd.android.package-archive")
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-
-                    context.startActivity(installIntent)
-
-                    val ret = JSObject().apply {
-                        put("success", true)
-                        put("message", "Installer opened")
-                    }
-                    call.resolve(ret)
-                } else {
-                    call.reject("Failed to download APK: HTTP ${connection.responseCode}")
-                }
-            } catch (e: Exception) {
-                Log.e("DeviceHands", "Error downloading/installing APK", e)
-                call.reject("Failed to install APK: ${e.message}")
-            }
-        }.start()
+        call.reject("Automatic APK installation requires trusted release signing")
     }
 
     @PluginMethod
@@ -495,7 +428,9 @@ class DeviceHandsPlugin : Plugin() {
         val url = call.getString("url") ?: ""
         if (url.isNotBlank()) {
             val prefs = context.getSharedPreferences("jarvis_prefs", Context.MODE_PRIVATE)
-            prefs.edit().putString("backend_url", url).apply()
+            val edit = prefs.edit()
+            if (prefs.getString("backend_url", null) != url) edit.remove("api_key")
+            edit.putString("backend_url", url).apply()
             JarvisBackgroundService.instance?.updateBackendUrl(url)
             val ret = JSObject().apply { put("success", true) }
             call.resolve(ret)
@@ -514,7 +449,10 @@ class DeviceHandsPlugin : Plugin() {
             val ret = JSObject().apply { put("success", true) }
             call.resolve(ret)
         } else {
-            call.reject("Missing api key")
+            context.getSharedPreferences("jarvis_prefs", Context.MODE_PRIVATE)
+                .edit().remove("api_key").apply()
+            JarvisBackgroundService.instance?.reconnect()
+            call.resolve()
         }
     }
 }

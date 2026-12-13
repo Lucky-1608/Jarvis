@@ -59,6 +59,7 @@ export class CompanionService {
       }
     }
 
+    if (this.intentionalDisconnect) return;
     const url = new URL(this.baseUrl);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     url.pathname = '/api/ws/companion';
@@ -102,7 +103,6 @@ export class CompanionService {
 
         const { action, task_id, params } = data;
 
-        console.log(`[Companion] Received action: ${action}`, params);
 
         if (!action || !task_id) return;
 

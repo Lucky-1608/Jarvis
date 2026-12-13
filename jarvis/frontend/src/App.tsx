@@ -129,7 +129,7 @@ function App() {
   }, []);
 
   useEffect(() => {
-    UpdateService.initialize();
+    return UpdateService.initialize();
   }, []);
 
   useEffect(() => {
@@ -147,12 +147,14 @@ function App() {
         if (!isMounted) return;
         const targetUrl = baseUrl || window.location.origin;
         const ticket = await getWebSocketTicket('/api/ws/companion');
+        if (!isMounted) return;
         companion = new CompanionService(targetUrl, ticket);
         companion.connect();
 
         if (Capacitor.isNativePlatform() && targetUrl) {
-          DeviceHands.setBackendUrl({ url: targetUrl }).catch(() => {});
-          DeviceHands.setBackendApiKey({ apiKey: getApiKey() }).catch(() => {});
+          void DeviceHands.setBackendUrl({ url: targetUrl })
+            .then(() => DeviceHands.setBackendApiKey({ apiKey: isMounted ? getApiKey() : '' }))
+            .catch(() => console.warn('Mobile companion configuration failed'));
         }
         document.addEventListener('visibilitychange', onVisibilityChange);
       });
@@ -207,11 +209,27 @@ function App() {
     }
   };
 
-  const handleApiKeySubmit = (e: React.FormEvent) => {
+  const handleApiKeySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (apiKeyInput.trim()) {
-      localStorage.setItem('JARVIS_API_KEY', apiKeyInput.trim());
+    const key = apiKeyInput.trim();
+    if (!key || authBusy) return;
+    setAuthError('');
+    setAuthBusy(true);
+    try {
+      const res = await api.get<{ auth_type: string }>('/api/auth/me', {
+        headers: { 'X-API-Key': key },
+      });
+      if (!res.ok || !res.data.auth_type) {
+        setAuthError(res.ok ? 'The server did not return a session.' : res.detail);
+        return;
+      }
+      localStorage.setItem('JARVIS_API_KEY', key);
+      setApiKeyInput('');
       setAuthed(true);
+    } catch {
+      setAuthError('Unable to store this session. Check browser storage permissions.');
+    } finally {
+      setAuthBusy(false);
     }
   };
 

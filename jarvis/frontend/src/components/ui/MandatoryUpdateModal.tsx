@@ -1,12 +1,10 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { AlertTriangle, ArrowRight, Download, RefreshCw, XCircle, ShieldAlert, Zap } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Download, RefreshCw, XCircle, ShieldAlert } from 'lucide-react';
 import { useUpdateStore } from '../../store/updateStore';
-import { UpdateService, getClientPlatform } from '../../services/UpdateService';
+import { UpdateService } from '../../services/UpdateService';
 
 export function MandatoryUpdateModal() {
-  const platform = getClientPlatform();
-  const fileExt = platform === 'android' ? '.apk' : platform === 'ios' ? '.ipa' : '.exe';
   const {
     updateAvailable,
     mandatory,
@@ -14,7 +12,6 @@ export function MandatoryUpdateModal() {
     latestVersion,
     title,
     releaseNotes,
-    downloadUrl,
     isUpdating,
     updateStatusText,
     isChecking,
@@ -26,17 +23,7 @@ export function MandatoryUpdateModal() {
   }
 
   const handleUpdate = () => {
-    UpdateService.startUpdateInstallation();
-  };
-
-  const handleInstantSync = () => {
-    UpdateService.syncLiveFrontend();
-  };
-
-  const handleManualDownload = () => {
-    if (downloadUrl) {
-      window.open(downloadUrl, '_blank');
-    }
+    void UpdateService.reviewRelease();
   };
 
   const handleRecheck = () => {
@@ -150,23 +137,6 @@ export function MandatoryUpdateModal() {
 
             <button
               type="button"
-              onClick={handleManualDownload}
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-4 py-2.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20 hover:text-cyan-200 transition-all cursor-pointer"
-            >
-              <Download className="h-4 w-4" /> Download {fileExt}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleInstantSync}
-              disabled={isUpdating}
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-emerald-500 to-cyan-500 px-5 py-2.5 text-xs font-semibold text-white shadow-[0_0_20px_rgba(16,185,129,0.4)] hover:brightness-110 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-60"
-            >
-              <Zap className="h-4 w-4 text-yellow-300 animate-pulse" /> Instant Sync (No Reinstall)
-            </button>
-
-            <button
-              type="button"
               onClick={handleUpdate}
               disabled={isUpdating}
               className="inline-flex items-center justify-center gap-2 rounded-lg bg-white/10 border border-white/10 px-4 py-2.5 text-xs font-medium text-zinc-300 hover:bg-white/15 hover:text-white transition-all cursor-pointer disabled:opacity-60"
@@ -177,7 +147,7 @@ export function MandatoryUpdateModal() {
                 </>
               ) : (
                 <>
-                  <Download className="h-4 w-4" /> Download Full Installer
+                  <Download className="h-4 w-4" /> Review release on GitHub
                 </>
               )}
             </button>

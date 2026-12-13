@@ -3,7 +3,7 @@
  *
  * Checks for mandatory/optional application updates on startup and periodically.
  * Shows native desktop notifications when updates are detected, and coordinates
- * mandatory update enforcement and installer execution.
+ * mandatory update notices and manual release review.
  */
 
 import { useUpdateStore } from '../store/updateStore';
@@ -124,7 +124,7 @@ function isVersionNewer(latest: string, current: string): boolean {
 }
 
 export class UpdateService {
-  private static checkIntervalId: any = null;
+  private static readonly releases = "https://github.com/Lucky-1608/Jarvis/releases/latest";
 
   /**
    * Run update check against backend or GitHub Releases.
@@ -213,7 +213,7 @@ export class UpdateService {
           latestVersion: data.latest_version || currentVersion,
           title: data.title || 'Jarvis OS Update Required',
           releaseNotes: data.release_notes || 'Frontend and core application updates.',
-          downloadUrl: data.download_url || 'https://github.com/Lucky-1608/Jarvis/releases/latest',
+          downloadUrl: this.releases,
           publishedAt: data.published_at || null,
           lastChecked: Date.now(),
         });
@@ -241,79 +241,15 @@ export class UpdateService {
     }
   }
 
-  /**
-   * Instantly switch / sync the live frontend from Azure without reinstalling anything.
-   */
-  static async syncLiveFrontend(): Promise<void> {
-    const store = useUpdateStore.getState();
-    store.setIsUpdating(true);
-    store.setUpdateStatusText('Synchronizing latest live frontend...');
-
+  static async reviewRelease(): Promise<void> {
     if (isTauriEnvironment()) {
-      try {
-        await invokeTauri('sync_latest_frontend');
-        store.setUpdateStatusText('Live frontend synchronized!');
-        setTimeout(() => {
-          store.reset();
-        }, 1200);
-        return;
-      } catch (err) {
-        console.warn('Tauri live sync error, falling back to window location:', err);
+      const opened = await invokeTauri('open_release_page');
+      if (opened === null) {
+        useUpdateStore.getState().setUpdateStatusText('Visit ' + this.releases);
       }
+      return;
     }
-
-    // Web / mobile / fallback:
-    window.location.href = 'https://jarvisos-gdhfgnc4gscqecav.centralindia-01.azurewebsites.net';
-  }
-
-  /**
-   * Start installer download and restart app.
-   */
-  static async startUpdateInstallation(): Promise<void> {
-    const store = useUpdateStore.getState();
-    const downloadUrl = store.downloadUrl || 'https://github.com/Lucky-1608/Jarvis/releases/latest';
-
-    store.setIsUpdating(true);
-    store.setUpdateStatusText('Downloading latest Jarvis installer and preparing update...');
-
-    // 1. Android Native In-App Self-Update
-    if (typeof window !== 'undefined' && Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
-      try {
-        store.setUpdateStatusText('Downloading APK update in background...');
-        await DeviceHands.installApk({ url: downloadUrl });
-        store.setUpdateStatusText('Launching Android Package Installer...');
-        setTimeout(() => {
-          store.setIsUpdating(false);
-          store.setUpdateStatusText(null);
-        }, 3500);
-        return;
-      } catch (err: any) {
-        console.error('[UpdateService] In-App APK install failed, falling back to browser download:', err);
-      }
-    }
-
-    // 2. Windows Native Tauri Self-Update
-    if (isTauriEnvironment()) {
-      try {
-        const result = await invokeTauri('install_update_and_restart', { downloadUrl });
-        store.setUpdateStatusText('Installer launched. Closing Jarvis to apply update...');
-        // Wait briefly for the detached installer process to spin up
-        setTimeout(() => {
-          invokeTauri('exit_app');
-        }, 2000);
-        return;
-      } catch (err: any) {
-        console.error('[UpdateService] Automatic installer launch failed, opening browser:', err);
-      }
-    }
-
-    // Web or fallback: open the download link
-    store.setUpdateStatusText('Opening download link...');
-    window.open(downloadUrl, '_blank');
-    setTimeout(() => {
-      store.setIsUpdating(false);
-      store.setUpdateStatusText(null);
-    }, 2500);
+    window.open(this.releases, '_blank', 'noopener,noreferrer');
   }
 
   /**
@@ -331,31 +267,18 @@ export class UpdateService {
    * Start auto-polling for updates on startup, visibility change, and interval.
    */
   static initialize() {
-    // 1. Initial check after 2 seconds
-    setTimeout(() => {
-      UpdateService.checkForUpdates(true);
-    }, 2000);
-
-    // 2. Poll every 10 minutes
-    if (this.checkIntervalId) {
-      clearInterval(this.checkIntervalId);
-    }
-    this.checkIntervalId = setInterval(() => {
-      UpdateService.checkForUpdates(true);
-    }, 10 * 60 * 1000);
-
-    // 3. Check whenever the window regains focus or visibility
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') {
-          const store = useUpdateStore.getState();
-          // Check if at least 2 minutes passed since last check
-          if (!store.lastChecked || Date.now() - store.lastChecked > 2 * 60 * 1000) {
-            UpdateService.checkForUpdates(true);
-          }
-        }
-      });
-    }
+    const check = () => void UpdateService.checkForUpdates(true);
+    const initial = setTimeout(check, 2000);
+    const poll = setInterval(check, 10 * 60 * 1000);
+    const onVisible = () => {
+      const { lastChecked } = useUpdateStore.getState();
+      if (!document.hidden && (!lastChecked || Date.now() - lastChecked > 120000)) check();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearTimeout(initial);
+      clearInterval(poll);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }
 }
-

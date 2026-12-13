@@ -18,7 +18,6 @@ def getProjectProperty = { String name, defaultValue ->
 
 // 1. Defaults
 def viteApiBaseUrl = "http://10.0.2.2:8000"
-def jarvisSecretKey = ""
 
 // 2. Read from root .env and frontend .env (frontend overrides root if both exist)
 def rootEnvFile = file("../../../../.env")
@@ -32,12 +31,6 @@ def envFile = file("../../.env")
             if (trimmed.startsWith("VITE_API_BASE_URL=")) {
                 viteApiBaseUrl = trimmed.substring("VITE_API_BASE_URL=".length()).replaceAll('^["\']|["\']$', '').trim()
             }
-            if (trimmed.startsWith("VITE_JARVIS_SECRET_KEY=")) {
-                jarvisSecretKey = trimmed.substring("VITE_JARVIS_SECRET_KEY=".length()).replaceAll('^["\']|["\']$', '').trim()
-            }
-            if (trimmed.startsWith("JARVIS_SECRET_KEY=")) {
-                jarvisSecretKey = trimmed.substring("JARVIS_SECRET_KEY=".length()).replaceAll('^["\']|["\']$', '').trim()
-            }
         }
     }
 }
@@ -48,15 +41,6 @@ if (System.getenv("VITE_API_BASE_URL")) {
 }
 if (project.hasProperty("viteApiBaseUrl")) {
     viteApiBaseUrl = project.property("viteApiBaseUrl").toString().trim()
-}
-
-if (System.getenv("JARVIS_SECRET_KEY")) {
-    jarvisSecretKey = System.getenv("JARVIS_SECRET_KEY").trim()
-} else if (System.getenv("VITE_JARVIS_SECRET_KEY")) {
-    jarvisSecretKey = System.getenv("VITE_JARVIS_SECRET_KEY").trim()
-}
-if (project.hasProperty("jarvisSecretKey")) {
-    jarvisSecretKey = project.property("jarvisSecretKey").toString().trim()
 }
 
 def compileSdkVer = getProjectProperty('compileSdkVersion', 35) as Integer
@@ -79,7 +63,6 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
         buildConfigField "String", "VITE_API_BASE_URL", "\"${viteApiBaseUrl.replace('\\', '\\\\').replace('"', '\\"')}\""
-        buildConfigField "String", "JARVIS_SECRET_KEY", "\"${jarvisSecretKey.replace('\\', '\\\\').replace('"', '\\"')}\""
     }
     buildTypes {
         release {

@@ -124,7 +124,7 @@ class JarvisBackgroundService : Service() {
             candidateBases.add(savedUrl)
         }
 
-        val envUrls = BuildConfig.VITE_API_BASE_URL
+        val envUrls = if (savedUrl.isNullOrBlank()) BuildConfig.VITE_API_BASE_URL else ""
         envUrls.split(",")
             .map { it.trim() }
             .filter { it.isNotBlank() }
@@ -174,8 +174,8 @@ class JarvisBackgroundService : Service() {
 
         val prefs = getSharedPreferences("jarvis_prefs", Context.MODE_PRIVATE)
         val requestBuilder = Request.Builder().url(url)
-        val apiKey = prefs.getString("api_key", null)?.takeIf { it.isNotBlank() } ?: BuildConfig.JARVIS_SECRET_KEY
-        if (apiKey.isNotBlank()) {
+        val apiKey = prefs.getString("api_key", null)?.takeIf { it.isNotBlank() } ?: ""
+        if (apiKey.isNotBlank() && !prefs.getString("backend_url", null).isNullOrBlank()) {
             requestBuilder.addHeader("X-API-Key", apiKey)
         }
         val request = requestBuilder.build()
@@ -196,7 +196,7 @@ class JarvisBackgroundService : Service() {
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
-                Log.d(TAG, "Received message from backend: $text")
+                Log.d(TAG, "Received companion event")
                 try {
                     val json = JSONObject(text)
                     handleBackendMessage(json)

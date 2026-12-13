@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { useJarvisStore } from '../store/jarvisStore';
-import { getBaseUrl, getApiKey, getWebSocketTicket } from '../lib/api';
+import { getBaseUrl, apiFetch, getWebSocketTicket } from '../lib/api';
 
 export interface UseVoiceRecorderOptions {
   onTranscription?: (text: string, isFinal?: boolean) => void;
@@ -208,14 +208,12 @@ export function useVoiceRecorder(
             if (audioBlob.size > 500) {
               const formData = new FormData();
               formData.append('file', audioBlob, `recording.${ext}`);
-              const base = await getBaseUrl();
-              const res = await fetch(`${base}/api/voice/transcribe`, {
+              const res = await apiFetch<{ text: string }>('/api/voice/transcribe', {
                 method: 'POST',
-                headers: { 'X-API-Key': getApiKey() },
                 body: formData,
               });
               if (res.ok) {
-                const data = await res.json();
+                const data = res.data;
                 const cleaned = cleanTranscriptionText(data?.text || '');
                 if (cleaned) {
                   finalText = cleaned;

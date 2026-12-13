@@ -550,10 +550,10 @@ export function SettingsPage() {
                 <div className="flex gap-2">
                   <ActionButton
                     variant="primary"
-                    onClick={() => UpdateService.startUpdateInstallation()}
+                    onClick={() => UpdateService.reviewRelease()}
                     disabled={updateStore.isUpdating}
                   >
-                    <Download size={13} /> Install Update
+                    <Download size={13} /> Review release on GitHub
                   </ActionButton>
                 </div>
               )}
