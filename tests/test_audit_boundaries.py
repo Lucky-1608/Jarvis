@@ -28,7 +28,9 @@ async def test_plugin_toggle_restricts_catalog_and_cached_calls(tmp_path, monkey
     assert "read_file" not in registry.list_names()
     assert "write_file" not in registry.get_compact_catalog()
     decision = await policy_engine.evaluate_tool_call(
-        principal=local_owner_principal(), tool=tool, validated_args={"file_path": "note.txt"},
+        principal=local_owner_principal(),
+        tool=tool,
+        validated_args={"file_path": "note.txt"},
         create_approval_if_needed=False,
     )
     assert decision.decision == "deny" and "disabled" in decision.reason
@@ -67,9 +69,21 @@ async def test_real_graph_extraction_and_reload(tmp_path, monkeypatch):
 def test_worktree_executes_and_protects_local_changes(tmp_path):
     def git(cwd, *args):
         subprocess.run(
-            ["git", "-c", "user.name=Acceptance", "-c", "user.email=test@example.invalid",
-             "-c", "commit.gpgSign=false", *args], cwd=cwd, check=True, capture_output=True,
+            [
+                "git",
+                "-c",
+                "user.name=Acceptance",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgSign=false",
+                *args,
+            ],
+            cwd=cwd,
+            check=True,
+            capture_output=True,
         )
+
     git(tmp_path, "init")
     git(tmp_path, "commit", "--allow-empty", "-m", "base")
     manager = WorktreeManager(tmp_path)
@@ -89,4 +103,3 @@ def test_worktree_executes_and_protects_local_changes(tmp_path):
     git(tree, "commit", "-m", "isolated")
     assert not manager.cleanup_worktree("example")
     assert target.exists()
-

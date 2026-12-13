@@ -1,4 +1,5 @@
 """Bounded code-only extraction worker. Never execute the indexed source files."""
+
 from __future__ import annotations
 
 import json
@@ -9,8 +10,24 @@ from pathlib import Path
 from jarvis.security.files import MAX_READ_BYTES, allowed_file_path
 
 EXTENSIONS = {
-    ".py", ".js", ".ts", ".tsx", ".jsx", ".rs", ".go", ".java", ".c", ".cpp", ".h",
-    ".cs", ".kt", ".swift", ".rb", ".php", ".vue", ".svelte",
+    ".py",
+    ".js",
+    ".ts",
+    ".tsx",
+    ".jsx",
+    ".rs",
+    ".go",
+    ".java",
+    ".c",
+    ".cpp",
+    ".h",
+    ".cs",
+    ".kt",
+    ".swift",
+    ".rb",
+    ".php",
+    ".vue",
+    ".svelte",
 }
 SKIP = {"node_modules", "build", "dist", "target", "venv", "__pycache__", "graphify-out"}
 
@@ -26,9 +43,9 @@ def extract_workspace(directory: str, output: Path) -> None:
     for folder, dirs, files in os.walk(root):
         base = Path(folder)
         dirs[:] = [
-            d for d in dirs
-            if not d.startswith(".") and d.lower() not in SKIP
-            and (base / d).resolve() == base / d
+            d
+            for d in dirs
+            if not d.startswith(".") and d.lower() not in SKIP and (base / d).resolve() == base / d
         ]
         for name in sorted(files):
             path = base / name
@@ -58,4 +75,3 @@ def extract_workspace(directory: str, output: Path) -> None:
 
 if __name__ == "__main__":
     extract_workspace(sys.argv[1], Path(sys.argv[2]))
-

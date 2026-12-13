@@ -2,6 +2,7 @@
 
 Run from a checkout without .env after npm run build. Results stay under build/.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -12,10 +13,10 @@ import socket
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Iterator
 from urllib.parse import urlsplit
 
 import httpx
@@ -23,13 +24,36 @@ import psutil
 
 ROOT = Path(__file__).resolve().parents[1]
 ROUTES = (
-    "/", "/chat", "/voice", "/agents", "/agents?tab=inspector", "/desktop",
-    "/desktop?tab=screen", "/workflows", "/workflows?tab=builder", "/developer?tab=workspace",
-    "/developer", "/research", "/memory", "/memory?tab=graph", "/memory?tab=experience",
-    "/personal", "/personal?tab=tasks", "/developer?tab=workspace", "/developer?tab=terminal",
-    "/settings?tab=models", "/settings?tab=providers", "/tools", "/tools?tab=plugins",
-    "/tools?tab=connectors", "/trust?tab=approvals", "/trust?tab=security", "/monitor",
-    "/monitor?tab=logs", "/monitor?tab=notifications", "/settings",
+    "/",
+    "/chat",
+    "/voice",
+    "/agents",
+    "/agents?tab=inspector",
+    "/desktop",
+    "/desktop?tab=screen",
+    "/workflows",
+    "/workflows?tab=builder",
+    "/developer?tab=workspace",
+    "/developer",
+    "/research",
+    "/memory",
+    "/memory?tab=graph",
+    "/memory?tab=experience",
+    "/personal",
+    "/personal?tab=tasks",
+    "/developer?tab=workspace",
+    "/developer?tab=terminal",
+    "/settings?tab=models",
+    "/settings?tab=providers",
+    "/tools",
+    "/tools?tab=plugins",
+    "/tools?tab=connectors",
+    "/trust?tab=approvals",
+    "/trust?tab=security",
+    "/monitor",
+    "/monitor?tab=logs",
+    "/monitor?tab=notifications",
+    "/settings",
 )
 BOOT = """
 import os,sys,threading,uvicorn
@@ -48,25 +72,60 @@ def running(area: Path, key: str) -> Iterator[tuple[httpx.Client, psutil.Process
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    env = {k: v for k, v in os.environ.items() if k.upper() in {
-        "SYSTEMROOT", "PATH", "PATHEXT", "APPDATA", "LOCALAPPDATA", "USERPROFILE",
-        "PROGRAMFILES", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PROGRAMDATA",
-    }}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k.upper()
+        in {
+            "SYSTEMROOT",
+            "PATH",
+            "PATHEXT",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "USERPROFILE",
+            "PROGRAMFILES",
+            "WINDIR",
+            "SYSTEMDRIVE",
+            "COMSPEC",
+            "PROGRAMDATA",
+        }
+    }
     env.update(
-        JARVIS_SECRET_KEY=key, JARVIS_REQUIRE_AUTH="true", JARVIS_AUTO_MIGRATE="true",
-        JARVIS_DEPLOYMENT_PROFILE="personal_prod", JARVIS_START_BRIDGES="false", EMBEDDINGS_ENABLED="false",
-        GRAPHIFY_DATA_DIR=str(area / "graphs"), JARVIS_PLUGIN_STATE_FILE=str(area / "plugins.json"),
-        JARVIS_PORT=str(port), JARVIS_DATABASE_URL=f"sqlite+aiosqlite:///{area.as_posix()}/run.db",
-        JARVIS_FILE_ROOT=str(area / "files"), HF_HUB_OFFLINE="1", PYTHONUTF8="1",
-        PYTHONPATH=str(ROOT), TEMP=str(area), TMP=str(area),
+        JARVIS_SECRET_KEY=key,
+        JARVIS_REQUIRE_AUTH="true",
+        JARVIS_AUTO_MIGRATE="true",
+        JARVIS_DEPLOYMENT_PROFILE="personal_prod",
+        JARVIS_START_BRIDGES="false",
+        EMBEDDINGS_ENABLED="false",
+        GRAPHIFY_DATA_DIR=str(area / "graphs"),
+        JARVIS_PLUGIN_STATE_FILE=str(area / "plugins.json"),
+        JARVIS_PORT=str(port),
+        JARVIS_DATABASE_URL=f"sqlite+aiosqlite:///{area.as_posix()}/run.db",
+        JARVIS_FILE_ROOT=str(area / "files"),
+        HF_HUB_OFFLINE="1",
+        PYTHONUTF8="1",
+        PYTHONPATH=str(ROOT),
+        TEMP=str(area),
+        TMP=str(area),
     )
     base = f"http://127.0.0.1:{port}"
     start = time.perf_counter()
-    with (area / "api.log").open("ab") as log, httpx.Client(
-        base_url=base, timeout=60, trust_env=False,
-    ) as api:
-        child = subprocess.Popen([sys.executable, "-c", BOOT], cwd=area, env=env,
-                                 stdin=subprocess.PIPE, stdout=log, stderr=log)
+    with (
+        (area / "api.log").open("ab") as log,
+        httpx.Client(
+            base_url=base,
+            timeout=60,
+            trust_env=False,
+        ) as api,
+    ):
+        child = subprocess.Popen(
+            [sys.executable, "-c", BOOT],
+            cwd=area,
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=log,
+            stderr=log,
+        )
         try:
             for _ in range(300):
                 if child.poll() is not None:
@@ -76,13 +135,20 @@ def running(area: Path, key: str) -> Iterator[tuple[httpx.Client, psutil.Process
                         break
                 except httpx.TransportError:
                     pass
-                time.sleep(.15)
+                time.sleep(0.15)
             else:
                 raise TimeoutError("Startup timed out")
             process = psutil.Process(child.pid)
-            process = max([process, *process.children(recursive=True)], key=lambda p: p.memory_info().rss)
-            print("ready_ms", round((time.perf_counter()-start)*1000), "rss_MiB",
-                  round(process.memory_info().rss/2**20), flush=True)
+            process = max(
+                [process, *process.children(recursive=True)], key=lambda p: p.memory_info().rss
+            )
+            print(
+                "ready_ms",
+                round((time.perf_counter() - start) * 1000),
+                "rss_MiB",
+                round(process.memory_info().rss / 2**20),
+                flush=True,
+            )
             assert api.get("/api/tools").status_code == 403
             api.headers["X-API-Key"] = key
             yield api, process
@@ -111,10 +177,12 @@ def browser_walk(api: httpx.Client, area: Path, key: str) -> None:
         page.set_default_timeout(12000)
         page.add_init_script(f"localStorage.setItem('JARVIS_BACKEND_URL', {json.dumps(base)})")
         page.on("pageerror", lambda err: issues.append(type(err).__name__))
+
         def observe(response):
             url = urlsplit(response.url)
             if url.path.startswith("/api/") and response.status >= 400:
                 issues.append(f"{response.status} {url.path}")
+
         page.on("response", observe)
         page.goto(base, wait_until="domcontentloaded")
         page.get_by_role("tab", name="API key").click()
@@ -153,14 +221,30 @@ def browser_walk(api: httpx.Client, area: Path, key: str) -> None:
                 page.get_by_text("orbit.py", exact=True).first.wait_for()
                 page.wait_for_timeout(600)
                 page.screenshot(path=str(area / "graph.png"))
-                rel = api.get("/api/graph/path", params={
-                    "project_name": "orbit", "source": "orbit", "target": "orbit_planet"
-                }).raise_for_status().json()
+                rel = (
+                    api.get(
+                        "/api/graph/path",
+                        params={
+                            "project_name": "orbit",
+                            "source": "orbit",
+                            "target": "orbit_planet",
+                        },
+                    )
+                    .raise_for_status()
+                    .json()
+                )
                 assert rel["path"][0]["edge_to_next"]["relation"]
-                result = api.post("/api/tools/execute", json={
-                    "tool_name": "GraphQueryTool",
-                    "params": {"entity": "Planet", "project_name": "orbit"},
-                }).raise_for_status().json()
+                result = (
+                    api.post(
+                        "/api/tools/execute",
+                        json={
+                            "tool_name": "GraphQueryTool",
+                            "params": {"entity": "Planet", "project_name": "orbit"},
+                        },
+                    )
+                    .raise_for_status()
+                    .json()
+                )
                 assert result["success"] and result["output"]["count"] > 0
                 print("browser AST, plugin and graph path passed", flush=True)
             if route == "/monitor":
@@ -181,10 +265,17 @@ def browser_walk(api: httpx.Client, area: Path, key: str) -> None:
 async def check_mcp(base: str, key: str, *, online: bool) -> None:
     from jarvis.tools.mcp_adapter import MCPClient, MCPServerConfig
 
-    client = MCPClient(MCPServerConfig(
-        server_id="audit", name="Audit", endpoint_url=base.rstrip("/")+"/api/tools/mcp/host",
-        headers={"X-API-Key": key}, allow_private_network=True, max_attempts=1, timeout_s=4,
-    ))
+    client = MCPClient(
+        MCPServerConfig(
+            server_id="audit",
+            name="Audit",
+            endpoint_url=base.rstrip("/") + "/api/tools/mcp/host",
+            headers={"X-API-Key": key},
+            allow_private_network=True,
+            max_attempts=1,
+            timeout_s=4,
+        )
+    )
     if online:
         await client.initialize()
         assert "get_datetime" in {tool["name"] for tool in await client.list_tools()}
@@ -222,19 +313,28 @@ def main() -> None:
         ids = api.post("/api/memory", json=data).raise_for_status().json()["ids"]
         assert len(ids) == 1
         due = datetime.now(UTC) + timedelta(seconds=3)
-        job = api.post("/api/personal/jobs", json={
-            "title": "Audit reminder", "run_at_iso": due.isoformat(),
-            "idempotency_key": "once", "job_type": "reminder",
-        }).raise_for_status().json()
+        job = (
+            api.post(
+                "/api/personal/jobs",
+                json={
+                    "title": "Audit reminder",
+                    "run_at_iso": due.isoformat(),
+                    "idempotency_key": "once",
+                    "job_type": "reminder",
+                },
+            )
+            .raise_for_status()
+            .json()
+        )
         assert job["status"] == "scheduled"
-        print("active_MiB", round(process.memory_info().rss/2**20), flush=True)
+        print("active_MiB", round(process.memory_info().rss / 2**20), flush=True)
     with running(area, key) as (api, process):
         for _ in range(30):
             jobs = api.get("/api/personal/jobs").raise_for_status().json()["jobs"]
             row = next(j for j in jobs if j["id"] == job["id"])
             if row["status"] == "completed":
                 break
-            time.sleep(.5)
+            time.sleep(0.5)
         assert row["status"] == "completed" and row["attempts"] == 1
         assert not api.post("/api/personal/jobs/run-due").raise_for_status().json()["processed"]
         print("scheduled job after restart passed", flush=True)
@@ -242,12 +342,12 @@ def main() -> None:
         asyncio.run(check_mcp(base, key, online=True))
         query = "/api/memory/search?mode=keyword&query=orbital&project_id="
         start = time.perf_counter()
-        found = api.get(query+"audit").raise_for_status().json()["results"]
-        print("search_ms", round((time.perf_counter()-start)*1000, 2))
+        found = api.get(query + "audit").raise_for_status().json()["results"]
+        print("search_ms", round((time.perf_counter() - start) * 1000, 2))
         assert [item["id"] for item in found] == ids
-        assert not api.get(query+"other").raise_for_status().json()["results"]
-        api.delete("/api/memory/"+ids[0]).raise_for_status()
-        assert not api.get(query+"audit").raise_for_status().json()["results"]
+        assert not api.get(query + "other").raise_for_status().json()["results"]
+        api.delete("/api/memory/" + ids[0]).raise_for_status()
+        assert not api.get(query + "audit").raise_for_status().json()["results"]
         print("restart, project separation, delete passed", flush=True)
         note = area / "files" / "notes.md"
         note.write_text("orbital notebook", encoding="utf8")
@@ -260,19 +360,37 @@ def main() -> None:
         note.unlink()
         assert api.post(search, json=args).raise_for_status().json()["count"] == 0
         print("live indexing and removal passed", flush=True)
-        report = api.post("/api/research/run", json={
-            "query": "Orbit timing", "enable_web": False, "enable_synthesis": False,
-            "documents": [{"title": "Handbook", "content": "Orbit timing uses UTC.",
-                           "ref": "doc://handbook"}],
-        }).raise_for_status().json()
+        report = (
+            api.post(
+                "/api/research/run",
+                json={
+                    "query": "Orbit timing",
+                    "enable_web": False,
+                    "enable_synthesis": False,
+                    "documents": [
+                        {
+                            "title": "Handbook",
+                            "content": "Orbit timing uses UTC.",
+                            "ref": "doc://handbook",
+                        }
+                    ],
+                },
+            )
+            .raise_for_status()
+            .json()
+        )
         assert report["claims"][0]["citations"] == ["S1"]
         assert report["sources"][0]["url_or_ref"] == "doc://handbook"
-        export = api.get("/api/research/sessions/"+report["session_id"]+"/export.md")
+        export = api.get("/api/research/sessions/" + report["session_id"] + "/export.md")
         assert "Orbit timing uses UTC. [S1]" in export.raise_for_status().text
         print("document citation and export passed", flush=True)
-        request = {"tool_name": "write_file", "params": {
-            "file_path": "approved.txt", "content": "approved text ✓",
-        }}
+        request = {
+            "tool_name": "write_file",
+            "params": {
+                "file_path": "approved.txt",
+                "content": "approved text ✓",
+            },
+        }
         action = "/api/tools/execute"
         target = area / "files" / "approved.txt"
         pending = api.post(action, json=request).raise_for_status().json()
@@ -283,14 +401,14 @@ def main() -> None:
         request["approval_id"] = token
         start = time.perf_counter()
         assert api.post(action, json=request).raise_for_status().json()["success"]
-        print("approved_write_ms", round((time.perf_counter()-start)*1000, 2), flush=True)
+        print("approved_write_ms", round((time.perf_counter() - start) * 1000, 2), flush=True)
         assert target.read_text(encoding="utf8") == request["params"]["content"]
         assert api.post(action, json=request).status_code == 403
         print("approval, content and replay passed", flush=True)
         toggle = "/api/plugins/file_manager/"
-        api.post(toggle+"disable").raise_for_status()
+        api.post(toggle + "disable").raise_for_status()
         assert api.post(action, json=request).status_code == 404
-        api.post(toggle+"enable").raise_for_status()
+        api.post(toggle + "enable").raise_for_status()
         assert api.post(action, json=request).status_code == 403
         print("plugin revocation and restore passed", flush=True)
         source = area / "files" / "sample"
@@ -308,4 +426,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
