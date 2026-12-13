@@ -39,11 +39,22 @@ def _resolve_tz(tz_name: str):
             return dt_timezone(timedelta(minutes=_FALLBACK_TZ_OFFSETS[tz_name]))
         return UTC
 
+from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy import desc, select, update
 
 from jarvis.database import core as db_core
 from jarvis.database.models import Goal, NotificationRecord, ProactiveSubscription, ScheduledJob, WorkflowEvent
 from jarvis.events.bus import Event, get_event_bus
+
+
+def _next_run(expression: str, zone: str, now: datetime) -> datetime:
+    # APScheduler uses Monday=0 for numeric weekdays. Accept its five-field syntax.
+    trigger = CronTrigger.from_crontab(expression, timezone=_resolve_tz(zone))
+    current = now.astimezone(UTC)
+    following = trigger.get_next_fire_time(current, current)
+    if following is None or following.astimezone(UTC) <= current:
+        raise ValueError("Schedule has no future occurrence")
+    return following.astimezone(UTC)
 
 
 class PersonalAssistantService:
@@ -130,6 +141,8 @@ class PersonalAssistantService:
     ) -> dict[str, Any]:
         """Persist a restart-safe, timezone-aware reminder or recurring job."""
         tz = _resolve_tz(timezone)
+        if cron_expr is not None:
+            _next_run(cron_expr, timezone, datetime.now(UTC))
         dt = datetime.fromisoformat(run_at_iso)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=tz)
@@ -193,7 +206,15 @@ class PersonalAssistantService:
                 subscription_id = payload.get("subscription") if job.job_type == "recommendation" else None
                 subscription = await db.get(ProactiveSubscription, subscription_id) if subscription_id else None
                 permitted = bool(job.user_id and (not subscription_id or subscription and subscription.enabled))
-                next_run = current + timedelta(days=1) if job.cron_expr else job.next_run_at
+                next_run = job.next_run_at
+                if job.cron_expr:
+                    try:
+                        next_run = _next_run(job.cron_expr, job.timezone, current)
+                    except ValueError:
+                        # Quarantine bad legacy rows without blocking other users' reminders.
+                        job.status = "failed"
+                        job.last_run_at = current
+                        continue
                 status = ("scheduled" if job.cron_expr else "completed") if permitted else "cancelled"
                 result = await db.execute(update(ScheduledJob).where(
                     ScheduledJob.id == job.id, ScheduledJob.status == "scheduled",
@@ -294,7 +315,10 @@ class PersonalAssistantService:
             "title": j.title,
             "timezone": j.timezone,
             "cron_expr": j.cron_expr,
-            "next_run_at": j.next_run_at.isoformat() if j.next_run_at else None,
+            "next_run_at": (
+                j.next_run_at.replace(tzinfo=j.next_run_at.tzinfo or UTC).isoformat()
+                if j.next_run_at else None
+            ),
             "last_run_at": j.last_run_at.isoformat() if j.last_run_at else None,
             "status": j.status,
             "attempts": j.attempts,

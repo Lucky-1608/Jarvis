@@ -148,13 +148,15 @@ export function MonitorPage() {
               />
               <MetricTile
                 label="CPU / Memory"
-                value={`${sysMetrics?.cpu_percent ?? 0}% · ${sysMetrics?.memory?.percent ?? 0}%`}
+                value={sysMetrics?.cpu_percent != null && sysMetrics?.memory?.percent != null
+                  ? `${sysMetrics?.cpu_percent}% · ${sysMetrics?.memory?.percent}%`
+                  : 'Unavailable'}
                 meta={sysMetrics?.cpu_count ? `${sysMetrics.cpu_count} logical cores` : undefined}
                 icon={<Cpu size={14} />}
               />
               <MetricTile
                 label="Process RSS"
-                value={`${sysMetrics?.process?.rss_mb ?? 0} MB`}
+                value={sysMetrics?.process?.rss_mb != null ? `${sysMetrics?.process?.rss_mb} MB` : 'Unavailable'}
                 meta={sysMetrics?.disk?.percent !== undefined ? `Disk ${sysMetrics.disk.percent}% used` : undefined}
                 icon={<Activity size={14} />}
               />
