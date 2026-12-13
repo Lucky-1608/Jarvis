@@ -1,12 +1,13 @@
 # JARVIS OS — TOOL INVENTORY
 
-Verified against live `ToolRegistry` during `JarvisBrain.initialize()`: **132 registered tools** across 11 categories.
+Verified by loading builtins plus all 29 plugin `setup()` hooks on 2026-12-13, without Graphify and without learned tools: **127 tools**. The five `memory` graph tools were not instantiated because Graphify was not started. Their source metadata has no explicit risk, so they default to `low`. Adding those five restores **132** tools.
 
 ## 1. Summary by Category & Risk Level
 
-- **Categories**: `analytics` (3), `code` (6), `communication` (15), `custom` (23), `desktop` (12), `file` (20), `memory` (5), `research` (10), `support` (1), `system` (25), `web` (12)
-- **Risk Levels (Phase 20 registry snapshot)**: `high` (24), `low` (98), `medium` (9), `prohibited` (1)
-- **Later metadata corrections**: `v_nexus_api_call` declares `high` (policy still treats GET as `low` and writes as `high`). `GitHubReviewTool` now declares `high` and calls the GitHub reviews API. Do not treat the snapshot counts above as current until the registry is recounted.
+- **Categories (127 loaded + 5 graph tools from source)**: `analytics` (3), `code` (6), `communication` (15), `custom` (23), `desktop` (12), `file` (20), `memory` (5, not loaded this run), `research` (10), `support` (1), `system` (25), `web` (12)
+- **Risk on the 127 loaded tools**: `high` (26), `low` (91), `medium` (9), `prohibited` (1)
+- **Risk if the five default-low graph tools are included**: `high` (26), `low` (96), `medium` (9), `prohibited` (1)
+- **Policy notes**: `v_nexus_api_call` metadata is `high`; `PolicyEngine` still classifies GET as `low` and POST/PATCH/DELETE as `high`. `GitHubReviewTool` and `PublishMarkdownTool` metadata are `high`.
 
 ## 2. Complete Tool Registry
 
@@ -72,7 +73,7 @@ Verified against live `ToolRegistry` during `JarvisBrain.initialize()`: **132 re
 | `read_screen_error` | `desktop` | `low` | Capture the screen and check for any error messages, warnings, or issues. |
 | `take_screenshot` | `desktop` | `low` | Capture a screenshot of the entire screen or the active window. |
 | `DocumentParserTool` | `file` | `low` | Extract structured text or rows from authorized workspace CSV, TXT, MD, JSON, or PDF files. |
-| `PublishMarkdownTool` | `file` | `low` | Publish markdown to Notion. |
+| `PublishMarkdownTool` | `file` | `high` | Append markdown to a Notion page as block children (headings, paragraphs, lists, quotes, fenced code). Requires `NOTION_API_KEY`. |
 | `docs_append` | `file` | `high` | Append text to the end of an existing Google Doc. |
 | `docs_create` | `file` | `high` | Create a new Google Doc with a title and optional initial content. |
 | `docs_read` | `file` | `low` | Read the full content of a Google Doc as plain text. |
