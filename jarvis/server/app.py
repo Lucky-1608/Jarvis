@@ -50,6 +50,7 @@ from jarvis.server.routes import (
     graph,
     health,
     hud,
+    knowledge,
     memory,
     models as model_routes,
     multimodal,
@@ -327,7 +328,10 @@ def create_app() -> FastAPI:
             )
 
         if path == "/api/hud/events/stream" and (ticket := request.query_params.get("ticket")):
+            from jarvis.server.auth import credential_active
             principal = consume_websocket_ticket_principal(ticket, path)
+            if principal and not await credential_active(principal, path):
+                principal = None
         else:
             principal = await resolve_principal_from_connection(request)
         if principal is None:
@@ -352,6 +356,7 @@ def create_app() -> FastAPI:
     # Mount route modules
     app.include_router(auth_routes.router, prefix="/api", tags=["Auth"])
     app.include_router(chat.router, prefix="/api", tags=["Chat"])
+    app.include_router(knowledge.router, prefix="/api", tags=["Universal Knowledge"])
     app.include_router(memory.router, prefix="/api", tags=["Memory"])
     app.include_router(graph.router, prefix="/api", tags=["Knowledge Graph"])
     app.include_router(model_routes.router, prefix="/api", tags=["Models"])

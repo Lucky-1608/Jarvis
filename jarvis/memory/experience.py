@@ -9,15 +9,24 @@ project conventions without modifying production code or model weights.
 from __future__ import annotations
 
 import secrets
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
+from sqlalchemy import delete as sa_delete
 from sqlalchemy import desc, select
 
 from jarvis.database import core as db_core
 from jarvis.database.models import ExperienceRecord
 
 logger = structlog.get_logger(__name__)
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
 
 
 class ExperienceEngine:
@@ -74,6 +83,8 @@ class ExperienceEngine:
         organization_id: int | None = None,
         project_id: str | None = None,
         kind: str | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
         async with db_core.AsyncSessionLocal() as db:
@@ -90,6 +101,10 @@ class ExperienceEngine:
                 stmt = stmt.where(ExperienceRecord.project_id == project_id)
             if kind:
                 stmt = stmt.where(ExperienceRecord.kind == kind)
+            if since is not None:
+                stmt = stmt.where(ExperienceRecord.created_at >= _as_utc(since))
+            if until is not None:
+                stmt = stmt.where(ExperienceRecord.created_at <= _as_utc(until))
             rows = (await db.scalars(stmt)).all()
         return [
             {
@@ -167,6 +182,127 @@ class ExperienceEngine:
             "agent_performance": by_agent,
             "recurring_errors": recurring_errors,
         }
+
+    async def timeline(
+        self,
+        *,
+        user_id: int | None = None,
+        organization_id: int | None = None,
+        project_id: str | None = None,
+        days: int = 14,
+        limit: int = 300,
+    ) -> dict[str, Any]:
+        """Time-bucketed experience history for the UI and planner."""
+        since = datetime.now(UTC) - timedelta(days=max(1, days))
+        items = await self.list_experiences(
+            user_id=user_id,
+            organization_id=organization_id,
+            project_id=project_id,
+            since=since,
+            limit=limit,
+        )
+        buckets: dict[str, dict[str, int]] = {}
+        for item in items:
+            created = item.get("created_at") or ""
+            day = created[:10] if created else "unknown"
+            bucket = buckets.setdefault(day, {"total": 0, "success": 0, "failed": 0})
+            bucket["total"] += 1
+            if item.get("outcome") == "success":
+                bucket["success"] += 1
+            elif item.get("outcome") == "failed":
+                bucket["failed"] += 1
+        return {
+            "since": since.isoformat(),
+            "days": days,
+            "total": len(items),
+            "buckets": [
+                {"date": day, **counts}
+                for day, counts in sorted(buckets.items(), reverse=True)
+            ],
+            "items": items,
+        }
+
+    async def snapshot(
+        self,
+        *,
+        user_id: int | None,
+        organization_id: int | None = None,
+        project_id: str | None = None,
+        limit: int = 200,
+    ) -> dict[str, Any]:
+        """Point-in-time snapshot of decisions, conventions and corrections."""
+        items = await self.list_experiences(
+            user_id=user_id,
+            organization_id=organization_id,
+            project_id=project_id,
+            limit=limit,
+        )
+        decisions = [i for i in items if i["kind"] == "decision"]
+        conventions = [i for i in items if i["kind"] == "convention"]
+        corrections = [i for i in items if i["kind"] == "correction"]
+        return {
+            "captured_at": datetime.now(UTC).isoformat(),
+            "project_id": project_id,
+            "record_count": len(items),
+            "decisions": decisions,
+            "conventions": conventions,
+            "corrections": corrections,
+            "performance": await self.summarize_performance(
+                user_id=user_id, organization_id=organization_id
+            ),
+        }
+
+    async def export_experiences(
+        self,
+        *,
+        user_id: int | None,
+        organization_id: int | None = None,
+        project_id: str | None = None,
+        limit: int = 500,
+    ) -> dict[str, Any]:
+        items = await self.list_experiences(
+            user_id=user_id,
+            organization_id=organization_id,
+            project_id=project_id,
+            limit=limit,
+        )
+        return {"format": "json", "count": len(items), "items": items}
+
+    async def delete_experience(
+        self, experience_id: str, *, user_id: int | None, is_admin: bool = False
+    ) -> bool:
+        async with db_core.AsyncSessionLocal() as db:
+            rec = await db.get(ExperienceRecord, experience_id)
+            if rec is None:
+                return False
+            if not is_admin and rec.user_id != user_id:
+                raise PermissionError("Cannot delete another user's experience record")
+            await db.execute(sa_delete(ExperienceRecord).where(ExperienceRecord.id == experience_id))
+            await db.commit()
+            return True
+
+    async def delete_scope(
+        self,
+        *,
+        user_id: int | None,
+        organization_id: int | None = None,
+        project_id: str | None = None,
+        is_admin: bool = False,
+    ) -> int:
+        """Consent-driven bulk deletion for a user/project scope."""
+        if user_id is None and not is_admin:
+            raise PermissionError("A user scope or admin role is required")
+        stmt = sa_delete(ExperienceRecord)
+        if not is_admin:
+            stmt = stmt.where(ExperienceRecord.user_id == user_id)
+        if organization_id is not None:
+            stmt = stmt.where(ExperienceRecord.organization_id == organization_id)
+        if project_id is not None:
+            stmt = stmt.where(ExperienceRecord.project_id == project_id)
+        async with db_core.AsyncSessionLocal() as db:
+            result = await db.execute(stmt)
+            await db.commit()
+        return int(result.rowcount or 0)
 
     async def get_planning_guidance(
         self,

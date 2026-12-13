@@ -15,12 +15,12 @@ Capabilities:
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Any
 
 import structlog
-
-from datetime import UTC, datetime
 
 from jarvis.config.settings import get_settings
 from jarvis.events.bus import Event, EventTypes, get_event_bus
@@ -33,6 +33,7 @@ from jarvis.providers.base import (
     Message,
     ProviderCapabilities,
     ProviderHealth,
+    RequestCancelledError,
     SlidingWindowRateLimiter,
     StreamChunk,
 )
@@ -47,6 +48,10 @@ from jarvis.providers.openai_compat import (
     OpenRouterProvider,
 )
 from jarvis.providers.opencode import OpenCodeProvider
+from jarvis.providers.structured import (
+    json_schema_response_format,
+    validate_structured,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -74,6 +79,82 @@ PROVIDER_CAPABILITIES: dict[str, ProviderCapabilities] = {
     "openai_compat": ProviderCapabilities(reasoning=True, coding=True, fast=True, vision=True, embeddings=True, local=False, max_concurrency=4, rpm_limit=40),
 }
 
+# Task vocabulary used by callers and specialists. Values are capability flags.
+TASK_CAPABILITIES: dict[str, str] = {
+    "chat": "chat",
+    "conversation": "chat",
+    "code": "coding",
+    "coding": "coding",
+    "debug": "coding",
+    "review": "coding",
+    "vision": "vision",
+    "image": "vision",
+    "screenshot": "vision",
+    "embedding": "embeddings",
+    "embeddings": "embeddings",
+    "reasoning": "reasoning",
+    "planning": "reasoning",
+    "analysis": "reasoning",
+    "fast": "fast",
+    "summarization": "fast",
+    "classification": "fast",
+    "tool": "tools",
+    "tools": "tools",
+}
+
+
+def capability_for_task(task: str | None) -> str | None:
+    """Map a user or specialist task name to a provider capability."""
+    if not task:
+        return None
+    return TASK_CAPABILITIES.get(task.strip().lower(), "chat")
+
+
+def _parse_rpm_overrides(raw: str) -> dict[str, int]:
+    """Parse ``provider=limit`` pairs such as ``groq=30,openrouter=40``."""
+    overrides: dict[str, int] = {}
+    for item in str(raw or "").replace(";", ",").split(","):
+        if "=" not in item:
+            continue
+        name, _, value = item.partition("=")
+        name = name.strip().lower()
+        try:
+            limit = int(value.strip())
+        except ValueError:
+            continue
+        if name and limit > 0:
+            overrides[name] = limit
+    return overrides
+
+
+def _parse_prices(raw: str) -> dict[str, dict[str, float]]:
+    """Parse per-1K-token prices from JSON.
+
+    Expected shape: ``{"groq": {"prompt": 0.0001, "completion": 0.0002}}``.
+    Invalid entries are ignored so a malformed variable cannot fabricate cost.
+    """
+    try:
+        payload = json.loads(raw) if str(raw or "").strip() else {}
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    prices: dict[str, dict[str, float]] = {}
+    for provider, entry in payload.items():
+        if not isinstance(entry, dict):
+            continue
+        prompt = entry.get("prompt")
+        completion = entry.get("completion")
+        if not isinstance(prompt, (int, float)) or not isinstance(completion, (int, float)):
+            continue
+        if prompt < 0 or completion < 0:
+            continue
+        prices[str(provider).lower()] = {
+            "prompt": float(prompt),
+            "completion": float(completion),
+        }
+    return prices
+
 
 class AIRouter:
     """Universal Model Gateway with resilience, capability selection, and telemetry."""
@@ -84,6 +165,8 @@ class AIRouter:
         self._fallback_names = settings.effective_ai_fallback_providers
         self._default_rpm = max(1, settings.server.rate_limit_rpm)
         self._local_first_privacy = settings.server.local_first_privacy
+        self._rpm_overrides = _parse_rpm_overrides(settings.provider_rpm_limits)
+        self._prices = _parse_prices(settings.provider_prices)
 
         self._providers: dict[str, AIProvider] = {}
         self._metrics: dict[str, list[float]] = {}
@@ -125,10 +208,10 @@ class AIRouter:
         self._error_counts.setdefault(name, 0)
         self._token_totals.setdefault(name, 0)
         self._breakers.setdefault(name, CircuitBreaker(failure_threshold=3, recovery_timeout_s=30.0))
-        self._rate_limiters.setdefault(
-            name,
-            SlidingWindowRateLimiter(max_rpm=min(caps.rpm_limit, self._default_rpm) if not caps.local else caps.rpm_limit),
-        )
+        rpm = self._rpm_overrides.get(name)
+        if rpm is None:
+            rpm = caps.rpm_limit if caps.local else min(caps.rpm_limit, self._default_rpm)
+        self._rate_limiters.setdefault(name, SlidingWindowRateLimiter(max_rpm=rpm))
         self._semaphores.setdefault(name, asyncio.Semaphore(caps.max_concurrency))
         return self._providers[name]
 
@@ -145,7 +228,17 @@ class AIRouter:
         self._error_counts.setdefault(name, 0)
         self._token_totals.setdefault(name, 0)
         self._breakers.setdefault(name, CircuitBreaker(failure_threshold=3, recovery_timeout_s=30.0))
-        self._rate_limiters.setdefault(name, SlidingWindowRateLimiter(max_rpm=self._default_rpm))
+        self._rate_limiters.setdefault(
+            name,
+            SlidingWindowRateLimiter(
+                max_rpm=self._rpm_overrides.get(
+                    name,
+                    caps.rpm_limit
+                    if caps.local
+                    else min(caps.rpm_limit, self._default_rpm),
+                )
+            ),
+        )
         self._semaphores.setdefault(name, asyncio.Semaphore(caps.max_concurrency))
 
     @property
@@ -228,6 +321,19 @@ class AIRouter:
                 f"Daily model cost ceiling (${self._daily_cost_ceiling_usd:.4f}) exceeded"
             )
 
+    def _estimate_cost(self, provider_name: str, usage: dict[str, int]) -> float:
+        """Estimate cost only when the operator configured per-1K prices."""
+        prices = self._prices.get(provider_name)
+        if not prices:
+            return 0.0
+        prompt_t = int(usage.get("prompt_tokens", 0) or 0)
+        comp_t = int(usage.get("completion_tokens", 0) or 0)
+        return round(
+            (prompt_t / 1000.0) * prices["prompt"]
+            + (comp_t / 1000.0) * prices["completion"],
+            6,
+        )
+
     def _record_budget_usage(self, provider_name: str, usage: dict[str, int]) -> float:
         self._roll_budget_day()
         caps = PROVIDER_CAPABILITIES.get(provider_name, ProviderCapabilities())
@@ -235,7 +341,7 @@ class AIRouter:
         comp_t = int(usage.get("completion_tokens", 0) or 0)
         total_t = int(usage.get("total_tokens", prompt_t + comp_t) or (prompt_t + comp_t))
         self._daily_tokens += total_t
-        est_cost = 0.0 if caps.local else round((prompt_t * 0.000001) + (comp_t * 0.000003), 6)
+        est_cost = 0.0 if caps.local else self._estimate_cost(provider_name, usage)
         self._daily_cost_usd = round(self._daily_cost_usd + est_cost, 6)
         return est_cost
 
@@ -247,6 +353,15 @@ class AIRouter:
             "daily_cost_usd": self._daily_cost_usd,
             "daily_cost_ceiling_usd": self._daily_cost_ceiling_usd,
             "budget_enforced": self._daily_cost_ceiling_usd > 0.0,
+            "prices_configured": sorted(self._prices),
+            "cost_basis": (
+                "operator_configured_per_1k_tokens"
+                if self._prices
+                else "not_configured"
+            ),
+            "provider_rpm_limits": {
+                name: limiter.max_rpm for name, limiter in self._rate_limiters.items()
+            },
         }
 
     async def _persist_usage(
@@ -261,6 +376,7 @@ class AIRouter:
         error_code: str | None = None,
         user_id: int | None = None,
         correlation_id: str | None = None,
+        estimated_cost_usd: float = 0.0,
     ) -> None:
         try:
             from jarvis.database.core import AsyncSessionLocal
@@ -281,6 +397,7 @@ class AIRouter:
                         completion_tokens=comp_t,
                         total_tokens=total_t,
                         latency_ms=round(latency_ms, 2),
+                        estimated_cost_usd=round(estimated_cost_usd, 6),
                         success=success,
                         error_code=error_code,
                     )
@@ -300,10 +417,13 @@ class AIRouter:
         response_format: dict[str, Any] | None = None,
         provider: str | None = None,
         capability: str | None = None,
+        task: str | None = None,
         privacy_local_only: bool = False,
         user_id: int | None = None,
         correlation_id: str | None = None,
+        cancel: asyncio.Event | None = None,
     ) -> ChatResponse:
+        capability = capability or capability_for_task(task)
         providers_to_try = self._select_candidates(
             provider=provider,
             capability=capability,
@@ -315,6 +435,8 @@ class AIRouter:
         for prov in providers_to_try:
             if prov is None:
                 continue
+            if cancel is not None and cancel.is_set():
+                raise RequestCancelledError("Model request cancelled by caller")
             breaker = self._breakers.setdefault(prov.name, CircuitBreaker())
             limiter = self._rate_limiters.setdefault(prov.name, SlidingWindowRateLimiter(self._default_rpm))
             sem = self._semaphores.setdefault(prov.name, asyncio.Semaphore(4))
@@ -332,10 +454,11 @@ class AIRouter:
             self._check_budget(prov)
 
             self._request_counts[prov.name] = self._request_counts.get(prov.name, 0) + 1
+            resolved_model = model or getattr(prov, "_default_model", "") or "default"
             try:
                 await self._bus.publish(Event(
                     type=EventTypes.PROVIDER_SELECTED,
-                    data={"provider": prov.name, "model": model or "default", "capability": capability or "chat"},
+                    data={"provider": prov.name, "model": resolved_model, "capability": capability or "chat"},
                     source="ai_router",
                 ))
                 async with sem:
@@ -357,7 +480,7 @@ class AIRouter:
                     or (response.usage.get("prompt_tokens", 0) + response.usage.get("completion_tokens", 0))
                 )
                 self._token_totals[prov.name] = self._token_totals.get(prov.name, 0) + total_tok
-                self._record_budget_usage(prov.name, response.usage)
+                estimated_cost = self._record_budget_usage(prov.name, response.usage)
 
                 await self._persist_usage(
                     provider=prov.name,
@@ -368,8 +491,11 @@ class AIRouter:
                     success=True,
                     user_id=user_id,
                     correlation_id=correlation_id,
+                    estimated_cost_usd=estimated_cost,
                 )
                 return response
+            except RequestCancelledError:
+                raise
             except Exception as exc:
                 last_error = exc
                 self._error_counts[prov.name] = self._error_counts.get(prov.name, 0) + 1
@@ -401,43 +527,121 @@ class AIRouter:
         model: str | None = None,
         temperature: float = 0.7,
         max_tokens: int = 4096,
+        tools: list[dict[str, Any]] | None = None,
+        response_format: dict[str, Any] | None = None,
         provider: str | None = None,
         capability: str | None = None,
+        task: str | None = None,
+        user_id: int | None = None,
+        correlation_id: str | None = None,
+        cancel: asyncio.Event | None = None,
     ) -> AsyncIterator[StreamChunk]:
-        providers_to_try = self._select_candidates(provider=provider, capability=capability)
+        capability = capability or capability_for_task(task)
+        providers_to_try = self._select_candidates(
+            provider=provider, capability=capability
+        )
 
         last_error: Exception | None = None
         context_error: ContextWindowError | None = None
         for prov in providers_to_try:
             if prov is None:
                 continue
+            if cancel is not None and cancel.is_set():
+                yield self._cancelled_chunk(prov, model or getattr(prov, "_default_model", ""))
+                return
             breaker = self._breakers.setdefault(prov.name, CircuitBreaker())
-            limiter = self._rate_limiters.setdefault(prov.name, SlidingWindowRateLimiter(self._default_rpm))
+            limiter = self._rate_limiters.setdefault(
+                prov.name, SlidingWindowRateLimiter(self._default_rpm)
+            )
             if prov.is_cooling_down() or not breaker.allow_request():
                 continue
             if not await limiter.acquire(wait=True, max_wait_s=2.0):
                 continue
+            self._check_budget(prov)
 
             yielded_any = False
+            done_seen = False
+            usage: dict[str, int] = {}
+            served_model = model or getattr(prov, "_default_model", "") or "default"
             start = AIProvider._timer()
             self._request_counts[prov.name] = self._request_counts.get(prov.name, 0) + 1
+            stream = prov.chat_stream(
+                messages,
+                model=model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                tools=tools,
+                response_format=response_format,
+            )
             try:
                 await self._bus.publish(Event(
                     type=EventTypes.PROVIDER_SELECTED,
-                    data={"provider": prov.name, "model": model or "default", "streaming": True},
+                    data={
+                        "provider": prov.name,
+                        "model": served_model,
+                        "streaming": True,
+                        "capability": capability or "chat",
+                    },
                     source="ai_router",
                 ))
-                async for chunk in prov.chat_stream(
-                    messages,
-                    model=model,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                ):
-                    yielded_any = True
+                async for chunk in stream:
+                    if chunk.model:
+                        served_model = chunk.model
+                    if chunk.usage:
+                        usage = chunk.usage
+                    if chunk.type == "done" or chunk.done:
+                        done_seen = True
+                    if chunk.type == "text" and chunk.content:
+                        yielded_any = True
+                    elif chunk.type == "tool_call":
+                        yielded_any = True
                     yield chunk
+                    if cancel is not None and cancel.is_set() and not chunk.done:
+                        # Deliver what already arrived, then stop cleanly. The
+                        # terminal event tells the typing queue not to expect
+                        # more text from this stream.
+                        await stream.aclose()
+                        yield self._cancelled_chunk(prov, served_model)
+                        return
                 breaker.record_success()
-                self._metrics.setdefault(prov.name, []).append(AIProvider._timer() - start)
+                latency_ms = AIProvider._timer() - start
+                self._metrics.setdefault(prov.name, []).append(latency_ms)
+                if len(self._metrics[prov.name]) > 100:
+                    self._metrics[prov.name] = self._metrics[prov.name][-100:]
+                total_tok = int(
+                    usage.get("total_tokens")
+                    or (usage.get("prompt_tokens", 0) + usage.get("completion_tokens", 0))
+                )
+                self._token_totals[prov.name] = (
+                    self._token_totals.get(prov.name, 0) + total_tok
+                )
+                estimated_cost = self._record_budget_usage(prov.name, usage)
+                await self._persist_usage(
+                    provider=prov.name,
+                    model=served_model,
+                    capability=capability or "chat",
+                    usage=usage,
+                    latency_ms=latency_ms,
+                    success=True,
+                    user_id=user_id,
+                    correlation_id=correlation_id,
+                    estimated_cost_usd=estimated_cost,
+                )
+                await self._bus.publish(Event(
+                    type=EventTypes.PROVIDER_STREAM_COMPLETED,
+                    data={
+                        "provider": prov.name,
+                        "model": served_model,
+                        "usage": usage,
+                        "latency_ms": round(latency_ms, 2),
+                        "finish_reason": "stop" if not done_seen else "done",
+                    },
+                    source="ai_router",
+                ))
                 return
+            except (asyncio.CancelledError, GeneratorExit):
+                await stream.aclose()
+                raise
             except Exception as exc:
                 last_error = exc
                 self._error_counts[prov.name] = self._error_counts.get(prov.name, 0) + 1
@@ -445,13 +649,63 @@ class AIRouter:
                     context_error = exc
                 else:
                     breaker.record_failure()
-                logger.warning("ai_router.stream.failed", provider=prov.name, error=str(exc))
+                await self._persist_usage(
+                    provider=prov.name,
+                    model=served_model,
+                    capability=capability or "chat",
+                    usage=usage,
+                    latency_ms=AIProvider._timer() - start,
+                    success=False,
+                    error_code=type(exc).__name__,
+                    user_id=user_id,
+                    correlation_id=correlation_id,
+                )
+                logger.warning(
+                    "ai_router.stream.failed", provider=prov.name, error=str(exc)
+                )
                 if yielded_any:
+                    # Never replay output from a provider that already emitted
+                    # tokens or tool calls; a retry would duplicate the answer.
                     raise
+            finally:
+                await stream.aclose()
 
         if context_error is not None:
             raise context_error
-        raise ConnectionError(f"All AI providers failed for streaming. Last error: {last_error}")
+        raise ConnectionError(
+            f"All AI providers failed for streaming. Last error: {last_error}"
+        )
+
+    @staticmethod
+    def _cancelled_chunk(provider: AIProvider, model: str) -> StreamChunk:
+        return StreamChunk(
+            type="cancelled",
+            done=True,
+            provider=provider.name,
+            model=model,
+        )
+
+    async def chat_structured(
+        self,
+        messages: list[Message],
+        schema: dict[str, Any],
+        *,
+        name: str = "jarvis_response",
+        **kwargs: Any,
+    ) -> tuple[Any, ChatResponse]:
+        """Request JSON, validate it against ``schema`` and return both values."""
+        response = await self.chat(
+            messages,
+            response_format=json_schema_response_format(schema, name=name),
+            **kwargs,
+        )
+        value = validate_structured(
+            response.content,
+            schema,
+            provider=response.provider,
+            model=response.model,
+        )
+        return value, response
 
     async def embed(self, texts: list[str], *, provider: str | None = None) -> list[list[float]]:
         """Route embedding requests to an embedding-capable provider, else local embeddings."""
@@ -544,6 +798,64 @@ class AIRouter:
         for name, mods in zip(names, results):
             discovered[name] = mods
         return discovered
+
+    def get_capability_matrix(self) -> dict[str, Any]:
+        """Describe every registered provider without exposing credentials."""
+        settings = get_settings()
+        chain = [self._primary_name, *self._fallback_names]
+        matrix: dict[str, Any] = {}
+        for name, provider_cls in PROVIDER_REGISTRY.items():
+            caps = PROVIDER_CAPABILITIES.get(name, ProviderCapabilities())
+            cfg = getattr(settings, name, None)
+            model = str(getattr(cfg, "model", "") or "").strip()
+            base_url = str(getattr(cfg, "base_url", "") or "").strip().rstrip("/")
+            if name == "ollama_gateway":
+                configured = bool(getattr(cfg, "is_configured", False))
+            elif name == "ollama_local":
+                configured = bool(getattr(cfg, "enabled", False)) and bool(base_url)
+            else:
+                configured = bool(
+                    str(getattr(cfg, "api_key", "") or "").strip()
+                    or str(getattr(cfg, "api_keys", "") or "").strip()
+                ) and bool(base_url)
+            limiter = self._rate_limiters.get(name)
+            matrix[name] = {
+                "class": provider_cls.__name__,
+                "configured": configured,
+                "in_chain": name in chain,
+                "loaded": name in self._providers,
+                "model": model,
+                "endpoint": base_url,
+                "rpm_limit": (
+                    limiter.max_rpm
+                    if limiter is not None
+                    else self._rpm_overrides.get(
+                        name,
+                        caps.rpm_limit
+                        if caps.local
+                        else min(caps.rpm_limit, self._default_rpm),
+                    )
+                ),
+                "capabilities": {
+                    "chat": caps.chat,
+                    "reasoning": caps.reasoning,
+                    "coding": caps.coding,
+                    "fast": caps.fast,
+                    "tools": caps.tools,
+                    "json_mode": caps.json_mode,
+                    "streaming": caps.streaming,
+                    "vision": caps.vision,
+                    "embeddings": caps.embeddings,
+                    "local": caps.local,
+                },
+            }
+        return {
+            "primary_provider": self._primary_name,
+            "fallback_chain": self._fallback_names,
+            "default_rpm": self._default_rpm,
+            "pricing_configured": sorted(self._prices),
+            "providers": matrix,
+        }
 
     def get_metrics(self) -> dict[str, dict[str, Any]]:
         out: dict[str, dict[str, Any]] = {}

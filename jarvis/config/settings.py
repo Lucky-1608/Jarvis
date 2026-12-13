@@ -236,7 +236,9 @@ class ServerSettings(BaseSettings):
     require_auth: bool = False
     # Supabase / PostgreSQL database URL (required for production; no silent local SQLite fallback)
     database_url: str = ""
-    deployment_profile: Literal["local_dev", "personal_prod", "public_demo", "business"] = "local_dev"
+    deployment_profile: Literal[
+        "local_dev", "personal_prod", "public_demo", "business"
+    ] = "local_dev"
     jwt_secret: str = ""
     encryption_key: str = ""
     jwt_access_ttl_minutes: int = 60
@@ -276,6 +278,13 @@ class JarvisSettings(BaseSettings):
     ai_tool_selector_timeout: int = 10
     ai_tool_selector_max_tools: int = 20
 
+    # --- Model gateway tuning ----------------------------------------------
+    # Comma-separated provider=limit pairs, e.g. "groq=30,openrouter=40".
+    provider_rpm_limits: str = ""
+    # JSON per-1K-token prices, e.g. {"groq":{"prompt":0.0001,"completion":0.0002}}.
+    # Empty means cost is reported as not configured rather than estimated.
+    provider_prices: str = ""
+
     # --- Vision routing -----------------------------------------------------
     vision_provider: str = "ollama_cloud"
     vision_model: str = "gemma4:cloud"
@@ -284,25 +293,72 @@ class JarvisSettings(BaseSettings):
     tts_provider: str = "azure"  # azure | edge_tts | elevenlabs
     stt_provider: str = "groq"  # groq | azure | elevenlabs
 
+    # --- Platform: MCP, external connectors, coding-agent runner -----------
+    # JSON array of MCP server configs: [{"server_id","name","endpoint_url",
+    # "allowed_tools","risk_level","allow_private_network"}]. Credentials stay
+    # in the environment; this file only lists non-secret connection details.
+    mcp_servers: str = Field(default="", validation_alias="JARVIS_MCP_SERVERS")
+    mcp_host_enabled: bool = Field(default=True, validation_alias="JARVIS_MCP_HOST_ENABLED")
+    mcp_timeout_s: int = Field(default=20, validation_alias="JARVIS_MCP_TIMEOUT_S")
+    # Outbound connector probes. Probes only run for configured connectors.
+    connector_timeout_s: int = Field(default=10, validation_alias="JARVIS_CONNECTOR_TIMEOUT_S")
+    # Coding-agent command template. Empty means "detect on PATH, never guess".
+    coding_agent_command: str = Field(default="", validation_alias="JARVIS_CODING_AGENT_COMMAND")
+    coding_agent_args: str = Field(default="run", validation_alias="JARVIS_CODING_AGENT_ARGS")
+    coding_agent_timeout_s: int = Field(
+        default=300, validation_alias="JARVIS_CODING_AGENT_TIMEOUT_S"
+    )
+    coding_agent_max_output_bytes: int = Field(
+        default=200_000, validation_alias="JARVIS_CODING_AGENT_MAX_OUTPUT_BYTES"
+    )
+
     # --- Logging ------------------------------------------------------------
     log_level: str = "INFO"
     log_format: Literal["json", "console"] = Field(default="console")
 
     # --- Sub-settings (composed manually) -----------------------------------
-    opencode: OpenCodeSettings = Field(default_factory=OpenCodeSettings)
-    ollama_cloud: OllamaCloudSettings = Field(default_factory=OllamaCloudSettings)
-    ollama_gateway: OllamaGatewaySettings = Field(default_factory=OllamaGatewaySettings)
-    ollama_local: LocalOllamaSettings = Field(default_factory=LocalOllamaSettings)
-    openrouter: OpenRouterSettings = Field(default_factory=OpenRouterSettings)
-    openai_compat: OpenAICompatibleSettings = Field(default_factory=OpenAICompatibleSettings)
-    nvidia: NvidiaNimSettings = Field(default_factory=NvidiaNimSettings)
-    groq: GroqSettings = Field(default_factory=GroqSettings)
-    gemini: GeminiSettings = Field(default_factory=GeminiSettings)
-    elevenlabs: ElevenLabsSettings = Field(default_factory=ElevenLabsSettings)
-    azure_speech: AzureSpeechSettings = Field(default_factory=AzureSpeechSettings)
-    obsidian: ObsidianSettings = Field(default_factory=ObsidianSettings)
-    memory: MemorySettings = Field(default_factory=MemorySettings)
-    server: ServerSettings = Field(default_factory=ServerSettings)
+    # Each sub-settings object reads its own ``*_`` prefixed environment
+    # variables.  The ``validation_alias`` values stop the root settings from
+    # interpreting unrelated ambient variables with these plain names (for
+    # example ``OPENCODE=1`` or ``SERVER=...``) as nested model payloads.
+    # Without the aliases, such a variable raises a ``ValidationError`` and
+    # the whole application fails to start.
+    opencode: OpenCodeSettings = Field(
+        default_factory=OpenCodeSettings, validation_alias="JARVIS_OPENCODE"
+    )
+    ollama_cloud: OllamaCloudSettings = Field(
+        default_factory=OllamaCloudSettings, validation_alias="JARVIS_OLLAMA_CLOUD"
+    )
+    ollama_gateway: OllamaGatewaySettings = Field(
+        default_factory=OllamaGatewaySettings, validation_alias="JARVIS_OLLAMA_GATEWAY"
+    )
+    ollama_local: LocalOllamaSettings = Field(
+        default_factory=LocalOllamaSettings, validation_alias="JARVIS_OLLAMA_LOCAL"
+    )
+    openrouter: OpenRouterSettings = Field(
+        default_factory=OpenRouterSettings, validation_alias="JARVIS_OPENROUTER"
+    )
+    openai_compat: OpenAICompatibleSettings = Field(
+        default_factory=OpenAICompatibleSettings, validation_alias="JARVIS_OPENAI_COMPAT"
+    )
+    nvidia: NvidiaNimSettings = Field(
+        default_factory=NvidiaNimSettings, validation_alias="JARVIS_NVIDIA"
+    )
+    groq: GroqSettings = Field(default_factory=GroqSettings, validation_alias="JARVIS_GROQ")
+    gemini: GeminiSettings = Field(
+        default_factory=GeminiSettings, validation_alias="JARVIS_GEMINI"
+    )
+    elevenlabs: ElevenLabsSettings = Field(
+        default_factory=ElevenLabsSettings, validation_alias="JARVIS_ELEVENLABS"
+    )
+    azure_speech: AzureSpeechSettings = Field(
+        default_factory=AzureSpeechSettings, validation_alias="JARVIS_AZURE_SPEECH"
+    )
+    obsidian: ObsidianSettings = Field(
+        default_factory=ObsidianSettings, validation_alias="JARVIS_OBSIDIAN"
+    )
+    memory: MemorySettings = Field(default_factory=MemorySettings, validation_alias="JARVIS_MEMORY")
+    server: ServerSettings = Field(default_factory=ServerSettings, validation_alias="JARVIS_SERVER")
 
     @property
     def ai_primary_provider_explicit(self) -> bool:

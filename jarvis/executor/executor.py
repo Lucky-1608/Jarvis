@@ -58,7 +58,7 @@ class Executor:
         principal: AuthPrincipal | None = None,
         approval_map: dict[int, str] | None = None,
         persist_checkpoints: bool = False,
-        enforce_policy: bool = False,
+        enforce_policy: bool = True,
         untrusted_context: bool = False,
     ) -> ExecutionPlan:
         """Execute DAG waves in dependency order, running independent steps in parallel."""
@@ -159,7 +159,7 @@ class Executor:
         confirmed: bool = False,
         principal: AuthPrincipal | None = None,
         approval_id: str | None = None,
-        enforce_policy: bool = False,
+        enforce_policy: bool = True,
         untrusted_context: bool = False,
         check_cancelled: Any | None = None,
         reference: str | None = None,
@@ -191,9 +191,9 @@ class Executor:
                 ))
 
         if not step.tool_name:
-            step.status = StepStatus.COMPLETED
-            step.verification_status = "verified"
-            step.result = {"note": "Reasoning step completed"}
+            step.status = StepStatus.FAILED
+            step.verification_status = "failed_verification"
+            step.error = "Reasoning tasks must run through the unified orchestrator"
             return
 
         await emit(EventTypes.TOOL_STARTED)
@@ -216,44 +216,55 @@ class Executor:
             await emit(EventTypes.TOOL_FAILED, error=step.error)
             return
 
-        # Policy enforcement
-        if enforce_policy:
-            decision = await policy_engine.evaluate_tool_call(
-                principal=principal,
-                tool=tool,
-                validated_args=validated_args,
-                approval_id=approval_id,
-                plan_id=plan.plan_id if plan else None,
-                step_id=reference if plan else None,
-                target_resource=target_resource,
-                untrusted_context=untrusted_context,
-                correlation_id=correlation_id,
-                create_approval_if_needed=not specialist_read_only,
-            )
-            step.risk_level = decision.risk_level.value
-            if decision.decision == "require_approval":
-                if specialist_read_only:
-                    step.status = StepStatus.FAILED
-                    step.error = "Protected actions require an explicit approved workflow step."
-                    await emit(EventTypes.TOOL_FAILED, error=step.error)
-                    return
-                step.status = StepStatus.AWAITING_APPROVAL
-                step.approval_id = decision.approval_id
-                step.error = decision.reason
-                await emit("approval.required", approval_id=step.approval_id)
-                return
-            if decision.decision == "deny":
+        from jarvis.automation.desktop.tools import INPUT_TOOLS, snapshot_target
+
+        if tool.name in INPUT_TOOLS:
+            try:
+                from jarvis.config.settings import get_settings
+
+                if get_settings().server.deployment_profile == "public_demo":
+                    raise PermissionError("Demo environment")
+                if not principal or principal.user_id != 1 or not principal.is_admin or principal.device_id:
+                    raise PermissionError("Interactive owner required")
+                validated_args["_binding"] = await asyncio.to_thread(snapshot_target, tool.name, validated_args)
+            except (RuntimeError, ValueError, OSError, KeyError) as exc:
                 step.status = StepStatus.FAILED
+                step.error = "Desktop target unavailable or unauthorized"
                 step.verification_status = "failed_verification"
-                step.error = decision.reason
-                await emit(EventTypes.TOOL_FAILED, error=step.error)
+                await emit(EventTypes.TOOL_FAILED, error=step.error, reason=type(exc).__name__)
                 return ToolResult(success=False, error=step.error, metadata={"denied": True})
-        elif tool.metadata.dangerous and not confirmed:
+
+        # Keep the legacy keyword for callers. A flag cannot bypass policy.
+        decision = await policy_engine.evaluate_tool_call(
+            principal=principal,
+            tool=tool,
+            validated_args=validated_args,
+            approval_id=approval_id,
+            plan_id=plan.plan_id if plan else None,
+            step_id=reference if plan else None,
+            target_resource=target_resource,
+            untrusted_context=untrusted_context,
+            correlation_id=correlation_id,
+            create_approval_if_needed=not specialist_read_only,
+        )
+        step.risk_level = decision.risk_level.value
+        if decision.decision == "require_approval":
+            if specialist_read_only:
+                step.status = StepStatus.FAILED
+                step.error = "Protected actions require an explicit approved workflow step."
+                await emit(EventTypes.TOOL_FAILED, error=step.error)
+                return
+            step.status = StepStatus.AWAITING_APPROVAL
+            step.approval_id = decision.approval_id
+            step.error = decision.reason
+            await emit("approval.required", approval_id=step.approval_id)
+            return
+        if decision.decision == "deny":
             step.status = StepStatus.FAILED
             step.verification_status = "failed_verification"
-            step.error = f"Tool '{tool.name}' is dangerous and requires explicit approval."
-            return
-
+            step.error = decision.reason
+            await emit(EventTypes.TOOL_FAILED, error=step.error)
+            return ToolResult(success=False, error=step.error, metadata={"denied": True})
         # Bounded retry loop (only retry idempotent tools or pre-execution transient errors)
         max_attempts = max(1, (step.max_retries + 1) if tool.metadata.idempotent and not approval_id else 1)
         result = ToolResult(success=False, error="Not executed")
@@ -261,7 +272,7 @@ class Executor:
         retries_done = 0
 
         for attempt in range(1, max_attempts + 1):
-            if (enforce_policy and policy_engine.is_paused) or policy_engine.is_plan_cancelled(plan.plan_id if plan else None) or (
+            if policy_engine.is_paused or policy_engine.is_plan_cancelled(plan.plan_id if plan else None) or (
                 check_cancelled and await check_cancelled()
             ):
                 step.status, step.error = StepStatus.CANCELLED, "Workflow cancelled"
@@ -271,6 +282,10 @@ class Executor:
                 await emit("executor.tool_dispatched", attempt=step.attempts)
             actor_token = tool_actor.set(principal)
             try:
+                if tool.name in INPUT_TOOLS and validated_args["_binding"] != await asyncio.to_thread(
+                    snapshot_target, tool.name, validated_args
+                ):
+                    raise RuntimeError("Desktop target changed after approval")
                 result = await asyncio.wait_for(
                     tool.execute(**validated_args),
                     timeout=step.timeout_s or tool.metadata.timeout_s,
@@ -296,7 +311,7 @@ class Executor:
 
         duration_ms = time.perf_counter() * 1000 - start
         outcome = await self._verifier.evaluate_tool_result(tool, result)
-        if enforce_policy and outcome.passed and step.risk_level != "low" and not outcome.independent_check:
+        if outcome.passed and step.risk_level != "low" and not outcome.independent_check:
             outcome = replace(outcome, status="unverified")
         step.verification_status = outcome.status
 
@@ -325,9 +340,26 @@ class Executor:
             correlation_id=correlation_id,
             agent_id=step.agent_id,
         )
+        # The shared inspector can operate best-effort. Only expose a durable ID.
+        try:
+            from jarvis.database.core import AsyncSessionLocal
+            from jarvis.database.models import ToolCallRecord
+
+            async with AsyncSessionLocal() as db:
+                recorded = await db.get(ToolCallRecord, tool_call_id)
+        except Exception as exc:
+            logger.error("executor.evidence_unavailable", error_type=type(exc).__name__)
+            recorded = None
+        if recorded is None:
+            step.evidence_id = None
+            step.status = StepStatus.FAILED
+            step.error = "Tool record unavailable. Inspect the target before any retry."
+            step.verification_status = "unverified"
+            await emit(EventTypes.TOOL_FAILED, error=step.error)
+            return ToolResult(success=False, error=step.error, metadata={"verification_status": "unverified"})
         step.evidence_id = tool_call_id
 
-        if step.status == StepStatus.COMPLETED and (tool.metadata.dangerous or enforce_policy):
+        if step.status == StepStatus.COMPLETED:
             receipt = await TruthSealManager.persist_receipt(
                 action_type=tool.name,
                 parameters=validated_args,
@@ -339,6 +371,14 @@ class Executor:
                 user_id=principal.user_id if principal else (plan.user_id if plan else None),
                 correlation_id=correlation_id,
             )
+            if not receipt["receipt_id"]:
+                step.verification_status = "unverified"
+                step.status = StepStatus.FAILED
+                step.error = "Receipt unavailable. Inspect the target before any retry."
+                await emit(EventTypes.TOOL_FAILED, error=step.error)
+                return ToolResult(success=False, error=step.error, metadata={
+                    "verification_status": "unverified", "tool_call_id": tool_call_id,
+                })
             result.metadata["truth_seal"] = receipt["receipt_id"]
             result.metadata["receipt"] = receipt
 
@@ -367,7 +407,7 @@ class Executor:
         confirmed: bool = False,
         principal: AuthPrincipal | None = None,
         approval_id: str | None = None,
-        enforce_policy: bool = False,
+        enforce_policy: bool = True,
         target_resource: str = "",
         correlation_id: str | None = None,
     ) -> ToolResult:

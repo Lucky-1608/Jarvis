@@ -58,6 +58,7 @@ class AuthPrincipal:
     auth_type: str = "jwt"  # jwt | api_key | device | local_owner
     device_id: str | None = None
     scopes: tuple[str, ...] = field(default_factory=tuple)
+    session_id: str | None = None
 
     @property
     def is_admin(self) -> bool:
@@ -125,6 +126,47 @@ def origin_allowed(connection: HTTPConnection) -> bool:
     return origin in {f"http://{host}", f"https://{host}", *browser_origins()}
 
 
+async def credential_active(principal: AuthPrincipal, path: str) -> bool:
+    """Recheck session or device at request and ticket redemption time."""
+    from jarvis.database.core import AsyncSessionLocal
+    from jarvis.database.models import Device, User, UserSession
+
+    if not principal.session_id and not principal.device_id:
+        return True  # legacy short-lived access token or trusted local owner
+    async with AsyncSessionLocal() as db:
+        if principal.device_id:
+            scopes = set(principal.scopes)
+            needed = {
+                "/api/chat": "chat:send",
+                "/api/chat/stream": "chat:send",
+                "/api/ws/companion": "companion:read",
+                "/api/hud/ws": "events:read",
+                "/api/hud/events/stream": "events:read",
+                "/api/voice/stream": "voice:use",
+                "/api/voice/tts_stream": "voice:use",
+                "/api/voice/speak": "voice:use",
+                "/api/voice/transcribe": "voice:use",
+            }.get(path)
+            if path == "/api/tools/execute":
+                if not any(s.startswith("tool:") for s in scopes):
+                    return False
+            elif path not in {"/api/auth/me", "/api/auth/ws-ticket"} and needed not in scopes:
+                return False
+            return bool(await db.scalar(select(Device.device_id).where(
+                Device.device_id == principal.device_id, Device.user_id == principal.user_id,
+                Device.organization_id == principal.organization_id, Device.is_revoked.is_(False),
+            )))
+        return bool(await db.scalar(
+            select(UserSession.id).join(User, User.id == UserSession.user_id).where(
+                UserSession.session_id == principal.session_id,
+                UserSession.user_id == principal.user_id,
+                UserSession.revoked_at.is_(None), UserSession.expires_at > datetime.now(UTC),
+                User.is_active.is_(True), User.role == principal.role,
+                User.organization_id == principal.organization_id,
+            )
+        ))
+
+
 async def resolve_principal_from_connection(connection: HTTPConnection) -> AuthPrincipal | None:
     """Resolve an AuthPrincipal from Bearer JWT, X-Device-Token, X-API-Key, or local loopback."""
     # 1. Bearer JWT
@@ -135,21 +177,26 @@ async def resolve_principal_from_connection(connection: HTTPConnection) -> AuthP
             return None
         try:
             payload = security_manager.decode_token(token, expected_type="access")
-            return AuthPrincipal(
+            principal = AuthPrincipal(
                 user_id=int(payload["sub"]),
                 username=str(payload.get("username", "user")),
                 role=str(payload.get("role", "user")),
                 organization_id=payload.get("org_id"),
                 auth_type="jwt",
                 scopes=tuple(payload.get("scopes") or ()),
+                session_id=payload.get("sid"),
             )
+            return principal if await credential_active(principal, connection.url.path) else None
         except Exception:
             return None
 
     # 2. Paired device token
     device_token = connection.headers.get("x-device-token", "").strip()
     if device_token:
-        return await _authenticate_device_token(device_token)
+        principal = await _authenticate_device_token(device_token)
+        if principal and await credential_active(principal, connection.url.path):
+            return principal
+        return None
 
     # 3. Owner X-API-Key (backward compatibility for CLI, bridges, existing tests)
     supplied_key = connection.headers.get("x-api-key", "")
@@ -196,7 +243,7 @@ async def _authenticate_device_token(raw_token: str) -> AuthPrincipal | None:
             if row is None:
                 return None
             device, user = row
-            if not user.is_active:
+            if not user.is_active or device.organization_id != user.organization_id:
                 return None
             device.last_seen_at = datetime.now(UTC)
             await session.commit()
@@ -256,7 +303,7 @@ async def authenticate_websocket(websocket: WebSocket) -> bool:
     if origin_allowed(websocket):
         if ticket:
             principal = consume_websocket_ticket_principal(ticket, websocket.url.path)
-            if principal is not None:
+            if principal is not None and await credential_active(principal, websocket.url.path):
                 websocket.state.principal = principal
                 return True
         else:

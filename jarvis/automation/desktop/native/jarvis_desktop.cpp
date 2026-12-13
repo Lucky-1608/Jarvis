@@ -57,7 +57,8 @@ int write_wstring_buf(const std::wstring& src, wchar_t* out_buf, int buf_len) {
     if (!out_buf || buf_len <= 0) return -1;
     size_t copy_len = src.size();
     if (copy_len >= (size_t)buf_len) {
-        copy_len = (size_t)(buf_len - 1);
+        out_buf[0] = L'\0';
+        return copy_len < INT_MAX ? -static_cast<int>(copy_len + 1) : -1;
     }
     wmemcpy(out_buf, src.c_str(), copy_len);
     out_buf[copy_len] = L'\0';
@@ -68,13 +69,17 @@ std::wstring get_process_name_by_pid(DWORD pid) {
     if (pid == 0) return L"";
     HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!hProc) return L"";
-    wchar_t path[MAX_PATH] = {0};
-    DWORD sz = MAX_PATH;
+    std::vector<wchar_t> path(512);
     std::wstring result;
-    if (QueryFullProcessImageNameW(hProc, 0, path, &sz)) {
-        std::wstring full(path);
-        size_t pos = full.find_last_of(L"\\/");
-        result = (pos != std::wstring::npos) ? full.substr(pos + 1) : full;
+    while (path.size() <= 32768) {
+        DWORD size = static_cast<DWORD>(path.size());
+        if (QueryFullProcessImageNameW(hProc, 0, path.data(), &size)) {
+            std::wstring full(path.data(), size);
+            result = full.substr(full.find_last_of(L"\\/") + 1);
+            break;
+        }
+        if (GetLastError() != ERROR_INSUFFICIENT_BUFFER) break;
+        path.resize(path.size() * 2);
     }
     CloseHandle(hProc);
     return result;
@@ -84,7 +89,7 @@ bool is_process_elevated(DWORD pid) {
     HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!hProc) return true; // Assume elevated/protected if access is denied (UIPI boundary)
     HANDLE hToken = nullptr;
-    bool elevated = false;
+    bool elevated = true;
     if (OpenProcessToken(hProc, TOKEN_QUERY, &hToken)) {
         TOKEN_ELEVATION elev{};
         DWORD retLen = 0;
@@ -384,18 +389,7 @@ __declspec(dllexport) int __cdecl jarvis_activate_window(uint64_t hwnd_val) {
     if (IsIconic(hwnd)) {
         ShowWindow(hwnd, SW_RESTORE);
     }
-    if (SetForegroundWindow(hwnd)) return 1;
-    // Standard foreground lock fallback without bypassing UIPI
-    DWORD fgThread = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);
-    DWORD curThread = GetCurrentThreadId();
-    if (fgThread != curThread) {
-        AttachThreadInput(curThread, fgThread, TRUE);
-        BOOL ok = SetForegroundWindow(hwnd);
-        BringWindowToTop(hwnd);
-        AttachThreadInput(curThread, fgThread, FALSE);
-        return ok ? 1 : 0;
-    }
-    return 0;
+    return SetForegroundWindow(hwnd) && GetForegroundWindow() == hwnd ? 1 : 0;
 }
 
 __declspec(dllexport) int __cdecl jarvis_position_window(uint64_t hwnd_val, int x, int y, int width, int height) {
@@ -450,11 +444,34 @@ __declspec(dllexport) int __cdecl jarvis_get_focused_element_info(wchar_t* json_
     if (bAutoId) SysFreeString(bAutoId);
     if (bClass) SysFreeString(bClass);
 
+    SAFEARRAY* runtimeId = nullptr;
+    std::wstringstream identity;
+    if (SUCCEEDED(elem->GetRuntimeId(&runtimeId)) && runtimeId) {
+        LONG lo = 0, hi = -1;
+        if (SUCCEEDED(SafeArrayGetLBound(runtimeId, 1, &lo)) &&
+            SUCCEEDED(SafeArrayGetUBound(runtimeId, 1, &hi)) &&
+            hi >= lo && hi - lo < 128) {
+            for (LONG i = lo; i <= hi; ++i) {
+                int part = 0;
+                if (FAILED(SafeArrayGetElement(runtimeId, &i, &part))) {
+                    identity.str(L"");
+                    break;
+                }
+                identity << part << L".";
+            }
+        }
+        SafeArrayDestroy(runtimeId);
+    }
+    BOOL hasFocus = FALSE;
+    const bool safeFocus = SUCCEEDED(elem->get_CurrentHasKeyboardFocus(&hasFocus)) && hasFocus &&
+        SUCCEEDED(elem->get_CurrentIsPassword(&isPassword)) &&
+        SUCCEEDED(elem->get_CurrentIsEnabled(&isEnabled));
     elem->Release();
     uia->Release();
 
     std::wstringstream ss;
-    ss << L"{\"available\":true"
+    ss << L"{\"available\":" << (safeFocus ? L"true" : L"false")
+       << L",\"focus_id\":\"" << identity.str() << L"\""
        << L",\"control_type\":" << (long)ctype
        << L",\"name\":\"" << escape_json(name) << L"\""
        << L",\"automation_id\":\"" << escape_json(autoId) << L"\""
@@ -504,11 +521,14 @@ __declspec(dllexport) int __cdecl jarvis_send_utf16_unit(uint16_t code_unit) {
     inputs[1].ki.wScan = code_unit;
     inputs[1].ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
 
+    if (code_unit >= 0xD800 && code_unit <= 0xDFFF) return 0;
     UINT sent = SendInput(2, inputs, sizeof(INPUT));
     return sent == 2 ? 1 : 0;
 }
 
 __declspec(dllexport) int __cdecl jarvis_send_utf16_surrogate_pair(uint16_t high_surrogate, uint16_t low_surrogate) {
+    if (high_surrogate < 0xD800 || high_surrogate > 0xDBFF ||
+        low_surrogate < 0xDC00 || low_surrogate > 0xDFFF) return 0;
     INPUT inputs[4]{};
     inputs[0].type = INPUT_KEYBOARD;
     inputs[0].ki.wScan = high_surrogate;
@@ -540,7 +560,18 @@ __declspec(dllexport) int __cdecl jarvis_send_virtual_key(uint16_t vk, int is_ke
     return sent == 1 ? 1 : 0;
 }
 
+__declspec(dllexport) int __cdecl jarvis_mouse_button(int button, int released) {
+    if (button < 0 || button > 2) return 0;
+    const DWORD down[] = { MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_MIDDLEDOWN };
+    const DWORD up[] = { MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_MIDDLEUP };
+    INPUT event{};
+    event.type = INPUT_MOUSE;
+    event.mi.dwFlags = released ? up[button] : down[button];
+    return SendInput(1, &event, sizeof(INPUT)) == 1;
+}
+
 __declspec(dllexport) int __cdecl jarvis_send_mouse_move(int x, int y) {
+    if (!MonitorFromPoint(POINT{x, y}, MONITOR_DEFAULTTONULL)) return 0;
     LONG dx = 0, dy = 0;
     map_to_virtual_desktop(x, y, dx, dy);
     INPUT input{};
@@ -704,6 +735,7 @@ __declspec(dllexport) int __cdecl jarvis_get_clipboard_text(wchar_t* out_buf, in
 
 __declspec(dllexport) int __cdecl jarvis_capture_screen_bgra(int x, int y, int width, int height, uint8_t* out_buf, int max_bytes) {
     if (!out_buf || width <= 0 || height <= 0) return -1;
+    if (width > 16384 || height > 16384 || int64_t(width) * height > 33554432) return -2;
     int required = width * height * 4;
     if (max_bytes < required) return -2;
 
@@ -731,7 +763,7 @@ __declspec(dllexport) int __cdecl jarvis_capture_screen_bgra(int x, int y, int w
         bmi.bmiHeader.biBitCount = 32;
         bmi.bmiHeader.biCompression = BI_RGB;
         int lines = GetDIBits(hMem, hBmp, 0, (UINT)height, out_buf, &bmi, DIB_RGB_COLORS);
-        if (lines == 0) ok = FALSE;
+        if (lines != height) ok = FALSE;
     }
 
     DeleteObject(hBmp);

@@ -3,7 +3,24 @@ from .api_agent import ApiAgent
 from .backend_agent import BackendAgent
 from .browser_agent import BrowserAgent
 from .database_agent import DatabaseAgent
+from .distillation_agent import DistillationAgent
 from .documentation_agent import DocumentationAgent
+from .domain_agents import (
+    CRMAgent,
+    CustomerSupportAgent,
+    DataScienceAgent,
+    HealthAgent,
+    HRAgent,
+    LegalResearchAgent,
+    MachineLearningAgent,
+    MarketResearchAgent,
+    MedicalResearchAgent,
+    MeetingAgent,
+    ProductManagerAgent,
+    ProjectManagerAgent,
+    SalesAgent,
+    TravelAgent,
+)
 from .finance_agent import FinanceAgent
 from .frontend_agent import FrontendAgent
 from .inventory_agent import InventoryAgent
@@ -15,7 +32,6 @@ from .plugin_agent import PluginAgent
 from .productivity_agent import ProductivityAgent
 from .ui_ux_agent import UiUxAgent
 from .writing_agent import WritingAgent
-from .distillation_agent import DistillationAgent
 
 __all__ = [
     "UiUxAgent",
@@ -35,5 +51,19 @@ __all__ = [
     "MaintenanceAgent",
     "FrontendAgent",
     "DatabaseAgent",
-    "DistillationAgent"
+    "DistillationAgent",
+    "DataScienceAgent",
+    "MachineLearningAgent",
+    "MeetingAgent",
+    "MarketResearchAgent",
+    "ProductManagerAgent",
+    "ProjectManagerAgent",
+    "CustomerSupportAgent",
+    "SalesAgent",
+    "CRMAgent",
+    "HRAgent",
+    "TravelAgent",
+    "HealthAgent",
+    "LegalResearchAgent",
+    "MedicalResearchAgent",
 ]

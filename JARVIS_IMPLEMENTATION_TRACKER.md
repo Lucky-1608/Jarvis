@@ -1,5 +1,9 @@
 # JARVIS OS — Persistent Implementation Tracker
 
+See the [current engineering tracker](docs/engineering/IMPLEMENTATION_TRACKER.md) for
+the Windows baseline, evidence limits and next assignments. The phase checklist
+below records the earlier implementation report.
+
 **Baseline Commit:** `0da4762`  
 **Audit Commit:** `51ea32a`  
 **Current Phase:** Phases 0–20 Completed (`64 passed, 1 skipped` in sandboxed `pytest`; `3/3 passed` unsandboxed Win32 Notepad test; `npm run build` exited `0`)

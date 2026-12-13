@@ -28,6 +28,7 @@ from jarvis.providers.base import (
     ProviderHealth,
     StreamChunk,
 )
+from jarvis.providers.sse import stream_openai_sse
 
 logger = structlog.get_logger(__name__)
 
@@ -377,6 +378,8 @@ class OllamaGatewayProvider(AIProvider):
         model: str | None = None,
         temperature: float = 0.7,
         max_tokens: int = 4096,
+        tools: list[dict[str, Any]] | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> AsyncIterator[StreamChunk]:
         self._validate_ready()
 
@@ -387,9 +390,15 @@ class OllamaGatewayProvider(AIProvider):
 
         model = model or self._default_model
         payload = self._prepare_chat_payload(
-            messages, model=model, temperature=temperature, max_tokens=max_tokens,
+            messages,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            tools=tools,
+            response_format=response_format,
         )
         payload["stream"] = True
+        payload["stream_options"] = {"include_usage": True}
 
         try:
             async with self._client() as client:
@@ -400,28 +409,10 @@ class OllamaGatewayProvider(AIProvider):
                     headers=self._headers(),
                 ) as resp:
                     resp.raise_for_status()
-                    async for line in resp.aiter_lines():
-                        if not line or not line.startswith("data: "):
-                            continue
-                        data_str = line[6:]
-                        if data_str.strip() == "[DONE]":
-                            yield StreamChunk(done=True, model=model, provider=self.name)
-                            return
-
-                        try:
-                            data = json.loads(data_str)
-                        except json.JSONDecodeError:
-                            continue
-
-                        model = data.get("model") or model
-                        delta = (data.get("choices") or [{}])[0].get("delta") or {}
-                        content = delta.get("content") or ""
-                        if content:
-                            yield StreamChunk(
-                                content=content,
-                                model=model,
-                                provider=self.name,
-                            )
+                    async for chunk in stream_openai_sse(
+                        resp.aiter_lines(), provider=self.name, model=model
+                    ):
+                        yield chunk
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
             if status in (401, 403):

@@ -32,7 +32,7 @@ from jarvis.events.bus import Event, EventTypes, get_event_bus
 from jarvis.executor.executor import Executor
 from jarvis.memory.context_manager import ContextManager
 from jarvis.memory.memory_manager import MemoryManager
-from jarvis.planner.planner import MAX_PLAN_STEPS, ExecutionPlan, PlanStep, Planner, save_plan
+from jarvis.planner.planner import MAX_PLAN_STEPS, ExecutionPlan, Planner, PlanStep, save_plan
 from jarvis.providers.base import Message, StreamChunk
 from jarvis.router.ai_router import AIRouter
 from jarvis.router.tool_selector import ToolSelector
@@ -179,9 +179,17 @@ class JarvisBrain:
         from jarvis.tools.builtin.n8n_tools import get_n8n_tools
         self._tools.register_many(get_n8n_tools())
         self._tools.register_many(get_market_tools())
+        # The specialist factory is authoritative for these deterministic tools.
+        # Resolve them through the normal execution gateway, never an agent-local bypass.
+        from jarvis.tools.builtin.domain_workflow_tools import get_domain_workflow_tools
+        self._tools.register_many(get_domain_workflow_tools(), allow_override=False)
         from jarvis.tools.builtin.utility_tools import get_utility_tools
         self._tools.register_many(get_utility_tools())
-        from jarvis.tools.builtin.workflow_tools import AnalyzeCSVTool, CustomerOrdersTool, ScheduleReminderTool
+        from jarvis.tools.builtin.workflow_tools import (
+            AnalyzeCSVTool,
+            CustomerOrdersTool,
+            ScheduleReminderTool,
+        )
         self._tools.register_many([AnalyzeCSVTool(), CustomerOrdersTool(), ScheduleReminderTool()])
 
         # 3b. Knowledge Graph tools
@@ -244,6 +252,7 @@ class JarvisBrain:
         import importlib.util
         import inspect
         from pathlib import Path
+
         from jarvis.tools.base import Tool
 
         learned_dir = Path(__file__).parent.parent / "tools" / "learned"
@@ -287,29 +296,29 @@ class JarvisBrain:
             user_input_db: A pure string with base64 data stripped or converted to text
         """
         import base64
-        import tempfile
         import os
+        import tempfile
 
         # Match: --- File: filename --- \n data:mime/type;base64,data \n --- End ... ---
         pattern = re.compile(
             r"---\s*File:\s*(.*?)\s*---\s*\n?data:(.*?);base64,(.*?)\s*\n?---\s*End[^\n]*\s*---",
             re.DOTALL
         )
-        
+
         parts_llm = []
         parts_db = []
         last_idx = 0
-        
+
         for match in pattern.finditer(user_input):
             filename = match.group(1).strip()
             mime_type = match.group(2).strip()
             b64_data = match.group(3).strip()
-            
+
             text_before = user_input[last_idx:match.start()].strip()
             if text_before:
                 parts_llm.append({"type": "text", "text": text_before})
                 parts_db.append(text_before)
-                
+
             try:
                 if mime_type.startswith("image/"):
                     parts_llm.append({
@@ -328,16 +337,16 @@ class JarvisBrain:
 
                     file_bytes = base64.b64decode(b64_data, validate=True)
                     ext = os.path.splitext(filename)[1] or ".tmp"
-                        
+
                     with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
                         tmp.write(file_bytes)
                         tmp_path = tmp.name
-                        
+
                     try:
                         md = MarkItDown()
                         result = md.convert(tmp_path)
                         extracted_text = result.text_content
-                        
+
                         prompt_injection = (
                             f"\n[Attached Document: {filename}]\n"
                             f"--- BEGIN DOCUMENT CONTENT ---\n{extracted_text}\n--- END DOCUMENT CONTENT ---\n"
@@ -356,24 +365,24 @@ class JarvisBrain:
                             pass
             except Exception as e:
                 logger.error("brain.multimodal_parse_error", error=str(e))
-                
+
             last_idx = match.end()
-            
+
         remaining_text = user_input[last_idx:].strip()
         if remaining_text:
             parts_llm.append({"type": "text", "text": remaining_text})
             parts_db.append(remaining_text)
-            
+
         if not parts_llm:
             return user_input, user_input
-            
+
         db_str = "\n".join(parts_db)
-        
+
         if all(p["type"] == "text" for p in parts_llm):
             llm_val = "\n".join(p["text"] for p in parts_llm)
         else:
             llm_val = parts_llm
-            
+
         return llm_val, db_str
 
     # -- Main Processing Pipeline -------------------------------------------
@@ -401,6 +410,8 @@ class JarvisBrain:
             goal=goal, user_id=principal.user_id, organization_id=principal.organization_id,
             correlation_id=correlation_id or uuid.uuid4().hex, metadata={"runtime": True, "channel": channel},
         )
+        if self._context is None or self._memory is None or self._planner is None:
+            raise RuntimeError("Core workflow services are unavailable")
         runtime = self._orchestrator
         await runtime.event(request, "goal.received", "goal", channel=channel)
         if deterministic_reply and (reply := await deterministic_reply()) is not None:
@@ -496,9 +507,44 @@ class JarvisBrain:
         }
         return result
 
+    async def run_specialist(
+        self, goal: str, name: str, principal: AuthPrincipal, correlation_id: str,
+        *, review: bool = False, max_review_turns: int = 1,
+    ) -> JarvisResponse:
+        """Honor explicit routing while retaining the same graph, approval and evidence path."""
+        from jarvis.team.registry import team_registry
+
+        if self._context is None or self._memory is None:
+            raise RuntimeError("Specialist context is unavailable")
+        cls = team_registry.get_agent(name)
+        if not cls or not goal.strip() or principal.user_id is None:
+            raise ValueError("A registered specialist and authenticated task are required")
+        steps = [PlanStep(0, goal[:500], agent_id=cls.name, expected_output="Task result with evidence")]
+        if not 1 <= max_review_turns <= 5 or (review and cls.name == "Reviewer Agent"):
+            raise ValueError("Independent review needs a separate worker and a bounded budget")
+        if review:
+            steps.append(PlanStep(1, "Review the result against the original task",
+                                  agent_id="Reviewer Agent", depends_on=[0]))
+        plan = ExecutionPlan(goal=goal, steps=steps, user_id=principal.user_id,
+                             organization_id=principal.organization_id, correlation_id=correlation_id,
+                             metadata={"runtime": True, "channel": "web",
+                                       "review_turns": max_review_turns if review else 0})
+        plan.validate_dag()
+        await save_plan(plan)
+        await self._orchestrator.event(plan, "goal.received", "goal", channel="web")
+        await self._orchestrator.event(plan, "intent.resolved", "intent", complexity="workflow")
+        await self._orchestrator.event(plan, EventTypes.PLAN_CREATED, "plan:1", steps=len(steps))
+        snapshot = await self._context.snapshot(goal, goal, principal)
+        result = await self.execute_workflow(plan, principal, snapshot=snapshot)
+        self._memory.add_to_conversation("user", goal[:2500], scope=snapshot.scope)
+        self._memory.add_to_conversation("assistant", result.content[:2500], scope=snapshot.scope)
+        return result
+
     async def execute_workflow(self, plan: ExecutionPlan, principal: AuthPrincipal, *, snapshot=None,
-                               context: str | None = None) -> JarvisResponse:
+                               context: str | None = None, resume: bool = False) -> JarvisResponse:
         """Execute or resume a saved plan and produce the user-facing JARVIS response."""
+        if principal.user_id is None or self._context is None:
+            raise PermissionError("Workflow requires an authenticated context")
         if snapshot is None:
             snapshot = await self._context.snapshot(plan.goal, plan.goal, principal)
         if context is None:
@@ -511,6 +557,8 @@ class JarvisBrain:
                 response = JarvisResponse(content="I cancelled the workflow. Any actions already started are listed in its activity.")
             else:
                 response = await self._synthesize(finished, principal)
+                if finished.status == "failed":
+                    response.content = "Workflow incomplete. Check failed steps before retrying.\n" + response.content
             finished.metadata["response"] = {
                 "content": response.content, "provider": response.provider, "model": response.model,
             }
@@ -519,7 +567,7 @@ class JarvisBrain:
                 await self._orchestrator.event(
                     finished, f"workflow.{finished.status}", f"final:{finished.status}", status=finished.status,
                 )
-            if finished.status == "failed":
+            if finished.status == "failed" and principal.user_id is not None:
                 from jarvis.personal.proactive import observe
 
                 await observe(
@@ -527,7 +575,7 @@ class JarvisBrain:
                     f"Workflow {finished.plan_id} ended with unfinished steps.",
                 )
 
-        finished = await self._orchestrator.execute(plan, principal, context, snapshot.references, finalize)
+        finished = await self._orchestrator.execute(plan, principal, context, snapshot.references, finalize, resume=resume)
         saved = finished.metadata.get("response")
         if not saved:
             if finished.status == "awaiting_approval":
@@ -604,6 +652,8 @@ class JarvisBrain:
         principal = kwargs.get("principal") or local_owner_principal()
         if principal.user_id is None:
             raise PermissionError("An authenticated user is required.")
+        if self._context is None or self._memory is None:
+            raise RuntimeError("Streaming context is unavailable")
         channel = kwargs.get("channel", "local")
         deterministic_reply = kwargs.get("deterministic_reply")
         if deterministic_reply and (reply := await deterministic_reply()) is not None:
@@ -632,6 +682,11 @@ class JarvisBrain:
                         last_provider = chunk.provider
                     if chunk.model:
                         last_model = chunk.model
+                    if chunk.type == "cancelled":
+                        # Do not persist a cancelled turn or fall through to
+                        # full orchestration; forward the terminal event.
+                        yield chunk
+                        return
                     if chunk.content:
                         accumulated.append(chunk.content)
                     if not chunk.done:
@@ -642,10 +697,9 @@ class JarvisBrain:
                 yield StreamChunk(content="", done=True, provider=last_provider, model=last_model)
                 return
             except Exception as exc:
-                logger.warning("brain.stream_fallback_to_process", error=str(exc), channel=channel)
+                logger.warning("brain.stream_fallback_to_process", error_type=type(exc).__name__, channel=channel)
                 if accumulated:
-                    yield StreamChunk(content="", done=True, provider=last_provider, model=last_model)
-                    return
+                    raise ConnectionError("Stream interrupted after partial output") from exc
 
         result = await self.process(user_input, **kwargs)
         yield StreamChunk(

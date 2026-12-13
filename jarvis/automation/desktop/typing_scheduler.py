@@ -14,9 +14,11 @@ Implements:
 from __future__ import annotations
 
 import asyncio
+import math
 import secrets
 import time
 from collections.abc import AsyncIterator
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -29,6 +31,7 @@ from jarvis.security.policy import policy_engine
 logger = structlog.get_logger(__name__)
 
 TYPING_PROFILES: dict[str, dict[str, float]] = {
+    "custom": {"wpm": 65.0, "sentence_pause_ms": 130.0, "paragraph_pause_ms": 240.0},
     "slow": {"wpm": 35.0, "sentence_pause_ms": 220.0, "paragraph_pause_ms": 380.0},
     "natural": {"wpm": 65.0, "sentence_pause_ms": 130.0, "paragraph_pause_ms": 240.0},
     "fast": {"wpm": 115.0, "sentence_pause_ms": 55.0, "paragraph_pause_ms": 110.0},
@@ -44,9 +47,21 @@ class TypingConfig:
     paragraph_pause_ms: float | None = None
     max_queue_size: int = 4096
     allow_password_field: bool = False
+    expected_focus_id: str | None = None
 
     def resolved_delays(self) -> tuple[float, float, float, float]:
-        preset = TYPING_PROFILES.get(self.profile.lower(), TYPING_PROFILES["natural"])
+        if self.profile.lower() not in TYPING_PROFILES or not 1 <= self.max_queue_size <= 4096:
+            raise ValueError("Invalid typing profile or queue size")
+        if self.allow_password_field:
+            raise ValueError("Password input is never automated")
+        for value, low, high in (
+            (self.wpm, 10, 600),
+            (self.sentence_pause_ms, 0, 3000),
+            (self.paragraph_pause_ms, 0, 5000),
+        ):
+            if value is not None and (not math.isfinite(value) or not low <= value <= high):
+                raise ValueError("Invalid typing speed or pause")
+        preset = TYPING_PROFILES[self.profile.lower()]
         wpm = max(10.0, min(600.0, float(self.wpm if self.wpm is not None else preset["wpm"])))
         chars_per_sec = (wpm * 5.0) / 60.0
         base_char_delay_s = 1.0 / chars_per_sec
@@ -113,6 +128,38 @@ class TypingSessionState:
         }
 
 
+async def unicode_characters(chunks: AsyncIterator[str]) -> AsyncIterator[str]:
+    """Reassemble UTF-16 pairs across stream boundaries and emit a single LF per CRLF."""
+    high = 0
+    after_cr = False
+    size = 0
+    async for chunk in chunks:
+        if not isinstance(chunk, str):
+            raise ValueError("Text chunks must be strings")
+        size += len(chunk)
+        if size > 100_000:
+            raise ValueError("Typing budget exceeded")
+        for char in chunk:
+            value = ord(char)
+            if high:
+                if not 0xDC00 <= value <= 0xDFFF:
+                    raise ValueError("Incomplete UTF-16 surrogate pair")
+                char = chr(0x10000 + ((high - 0xD800) << 10) + value - 0xDC00)
+                high = 0
+            elif 0xD800 <= value <= 0xDBFF:
+                high = value
+                continue
+            elif 0xDC00 <= value <= 0xDFFF or (value < 32 and char not in "\r\n\t"):
+                raise ValueError("Unsupported input character")
+            if after_cr and char == "\n":
+                after_cr = False
+                continue
+            after_cr = char == "\r"
+            yield "\n" if after_cr else char
+    if high:
+        raise ValueError("Truncated UTF-16 input")
+
+
 class TypingScheduler:
     """Deterministic bounded-queue character-by-character typing scheduler."""
 
@@ -123,8 +170,10 @@ class TypingScheduler:
         self._pause_event.set()  # set = running, cleared = paused
         self._cancel_requested = False
         self._active_lock = asyncio.Lock()
+        self._stop_event = asyncio.Event()
         self._status: TypingSessionState = TypingSessionState(session_id="none", state="idle")
-        policy_engine.register_emergency_stop_hook(self.emergency_stop)
+        if self._engine is native_desktop_engine:
+            policy_engine.register_emergency_stop_hook(self.emergency_stop)
 
     @property
     def status(self) -> dict[str, Any]:
@@ -145,6 +194,7 @@ class TypingScheduler:
 
     def cancel(self) -> dict[str, Any]:
         self._cancel_requested = True
+        self._stop_event.set()
         self._pause_event.set()
         if self._status.state in ("typing", "paused"):
             self._status.state = "cancelled"
@@ -152,6 +202,7 @@ class TypingScheduler:
 
     def emergency_stop(self) -> None:
         self._cancel_requested = True
+        self._stop_event.set()
         self._pause_event.set()
         if self._status.state in ("typing", "paused"):
             self._status.state = "emergency_stopped"
@@ -161,7 +212,7 @@ class TypingScheduler:
         await self._bus.publish(
             Event(
                 type=event_type,
-                data=self._status.to_dict(),
+                data={k: v for k, v in self._status.to_dict().items() if k != "target_title"},
                 source="desktop_typing",
                 user_id=user_id,
             )
@@ -194,19 +245,67 @@ class TypingScheduler:
     ) -> dict[str, Any]:
         """Stream text character-by-character into the verified target window with backpressure."""
         cfg = config or TypingConfig()
-        wpm, base_delay, sent_pause, para_pause = cfg.resolved_delays()
+        if self._active_lock.locked():
+            raise RuntimeError("Another typing session owns the keyboard")
+        guard = (
+            self._engine.keyboard_session()
+            if isinstance(self._engine, NativeDesktopEngine)
+            else nullcontext()
+        )
+        with guard:
+            return await self._run_stream(
+                text_chunks,
+                cfg,
+                expected_hwnd,
+                expected_pid,
+                expected_process,
+                expected_title_substr,
+                user_id,
+            )
 
+    async def _run_stream(
+        self,
+        text_chunks: AsyncIterator[str],
+        cfg: TypingConfig,
+        expected_hwnd: int | None,
+        expected_pid: int | None,
+        expected_process: str | None,
+        expected_title_substr: str | None,
+        user_id: int | None,
+    ) -> dict[str, Any]:
+        wpm, base_delay, sent_pause, para_pause = cfg.resolved_delays()
         async with self._active_lock:
+            self._stop_event = asyncio.Event()
             self._cancel_requested = False
             self._pause_event.set()
 
-            ok, reason, fg = self._engine.verify_target(
+            ok, reason, fg = await asyncio.to_thread(
+                self._engine.verify_target,
                 expected_hwnd=expected_hwnd,
                 expected_pid=expected_pid,
                 expected_process=expected_process,
                 expected_title_substr=expected_title_substr,
                 allow_password_field=cfg.allow_password_field,
             )
+            if ok and cfg.expected_focus_id and fg.get("focus_id") != cfg.expected_focus_id:
+                ok, reason = False, "Focused element differs from the approved target"
+            if ok and isinstance(self._engine, NativeDesktopEngine):
+                process = str(fg["process"]).casefold()
+                if process in {
+                    "cmd.exe",
+                    "powershell.exe",
+                    "pwsh.exe",
+                    "windowsterminal.exe",
+                    "conhost.exe",
+                    "wsl.exe",
+                    "mintty.exe",
+                    "bash.exe",
+                }:
+                    ok, reason = False, "Automated terminal input is disabled"
+                if process == "code.exe" and not fg.get("local_code_editor"):
+                    ok, reason = False, "Select the VS Code document editor"
+                if fg.get("control_type") not in (50004, 50030):
+                    ok, reason = False, "Select an editable text element"
             session_id = f"type_{secrets.token_hex(6)}"
             self._status = TypingSessionState(
                 session_id=session_id,
@@ -226,22 +325,43 @@ class TypingScheduler:
 
             locked_hwnd = self._status.target_hwnd
             locked_pid = self._status.target_pid
-            queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=max(64, cfg.max_queue_size))
+            queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=cfg.max_queue_size)
             await self._emit("desktop.typing_started", user_id=user_id)
 
             async def producer() -> None:
-                try:
-                    async for chunk in text_chunks:
-                        if self._cancel_requested or self._engine.is_emergency_stopped:
-                            break
-                        for ch in chunk:
-                            if self._cancel_requested or self._engine.is_emergency_stopped:
-                                break
-                            # Bounded queue enforces backpressure if producer outpaces typing
-                            await queue.put(ch)
-                            self._status.chars_queued += 1
-                finally:
-                    await queue.put(None)
+                async for ch in unicode_characters(text_chunks):
+                    if self._cancel_requested or self._engine.is_emergency_stopped:
+                        return
+                    await queue.put(ch)
+                    self._status.chars_queued += 1
+                # Never await a sentinel during cancellation. The reader may have exited.
+                await queue.put(None)
+
+            def send_checked(ch: str) -> tuple[bool, str]:
+                if self._cancel_requested:
+                    return False, "Session stopped"
+                valid, problem, current = self._engine.verify_target(
+                    expected_hwnd=locked_hwnd or expected_hwnd,
+                    expected_pid=locked_pid or expected_pid,
+                    expected_process=expected_process,
+                    allow_password_field=False,
+                )
+                if not valid:
+                    return False, problem
+                if ch in {"\n", "\t"} and isinstance(self._engine, NativeDesktopEngine):
+                    if current.get("process", "").lower() not in {"notepad.exe", "code.exe"}:
+                        return False, "Enter and Tab are restricted to verified local editors"
+                if current.get("process", "").lower() == "code.exe" and not current.get(
+                    "local_code_editor"
+                ):
+                    return False, "Cannot verify VS Code document editor"
+                if current.get("focus_id") != fg.get("focus_id"):
+                    return False, "Focused element changed"
+                if self._cancel_requested or self._engine.is_emergency_stopped:
+                    return False, "Session stopped"
+                if not self._engine.send_character(ch):
+                    return False, "Win32 SendInput failed or was blocked by OS/UIPI"
+                return True, ""
 
             async def consumer() -> None:
                 prev_ch = ""
@@ -266,22 +386,17 @@ class TypingScheduler:
                             )
                             break
 
-                        # Focus & password guard before keystroke injection
-                        focus_ok, focus_err, _ = self._engine.verify_target(
-                            expected_hwnd=locked_hwnd or expected_hwnd,
-                            expected_pid=locked_pid or expected_pid,
-                            allow_password_field=cfg.allow_password_field,
-                        )
-                        if not focus_ok:
-                            self._status.state = "error"
-                            self._status.error = focus_err
-                            self._cancel_requested = True
-                            break
-
-                        sent_ok = await asyncio.to_thread(self._engine.send_character, ch)
+                        injection = asyncio.create_task(asyncio.to_thread(send_checked, ch))
+                        try:
+                            sent_ok, problem = await asyncio.shield(injection)
+                        except asyncio.CancelledError:
+                            # Never release exclusive keyboard ownership with a native call in flight.
+                            await injection
+                            raise
                         if not sent_ok:
-                            self._status.state = "error"
-                            self._status.error = "Win32 SendInput failed or was blocked by OS/UIPI"
+                            if not self._cancel_requested:
+                                self._status.state = "error"
+                                self._status.error = problem
                             self._cancel_requested = True
                             break
 
@@ -300,15 +415,50 @@ class TypingScheduler:
                     finally:
                         queue.task_done()
 
-            await asyncio.gather(producer(), consumer())
-            self._status.finished_at = time.perf_counter()
+            writer = asyncio.create_task(producer(), name="desktop.producer")
+            reader = asyncio.create_task(consumer(), name="desktop.consumer")
+            stopper = asyncio.create_task(self._stop_event.wait(), name="desktop.stop")
+            try:
+                done, _ = await asyncio.wait(
+                    (writer, reader, stopper), return_when=asyncio.FIRST_COMPLETED
+                )
+                if writer in done:
+                    writer.result()
+                    if not self._cancel_requested and not self._engine.is_emergency_stopped:
+                        await asyncio.wait((reader, stopper), return_when=asyncio.FIRST_COMPLETED)
+                if reader.done():
+                    reader.result()
+                if not self._status.chars_typed and self._status.state == "typing":
+                    self._status.state = "error"
+                    self._status.error = "No input was delivered"
+            except asyncio.CancelledError:
+                self.cancel()
+                raise
+            except Exception as exc:
+                self._cancel_requested = True
+                self._status.state = "error"
+                self._status.error = (
+                    f"Typing interrupted ({type(exc).__name__}). No automatic replay."
+                )
+                logger.warning("desktop.stream_interrupted", error_type=type(exc).__name__)
+            finally:
+                for job in (writer, reader, stopper):
+                    if not job.done():
+                        job.cancel()
+                await asyncio.gather(writer, reader, stopper, return_exceptions=True)
+                self._status.finished_at = time.perf_counter()
             if self._status.state == "typing":
                 self._status.state = (
                     "emergency_stopped"
                     if self._engine.is_emergency_stopped
                     else ("cancelled" if self._cancel_requested else "completed")
                 )
-            await self._emit("desktop.typing_completed", user_id=user_id)
+            event = (
+                "desktop.typing_error"
+                if self._status.state == "error"
+                else "desktop.typing_completed"
+            )
+            await self._emit(event, user_id=user_id)
             return self.status
 
     async def type_text(

@@ -22,6 +22,7 @@ from jarvis.providers.base import (
     ProviderHealth,
     StreamChunk,
 )
+from jarvis.providers.sse import stream_openai_sse
 
 logger = structlog.get_logger(__name__)
 
@@ -178,6 +179,8 @@ class OpenCodeProvider(AIProvider):
         model: str | None = None,
         temperature: float = 0.7,
         max_tokens: int = 4096,
+        tools: list[dict[str, Any]] | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> AsyncIterator[StreamChunk]:
         if self.is_cooling_down():
             raise ConnectionError(
@@ -186,13 +189,18 @@ class OpenCodeProvider(AIProvider):
 
         model = model or self._default_model
 
-        payload = {
+        payload: dict[str, Any] = {
             "model": model,
             "messages": self._messages_to_dicts(messages),
             "temperature": temperature,
             "max_tokens": max_tokens,
             "stream": True,
+            "stream_options": {"include_usage": True},
         }
+        if tools:
+            payload["tools"] = tools
+        if response_format:
+            payload["response_format"] = response_format
 
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
@@ -203,35 +211,13 @@ class OpenCodeProvider(AIProvider):
                     headers=self._headers(),
                 ) as resp:
                     resp.raise_for_status()
-                    async for line in resp.aiter_lines():
-                        stripped = (line or "").strip()
-                        if not stripped or not stripped.startswith("data:"):
-                            continue
-                        data_str = stripped[5:].strip()
-                        if data_str == "[DONE]":
-                            yield StreamChunk(done=True, model=model, provider=self.name)
-                            return
-
-                        import json
-
-                        try:
-                            data = json.loads(data_str)
-                        except json.JSONDecodeError:
-                            continue
-
-                        delta = (data.get("choices") or [{}])[0].get("delta", {})
-                        content = delta.get("content") or delta.get("reasoning_content") or ""
-                        if content:
-                            yield StreamChunk(
-                                content=content,
-                                model=data.get("model", model),
-                                provider=self.name,
-                            )
+                    async for chunk in stream_openai_sse(
+                        resp.aiter_lines(), provider=self.name, model=model
+                    ):
+                        yield chunk
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 429:
                 self.handle_rate_limit(exc.response, key_rotator=self._key_rotator)
-            elif exc.response.status_code in (401, 402) and self._key_rotator.has_multiple_keys:
-                self._key_rotator.rotate()
             raise
 
     # -- Health check -------------------------------------------------------

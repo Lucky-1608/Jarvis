@@ -12,6 +12,7 @@ import io
 import tempfile
 import wave
 from pathlib import Path
+from typing import Any
 
 import structlog
 
@@ -24,6 +25,56 @@ SAMPLE_WIDTH = 2  # 16-bit
 CHUNK_SIZE = 1024  # frames per buffer
 
 
+def _audio_activity(samples: Any, sample_rate: int) -> dict[str, float]:
+    """Measure actual PCM amplitude and strongest non-DC frequency."""
+    import numpy as np
+
+    values = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if values.size == 0:
+        return {"rms": 0.0, "peak": 0.0, "dominant_frequency_hz": 0.0}
+    if np.issubdtype(np.asarray(samples).dtype, np.integer):
+        values = values / 32768.0
+    centered = values - float(np.mean(values))
+    spectrum = np.abs(np.fft.rfft(centered))
+    if spectrum.size > 1:
+        peak_bin = int(np.argmax(spectrum[1:]) + 1)
+        frequency = peak_bin * sample_rate / values.size
+    else:
+        frequency = 0.0
+    return {
+        "rms": round(float(np.sqrt(np.mean(values * values))), 6),
+        "peak": round(float(np.max(np.abs(values))), 6),
+        "dominant_frequency_hz": round(float(frequency), 2),
+    }
+
+
+def _publish_audio_activity(
+    loop: asyncio.AbstractEventLoop,
+    source: str,
+    sample_rate: int,
+    metrics: dict[str, float],
+    user_id: int | None = None,
+    organization_id: int | None = None,
+) -> None:
+    """Publish measured activity from audio callbacks running off-loop."""
+    from jarvis.events.bus import Event, get_event_bus
+
+    def publish() -> None:
+        asyncio.create_task(
+            get_event_bus().publish(
+                Event(
+                    type="voice.audio_activity",
+                    data={"source": source, "sample_rate": sample_rate, **metrics},
+                    source="voice_audio",
+                    user_id=user_id,
+                    organization_id=organization_id,
+                )
+            )
+        )
+
+    loop.call_soon_threadsafe(publish)
+
+
 class AudioRecorder:
     """
     Capture audio from the microphone.
@@ -32,9 +83,19 @@ class AudioRecorder:
     Records in 16kHz mono PCM format.
     """
 
-    def __init__(self, sample_rate: int = SAMPLE_RATE, channels: int = CHANNELS) -> None:
+    def __init__(
+        self,
+        sample_rate: int = SAMPLE_RATE,
+        channels: int = CHANNELS,
+        device: int | None = None,
+        user_id: int | None = None,
+        organization_id: int | None = None,
+    ) -> None:
         self._sample_rate = sample_rate
         self._channels = channels
+        self.device = device
+        self.user_id = user_id
+        self.organization_id = organization_id
         self._recording = False
         self._frames: list[bytes] = []
 
@@ -63,11 +124,12 @@ class AudioRecorder:
         silent_chunks = 0
         chunks_per_second = self._sample_rate // CHUNK_SIZE
         max_silent_chunks = int(silence_duration * chunks_per_second)
-        max_initial_silent_chunks = int(10.0 * chunks_per_second) # 10s wait for speech to start
+        max_initial_silent_chunks = int(10.0 * chunks_per_second)  # 10s wait for speech to start
         max_chunks = int(max_duration * chunks_per_second)
         total_chunks = 0
         speech_chunks = 0
         has_spoken = False
+        loop = asyncio.get_running_loop()
 
         logger.debug("audio.recording_started")
 
@@ -79,6 +141,15 @@ class AudioRecorder:
             audio_data = indata.copy()
             self._frames.append(audio_data.tobytes())
             total_chunks += 1
+            if total_chunks % 5 == 0:
+                _publish_audio_activity(
+                    loop,
+                    "microphone",
+                    self._sample_rate,
+                    _audio_activity(audio_data, self._sample_rate),
+                    self.user_id,
+                    self.organization_id,
+                )
 
             # Check for silence (normalize int16 to float32 [-1.0, 1.0])
             audio_float = audio_data.astype(np.float32) / 32768.0
@@ -98,22 +169,22 @@ class AudioRecorder:
             channels=self._channels,
             dtype="int16",
             blocksize=CHUNK_SIZE,
+            device=self.device,
             callback=callback,
         )
 
-        with stream:
-            while self._recording:
-                await asyncio.sleep(0.05)
-                # If they have spoken, wait for normal silence duration (1.5s) to stop.
-                # If they haven't spoken, wait up to 10s before timing out.
-                if has_spoken and silent_chunks >= max_silent_chunks:
-                    break
-                elif not has_spoken and silent_chunks >= max_initial_silent_chunks:
-                    break
-                if total_chunks >= max_chunks:
-                    break
-
-        self._recording = False
+        try:
+            with stream:
+                while self._recording:
+                    await asyncio.sleep(0.05)
+                    if has_spoken and silent_chunks >= max_silent_chunks:
+                        break
+                    if not has_spoken and silent_chunks >= max_initial_silent_chunks:
+                        break
+                    if total_chunks >= max_chunks:
+                        break
+        finally:
+            self._recording = False
         audio_bytes = b"".join(self._frames)
         duration = len(audio_bytes) / (self._sample_rate * self._channels * SAMPLE_WIDTH)
         logger.info("audio.recording_stopped", duration_s=round(duration, 2))
@@ -149,6 +220,7 @@ class AudioRecorder:
         total_chunks = 0
         speech_chunks = 0
         has_spoken = False
+        loop = asyncio.get_running_loop()
 
         def callback(indata, frames, time_info, status):
             nonlocal silent_chunks, total_chunks, has_spoken, speech_chunks
@@ -157,6 +229,15 @@ class AudioRecorder:
 
             audio_float = audio_data.astype(np.float32) / 32768.0
             volume = np.sqrt(np.mean(audio_float**2))
+            if total_chunks % 5 == 0:
+                _publish_audio_activity(
+                    loop,
+                    "microphone",
+                    self._sample_rate,
+                    _audio_activity(audio_data, self._sample_rate),
+                    self.user_id,
+                    self.organization_id,
+                )
 
             if volume > energy_threshold:
                 silent_chunks = 0
@@ -182,20 +263,22 @@ class AudioRecorder:
             channels=self._channels,
             dtype="int16",
             blocksize=CHUNK_SIZE,
+            device=self.device,
             callback=callback,
         )
 
-        with stream:
-            while self._recording:
-                await asyncio.sleep(0.04)
-                if not has_spoken and total_chunks >= max_listen_chunks:
-                    break
-                if has_spoken and silent_chunks >= max_silent_chunks:
-                    break
-                if total_chunks >= max_chunks:
-                    break
-
-        self._recording = False
+        try:
+            with stream:
+                while self._recording:
+                    await asyncio.sleep(0.04)
+                    if not has_spoken and total_chunks >= max_listen_chunks:
+                        break
+                    if has_spoken and silent_chunks >= max_silent_chunks:
+                        break
+                    if total_chunks >= max_chunks:
+                        break
+        finally:
+            self._recording = False
         if not has_spoken or not self._frames:
             return None
 
@@ -215,7 +298,13 @@ class AudioPlayer:
     """
 
     @staticmethod
-    async def play_file(filepath: str | Path) -> None:
+    async def play_file(
+        filepath: str | Path,
+        *,
+        device: int | None = None,
+        user_id: int | None = None,
+        organization_id: int | None = None,
+    ) -> None:
         """Play an audio file (WAV/MP3)."""
         filepath = Path(filepath)
         if not filepath.exists():
@@ -226,14 +315,14 @@ class AudioPlayer:
             import base64
 
             from jarvis.server.companion_manager import companion_manager
+
             if companion_manager.has_companions():
                 with open(str(filepath), "rb") as f:
                     audio_b64 = base64.b64encode(f.read()).decode("utf-8")
                 fmt = filepath.suffix.lstrip(".").lower() or "mp3"
                 asyncio.create_task(
                     companion_manager.broadcast_command(
-                        action="play_audio",
-                        params={"audio_base64": audio_b64, "format": fmt}
+                        action="play_audio", params={"audio_base64": audio_b64, "format": fmt}
                     )
                 )
         except Exception as e:
@@ -241,12 +330,52 @@ class AudioPlayer:
 
         # 2. Local soundcard playback fallback
         suffix = filepath.suffix.lower()
-        if suffix == ".wav":
+        if suffix == ".wav" or device is not None:
             try:
                 import numpy as np
                 import sounddevice as sd
 
-                with wave.open(str(filepath), "rb") as wf:
+                audio_source: str | io.BytesIO = str(filepath)
+                if suffix != ".wav":
+                    import shutil
+
+                    ffmpeg = shutil.which("ffmpeg")
+                    if not ffmpeg:
+                        raise RuntimeError(
+                            "Selected output device requires WAV audio or ffmpeg for decoding."
+                        )
+                    process = await asyncio.create_subprocess_exec(
+                        ffmpeg,
+                        "-v",
+                        "error",
+                        "-i",
+                        str(filepath),
+                        "-f",
+                        "wav",
+                        "-acodec",
+                        "pcm_s16le",
+                        "-",
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                    )
+                    try:
+                        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=30)
+                    except asyncio.TimeoutError:
+                        if process.returncode is None:
+                            process.kill()
+                        await process.communicate()
+                        raise RuntimeError("Audio decoding exceeded the 30-second limit")
+                    except asyncio.CancelledError:
+                        if process.returncode is None:
+                            process.kill()
+                        await process.communicate()
+                        raise
+                    if process.returncode != 0:
+                        detail = stderr.decode("utf-8", errors="replace")[:200]
+                        raise RuntimeError(f"Unable to decode audio for selected output: {detail}")
+                    audio_source = io.BytesIO(stdout)
+
+                with wave.open(audio_source, "rb") as wf:
                     frames = wf.readframes(wf.getnframes())
                     sample_rate = wf.getframerate()
                     channels = wf.getnchannels()
@@ -254,13 +383,49 @@ class AudioPlayer:
 
                 dtype = {1: "int8", 2: "int16", 4: "int32"}.get(sample_width, "int16")
                 audio = np.frombuffer(frames, dtype=dtype)
-                if channels > 1:
-                    audio = audio.reshape(-1, channels)
+                audio = audio.reshape(-1, channels)
 
-                sd.play(audio, samplerate=sample_rate, blocking=False)
-                sd.wait()
+                loop = asyncio.get_running_loop()
+                offset = 0
+
+                def callback(outdata, frames, time_info, status):
+                    nonlocal offset
+                    if status:
+                        logger.warning("audio.output_status", status=str(status))
+                    end = min(offset + frames, len(audio))
+                    count = end - offset
+                    if count:
+                        outdata[:count] = audio[offset:end]
+                        metrics = _audio_activity(outdata[:count].reshape(-1), sample_rate)
+                        _publish_audio_activity(
+                            loop,
+                            "speaker",
+                            sample_rate,
+                            metrics,
+                            user_id,
+                            organization_id,
+                        )
+                    if count < frames:
+                        outdata[count:] = 0
+                    offset = end
+                    if offset >= len(audio):
+                        raise sd.CallbackStop
+
+                with sd.OutputStream(
+                    samplerate=sample_rate,
+                    channels=channels,
+                    dtype=dtype,
+                    device=device,
+                    callback=callback,
+                ):
+                    while offset < len(audio):
+                        await asyncio.sleep(0.02)
                 return
             except Exception as exc:
+                if device is not None:
+                    raise RuntimeError(
+                        f"Selected audio output device {device} failed: {exc}"
+                    ) from exc
                 logger.debug("audio.wav_local_play_fallback", error=str(exc))
 
         # System command playback fallback
@@ -305,7 +470,14 @@ class AudioPlayer:
             logger.debug("audio.system_playback_failed", error=str(e))
 
     @staticmethod
-    async def play_bytes(audio_bytes: bytes, sample_rate: int = 24000) -> None:
+    async def play_bytes(
+        audio_bytes: bytes,
+        sample_rate: int = 24000,
+        *,
+        device: int | None = None,
+        user_id: int | None = None,
+        organization_id: int | None = None,
+    ) -> None:
         """Play raw PCM audio bytes."""
         # Write to temp WAV file and play
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
@@ -317,7 +489,12 @@ class AudioPlayer:
                 wf.writeframes(audio_bytes)
 
         try:
-            await AudioPlayer.play_file(tmp_path)
+            await AudioPlayer.play_file(
+                tmp_path,
+                device=device,
+                user_id=user_id,
+                organization_id=organization_id,
+            )
         finally:
             Path(tmp_path).unlink(missing_ok=True)
 

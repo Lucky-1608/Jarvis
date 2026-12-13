@@ -10,33 +10,49 @@ from __future__ import annotations
 import asyncio
 import base64
 import sys
-from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from jarvis.automation.desktop.keyboard import generated_text
 from jarvis.automation.desktop.native_engine import native_desktop_engine
 from jarvis.automation.desktop.typing_scheduler import (
     TYPING_PROFILES,
     TypingConfig,
     typing_scheduler,
 )
+from jarvis.config.settings import get_settings
 from jarvis.security.policy import policy_engine
 from jarvis.server.auth import AuthPrincipal, get_current_principal
 from jarvis.server.dependencies import get_brain
 
-router = APIRouter(prefix="/desktop", tags=["Desktop Control"])
+
+async def desktop_owner(principal: AuthPrincipal = Depends(get_current_principal)) -> AuthPrincipal:
+    if (
+        principal.user_id != 1
+        or not principal.is_admin
+        or principal.device_id
+        or get_settings().server.deployment_profile == "public_demo"
+    ):
+        raise HTTPException(403, "Desktop access requires an interactive owner session")
+    return principal
+
+
+router = APIRouter(
+    prefix="/desktop", tags=["Desktop Control"], dependencies=[Depends(desktop_owner)]
+)
 
 
 class DesktopTypeRequest(BaseModel):
     text: str | None = Field(default=None, max_length=100_000)
     stream_prompt: str | None = Field(default=None, max_length=10_000)
-    profile: str = Field(default="natural")
+    profile: Literal["slow", "natural", "fast", "turbo", "custom"] = "natural"
     wpm: float | None = Field(default=None, ge=10.0, le=600.0)
     sentence_pause_ms: float | None = Field(default=None, ge=0.0, le=3000.0)
     paragraph_pause_ms: float | None = Field(default=None, ge=0.0, le=5000.0)
-    expected_hwnd: int | None = None
+    expected_hwnd: int | None = Field(default=None, gt=0, le=2**63 - 1)
+    expected_pid: int | None = Field(default=None, gt=0, le=2**32 - 1)
     expected_process: str | None = None
     expected_title: str | None = None
     approval_id: str | None = None
@@ -51,7 +67,8 @@ class ActivateWindowRequest(BaseModel):
 
 class ScreenCaptureRequest(BaseModel):
     monitor_index: int = Field(default=0, ge=0, le=16)
-    region: list[int] | None = None
+    region: tuple[int, int, int, int] | None = None
+    backend: Literal["gdi", "wgc", "dxgi"] = "gdi"
     approval_id: str | None = None
 
 
@@ -75,12 +92,13 @@ class DesktopMouseRequest(BaseModel):
 
 class DesktopHotkeyRequest(BaseModel):
     keys: list[str] = Field(min_length=1, max_length=6)
+    expected_hwnd: int | None = Field(default=None, gt=0, le=2**63 - 1)
     approval_id: str | None = None
 
 
 @router.get("/status")
 async def desktop_status(principal: AuthPrincipal = Depends(get_current_principal)):
-    """Return real target window, UIA focus, cursor, typing, monitors, and emergency state."""
+    """Return target window, UIA focus, cursor, typing, monitors, and emergency state."""
     available = native_desktop_engine.is_available
     foreground: dict[str, Any] = {}
     focused: dict[str, Any] = {}
@@ -140,11 +158,25 @@ async def desktop_type(
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     """Policy-gated character-by-character typing (literal text or real-time LLM stream)."""
-    if not body.text and not body.stream_prompt:
-        raise HTTPException(status_code=422, detail="Provide either text or stream_prompt")
-
+    if bool(body.text) == bool(body.stream_prompt) or body.allow_password_field:
+        raise HTTPException(422, "Specify exactly one input mode. Password fields are prohibited.")
+    if not (body.expected_hwnd or body.expected_process or body.expected_title):
+        raise HTTPException(422, "Specify an intended target window or process")
+    if not native_desktop_engine.is_available:
+        raise HTTPException(503, "Windows desktop unavailable")
+    valid, reason, target = await asyncio.to_thread(
+        native_desktop_engine.verify_target,
+        expected_hwnd=body.expected_hwnd,
+        expected_pid=body.expected_pid,
+        expected_process=body.expected_process,
+        expected_title_substr=body.expected_title,
+    )
+    if not valid:
+        raise HTTPException(409, reason)
+    if body.stream_prompt and target["process"].casefold() != "notepad.exe":
+        raise HTTPException(422, "Stream into Notepad or review a generated draft before typing")
     brain = get_brain()
-    tool = brain.tools.get("desktop_keyboard_type")
+    tool = brain.tools.get("desktop_type_stream" if body.stream_prompt else "desktop_keyboard_type")
     if tool is None:
         raise HTTPException(status_code=503, detail="desktop_keyboard_type tool unavailable")
 
@@ -152,13 +184,14 @@ async def desktop_type(
         principal=principal,
         tool=tool,
         validated_args={
-            "text": body.text or body.stream_prompt or "",
-            "profile": body.profile,
-            "target_title": body.expected_title or "",
-            "target_process": body.expected_process or "",
+            **body.model_dump(exclude={"approval_id"}),
+            "actual_hwnd": target["hwnd"],
+            "actual_pid": target["pid"],
+            "actual_process": target["process"],
+            "focus_id": target["focus_id"],
         },
         approval_id=body.approval_id,
-        target_resource=body.expected_title or body.expected_process or "foreground_window",
+        target_resource=f"window:{target['pid']}:{target['hwnd']}",
         correlation_id=getattr(request.state, "correlation_id", None),
     )
     if decision.decision == "deny":
@@ -176,47 +209,25 @@ async def desktop_type(
         wpm=body.wpm,
         sentence_pause_ms=body.sentence_pause_ms,
         paragraph_pause_ms=body.paragraph_pause_ms,
-        allow_password_field=body.allow_password_field,
+        expected_focus_id=target["focus_id"],
     )
 
-    if body.stream_prompt:
-        from jarvis.providers.base import Message
-
-        async def _llm_stream() -> AsyncIterator[str]:
-            async for chunk in brain.router.chat_stream(
-                [
-                    Message(
-                        role="system",
-                        content=(
-                            "Generate clean plain text to type directly into the user's "
-                            "document. No markdown code fences unless requested."
-                        ),
-                    ),
-                    Message(role="user", content=body.stream_prompt),
-                ],
-                max_tokens=1500,
-            ):
-                if chunk.content:
-                    yield chunk.content
-
-        result = await typing_scheduler.type_stream(
-            _llm_stream(),
-            config=cfg,
-            expected_hwnd=body.expected_hwnd,
-            expected_process=body.expected_process,
-            expected_title_substr=body.expected_title,
-            user_id=principal.user_id,
-        )
-        return result
-
-    return await typing_scheduler.type_text(
-        body.text or "",
+    options: dict[str, Any] = dict(
         config=cfg,
-        expected_hwnd=body.expected_hwnd,
-        expected_process=body.expected_process,
+        expected_hwnd=target["hwnd"],
+        expected_pid=target["pid"],
+        expected_process=target["process"],
         expected_title_substr=body.expected_title,
         user_id=principal.user_id,
     )
+    try:
+        if body.stream_prompt:
+            return await typing_scheduler.type_stream(
+                generated_text(body.stream_prompt, principal.user_id), **options
+            )
+        return await typing_scheduler.type_text(body.text or "", **options)
+    except RuntimeError as exc:
+        raise HTTPException(409, "Typing unavailable or already active") from exc
 
 
 @router.post("/pause")
@@ -265,15 +276,19 @@ async def activate_window_route(
 
     brain = get_brain()
     tool = brain.tools.get("desktop_window_manager")
-    if tool is not None:
+    if not body.hwnd or body.hwnd < 1:
+        raise HTTPException(422, "Select the target window handle")
+    if tool is None:
+        raise HTTPException(503, "Desktop window tool unavailable")
+    from jarvis.automation.desktop.tools import snapshot_target
+
+    args = {"action": "activate", "title": body.title or "", "hwnd": body.hwnd}
+    try:
+        binding = await asyncio.to_thread(snapshot_target, tool.name, args)
         decision = await policy_engine.evaluate_tool_call(
             principal=principal,
             tool=tool,
-            validated_args={
-                "action": "activate",
-                "title": body.title or "",
-                "hwnd": body.hwnd or 0,
-            },
+            validated_args={**args, "_binding": binding},
             approval_id=body.approval_id,
             correlation_id=getattr(request.state, "correlation_id", None),
         )
@@ -282,13 +297,17 @@ async def activate_window_route(
         if decision.decision == "require_approval":
             return {"status": "awaiting_approval", "approval_id": decision.approval_id}
 
-    return WindowManager.activate_window(body.title, hwnd=body.hwnd)
+        if binding != await asyncio.to_thread(snapshot_target, tool.name, args):
+            raise ValueError("Window identity changed")
+    except (ValueError, RuntimeError, OSError) as exc:
+        raise HTTPException(409, "Window unavailable or changed") from exc
+    return await asyncio.to_thread(WindowManager.activate_window, body.title, hwnd=body.hwnd)
 
 
 @router.post("/screenshot")
 async def desktop_screenshot(
+    request: Request,
     body: ScreenCaptureRequest | None = None,
-    request: Request = None,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     if not native_desktop_engine.is_available:
@@ -296,12 +315,42 @@ async def desktop_screenshot(
             status_code=503, detail="Native desktop capture unavailable on this host"
         )
     req = body or ScreenCaptureRequest()
-    region = tuple(req.region) if req.region and len(req.region) == 4 else None
-    png_bytes, bounds = await asyncio.to_thread(
-        native_desktop_engine.capture_screen_png,
-        region=region,
-        monitor_index=req.monitor_index,
+    if req.region:
+        x, y, width, height = req.region
+        if (
+            req.backend != "gdi"
+            or not 0 < width <= 16384
+            or not 0 < height <= 16384
+            or width * height > 33_554_432
+            or max(abs(x), abs(y)) > 131072
+        ):
+            raise HTTPException(422, "Invalid capture region or backend")
+    tool = get_brain().tools.get("desktop_screen_capture")
+    if tool is None:
+        raise HTTPException(503, "Desktop capture unavailable")
+    decision = await policy_engine.evaluate_tool_call(
+        principal=principal,
+        tool=tool,
+        validated_args=req.model_dump(exclude={"approval_id"}),
+        approval_id=req.approval_id,
+        target_resource=f"display:{req.monitor_index}",
+        correlation_id=getattr(request.state, "correlation_id", None),
     )
+    if decision.decision == "deny":
+        raise HTTPException(403, decision.reason)
+    if decision.decision == "require_approval":
+        return {"status": "awaiting_approval", "approval_id": decision.approval_id}
+    try:
+        png_bytes, bounds = await asyncio.to_thread(
+            native_desktop_engine.capture_screen_png,
+            region=req.region,
+            monitor_index=req.monitor_index,
+            backend=req.backend,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid monitor or bounds") from exc
+    except RuntimeError as exc:
+        raise HTTPException(503, "Screen capture unavailable") from exc
     return {
         "bounds": bounds,
         "size_bytes": len(png_bytes),
@@ -337,30 +386,34 @@ async def desktop_mouse_action(
 
     brain = get_brain()
     tool = brain.tools.get(tool_name)
-    if tool is not None:
-        decision = await policy_engine.evaluate_tool_call(
-            principal=principal,
-            tool=tool,
-            validated_args=body.model_dump(exclude_none=True),
-            approval_id=body.approval_id,
-            target_resource=body.element_name or f"cursor({body.x},{body.y})",
-            correlation_id=getattr(request.state, "correlation_id", None),
-        )
-        if decision.decision == "deny":
-            raise HTTPException(status_code=403, detail=decision.reason)
-        if decision.decision == "require_approval":
-            return {
-                "status": "awaiting_approval",
-                "approval_id": decision.approval_id,
-                "risk_level": decision.risk_level.value,
-                "reason": decision.reason,
-            }
+    if tool is None:
+        raise HTTPException(status_code=503, detail=f"{tool_name} tool unavailable")
+
+    decision = await policy_engine.evaluate_tool_call(
+        principal=principal,
+        tool=tool,
+        validated_args=body.model_dump(exclude={"approval_id"}, exclude_none=True),
+        approval_id=body.approval_id,
+        target_resource=body.element_name or f"cursor({body.x},{body.y})",
+        correlation_id=getattr(request.state, "correlation_id", None),
+    )
+    if decision.decision == "deny":
+        raise HTTPException(status_code=403, detail=decision.reason)
+    if decision.decision == "require_approval":
+        return {
+            "status": "awaiting_approval",
+            "approval_id": decision.approval_id,
+            "risk_level": decision.risk_level.value,
+            "reason": decision.reason,
+        }
 
     if body.action in ("move", "smooth_move"):
         if body.x is None or body.y is None:
             raise HTTPException(status_code=422, detail="x and y are required for move")
         return await MouseController.move_to(
-            body.x, body.y, duration=body.duration if body.action == "smooth_move" else 0.0,
+            body.x,
+            body.y,
+            duration=body.duration if body.action == "smooth_move" else 0.0,
             smooth=(body.action == "smooth_move"),
         )
     if body.action == "click":
@@ -409,23 +462,30 @@ async def desktop_hotkey_action(
 
     brain = get_brain()
     tool = brain.tools.get("desktop_keyboard_hotkey")
-    if tool is not None:
-        decision = await policy_engine.evaluate_tool_call(
-            principal=principal,
-            tool=tool,
-            validated_args={"keys": ",".join(body.keys)},
-            approval_id=body.approval_id,
-            target_resource="foreground_window",
-            correlation_id=getattr(request.state, "correlation_id", None),
-        )
-        if decision.decision == "deny":
-            raise HTTPException(status_code=403, detail=decision.reason)
-        if decision.decision == "require_approval":
-            return {
-                "status": "awaiting_approval",
-                "approval_id": decision.approval_id,
-                "risk_level": decision.risk_level.value,
-                "reason": decision.reason,
-            }
+    if tool is None:
+        raise HTTPException(status_code=503, detail="desktop_keyboard_hotkey tool unavailable")
+
+    validated_args: dict[str, Any] = {"keys": ",".join(body.keys)}
+    if body.expected_hwnd is not None:
+        validated_args["expected_hwnd"] = body.expected_hwnd
+    decision = await policy_engine.evaluate_tool_call(
+        principal=principal,
+        tool=tool,
+        validated_args=validated_args,
+        approval_id=body.approval_id,
+        target_resource=(
+            f"window:{body.expected_hwnd}" if body.expected_hwnd else "foreground_window"
+        ),
+        correlation_id=getattr(request.state, "correlation_id", None),
+    )
+    if decision.decision == "deny":
+        raise HTTPException(status_code=403, detail=decision.reason)
+    if decision.decision == "require_approval":
+        return {
+            "status": "awaiting_approval",
+            "approval_id": decision.approval_id,
+            "risk_level": decision.risk_level.value,
+            "reason": decision.reason,
+        }
 
     return await KeyboardController.hotkey(*body.keys)

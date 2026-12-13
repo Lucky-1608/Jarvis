@@ -113,6 +113,8 @@ class SpeechToText:
 
     def __init__(self, model_size: str = "base") -> None:
         self._model_size = model_size
+        self.last_backend: str | None = None
+        self.audio_sent_to_cloud = False
         self._bus = get_event_bus()
         self._settings = get_settings()
         api_keys = []
@@ -189,10 +191,10 @@ class SpeechToText:
                 logger.warning("stt.nomatch", msg="No speech could be recognized.")
             elif result.reason == speechsdk.ResultReason.Canceled:
                 cancellation_details = result.cancellation_details
-                logger.error("stt.canceled", reason=cancellation_details.reason, error_details=cancellation_details.error_details)
+                logger.error("stt.canceled", reason=cancellation_details.reason)
             return ""
         except Exception as e:
-            logger.error("stt.azure_error", error=str(e))
+            logger.error("stt.azure_error", error_type=type(e).__name__)
             raise
 
 
@@ -232,14 +234,14 @@ class SpeechToText:
                     segments = result.get("segments") if isinstance(result.get("segments"), list) else None
                     return _clean_whisper_output(raw_text, segments)
             except httpx.HTTPStatusError as e:
-                logger.warning("stt.groq_key_error", status=e.response.status_code, error=e.response.text[:200])
+                logger.warning("stt.groq_key_error", status=e.response.status_code)
                 # Never rotate keys on 429 to evade rate limits; only rotate on 401 auth failure.
                 if e.response.status_code == 401 and len(self._groq_rotator.keys) > 1:
                     self._groq_rotator.rotate()
                     continue
                 raise
             except Exception as e:
-                logger.warning("stt.groq_failed", error=str(e))
+                logger.warning("stt.groq_failed", error_type=type(e).__name__)
                 if len(self._groq_rotator.keys) > 1:
                     self._groq_rotator.rotate()
                     continue
@@ -278,19 +280,12 @@ class SpeechToText:
                     result = response.json()
                     return _clean_whisper_output(result.get("text", ""))
             except httpx.HTTPStatusError as e:
-                error_msg = e.response.text
-                try:
-                    error_data = e.response.json()
-                    error_msg = error_data.get("detail", {}).get("message", error_msg) if isinstance(error_data.get("detail"), dict) else str(error_data)
-                except Exception:
-                    pass
-
                 if e.response.status_code == 401 and attempt < self._settings.elevenlabs.max_retries - 1:
-                    logger.debug("stt.elevenlabs.rotator", status=e.response.status_code, error=error_msg, msg="Rotating key")
+                    logger.debug("stt.elevenlabs.rotator", status=e.response.status_code, msg="Rotating key")
                     self._elevenlabs_rotator.rotate()
                     continue
 
-                logger.error("stt.elevenlabs.error", status=e.response.status_code, error=error_msg)
+                logger.error("stt.elevenlabs.error", status=e.response.status_code)
                 raise e
 
         return ""
@@ -306,6 +301,8 @@ class SpeechToText:
             return ""
 
         preferred = self._settings.stt_provider or "groq"
+        self.last_backend = None
+        self.audio_sent_to_cloud = False
         providers = [preferred]
         for p in ["offline", "groq", "azure", "elevenlabs"]:
             if p not in providers:
@@ -315,6 +312,8 @@ class SpeechToText:
         for provider in providers:
             try:
                 if provider in ("offline", "faster_whisper"):
+                    self.last_backend = "faster_whisper"
+                    self.audio_sent_to_cloud = False
                     from jarvis.voice.offline import OfflineSpeechEngine
 
                     engine = OfflineSpeechEngine()
@@ -329,6 +328,8 @@ class SpeechToText:
                     or os.environ.get("GROQ_API_KEY")
                 )
                 if provider == "groq" and has_groq:
+                    self.last_backend = "groq"
+                    self.audio_sent_to_cloud = True
                     text = await self._transcribe_groq(audio_bytes, language, filename)
                     return text.strip()
                 has_azure = bool(
@@ -336,10 +337,14 @@ class SpeechToText:
                     or (hasattr(self._settings, "azure_speech") and self._settings.azure_speech.key)
                 )
                 if provider == "azure" and has_azure:
+                    self.last_backend = "azure"
+                    self.audio_sent_to_cloud = True
                     text = await self._transcribe_azure_bytes(audio_bytes, language)
                     if text and text.strip():
                         return text.strip()
                 elif provider == "elevenlabs" and self._elevenlabs_rotator.keys:
+                    self.last_backend = "elevenlabs"
+                    self.audio_sent_to_cloud = True
                     text = await self._transcribe_elevenlabs(audio_bytes, language, filename)
                     return text.strip()
             except Exception as e:

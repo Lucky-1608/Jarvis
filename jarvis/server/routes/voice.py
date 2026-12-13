@@ -33,6 +33,8 @@ class TranscriptionResponse(BaseModel):
     text: str
     language: str = ""
     duration_s: float = 0.0
+    backend: str | None = None
+    audio_sent_to_cloud: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -64,7 +66,11 @@ async def transcribe_audio(
 
     try:
         text = await stt.transcribe_file(tmp_path)
-        return TranscriptionResponse(text=text)
+        return TranscriptionResponse(
+            text=text,
+            backend=stt.last_backend,
+            audio_sent_to_cloud=stt.audio_sent_to_cloud,
+        )
     finally:
         Path(tmp_path).unlink(missing_ok=True)
 
@@ -79,7 +85,11 @@ async def speak_text(
     """
     from jarvis.voice.tts import TextToSpeech
 
-    tts = TextToSpeech(voice=request.voice)
+    tts = TextToSpeech(
+        voice=request.voice,
+        user_id=principal.user_id,
+        organization_id=principal.organization_id,
+    )
 
     with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tmp:
         tmp_path = tmp.name
@@ -158,12 +168,31 @@ async def select_voice_device(
     body: SelectAudioDeviceRequest,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
-    from jarvis.voice.assistant import voice_assistant
+    from fastapi import HTTPException
 
+    from jarvis.voice.assistant import list_audio_devices, voice_assistant
+
+    available = list_audio_devices()
+    if not available["available"]:
+        raise HTTPException(
+            status_code=503, detail=available.get("error", "Audio devices unavailable")
+        )
     if body.input_device is not None:
+        if body.input_device not in {device["index"] for device in available["inputs"]}:
+            raise HTTPException(
+                status_code=422, detail="Selected input is not an available audio input"
+            )
         voice_assistant.state_machine.selected_input_device = body.input_device
+        if voice_assistant._recorder:
+            voice_assistant._recorder.device = body.input_device
     if body.output_device is not None:
+        if body.output_device not in {device["index"] for device in available["outputs"]}:
+            raise HTTPException(
+                status_code=422, detail="Selected output is not an available audio output"
+            )
         voice_assistant.state_machine.selected_output_device = body.output_device
+        if voice_assistant._tts:
+            voice_assistant._tts.output_device = body.output_device
     return voice_assistant.state_machine.to_dict()
 
 
@@ -209,6 +238,7 @@ async def transcribe_stream(ws: WebSocket):
     import structlog
 
     from jarvis.voice.stt import SpeechToText
+
     logger = structlog.get_logger(__name__)
 
     stt = SpeechToText(model_size="base")
@@ -236,6 +266,7 @@ async def transcribe_stream(ws: WebSocket):
             if not audio_bytes or len(audio_bytes) < 100:
                 continue
             from jarvis.server.limits import MAX_UPLOAD_BYTES
+
             if len(audio_bytes) > MAX_UPLOAD_BYTES:
                 await ws.send_json({"error": "Audio chunk exceeds the size limit"})
                 continue
@@ -243,7 +274,15 @@ async def transcribe_stream(ws: WebSocket):
             try:
                 # Transcribe audio bytes directly (using Groq Whisper turbo or Azure)
                 text = await stt.transcribe_bytes(audio_bytes, filename="audio.webm")
-                await ws.send_json({"text": text, "done": False, "interim": True})
+                await ws.send_json(
+                    {
+                        "text": text,
+                        "done": False,
+                        "interim": True,
+                        "backend": stt.last_backend,
+                        "audio_sent_to_cloud": stt.audio_sent_to_cloud,
+                    }
+                )
             except WebSocketDisconnect:
                 raise
             except RuntimeError as e:
@@ -268,6 +307,7 @@ async def transcribe_stream(ws: WebSocket):
     except Exception as exc:
         logger.error("voice.stream.fatal", error=str(exc))
 
+
 @router.websocket("/voice/tts_stream")
 async def tts_stream(ws: WebSocket):
     """
@@ -282,13 +322,18 @@ async def tts_stream(ws: WebSocket):
     from jarvis.voice.tts import TextToSpeech
 
     logger = structlog.get_logger(__name__)
-    tts = TextToSpeech(voice="en-US-GuyNeural")
+    tts = TextToSpeech(
+        voice="en-US-GuyNeural",
+        user_id=ws.state.principal.user_id,
+        organization_id=ws.state.principal.organization_id,
+    )
 
     try:
         while True:
             data = await ws.receive_json()
             text = data.get("text", "")
             from jarvis.server.limits import MAX_TTS_CHARACTERS
+
             if not isinstance(text, str):
                 await ws.send_json({"error": "Text must be a string"})
                 continue
@@ -340,4 +385,3 @@ async def tts_stream(ws: WebSocket):
             await ws.send_json({"error": str(exc)})
         except Exception:
             pass
-

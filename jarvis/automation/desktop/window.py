@@ -46,16 +46,19 @@ class WindowManager:
             return {"action": "activate", "hwnd": hwnd, "status": "success" if ok else "failed"}
         if not title:
             return {"error": "Provide window title or hwnd"}
-        needle = title.lower()
-        for win in native_desktop_engine.enumerate_windows():
-            if (
-                needle in str(win.get("title", "")).lower()
-                or needle in str(win.get("process", "")).lower()
-            ):
-                ok = native_desktop_engine.activate_window(int(win["hwnd"]))
-                logger.info("window.activated", title=win.get("title"), hwnd=win.get("hwnd"), ok=ok)
-                return {"action": "activate", **win, "status": "success" if ok else "failed"}
-        return {"error": f"No window found matching '{title}'"}
+        needle = title.strip().casefold()
+        matches = [
+            w
+            for w in native_desktop_engine.enumerate_windows()
+            if needle
+            and (
+                needle in str(w.get("title", "")).casefold()
+                or needle == str(w.get("process", "")).casefold()
+            )
+        ]
+        if len(matches) != 1:
+            return {"error": "Select an unambiguous window handle", "status": "failed"}
+        return cls.activate_window(hwnd=int(matches[0]["hwnd"]))
 
     @classmethod
     def position_window(cls, hwnd: int, x: int, y: int, width: int, height: int) -> dict[str, Any]:

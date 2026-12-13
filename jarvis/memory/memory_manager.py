@@ -21,13 +21,14 @@ import json
 import math
 import time
 import uuid
-from datetime import UTC, datetime, timedelta
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from enum import Enum
 from typing import Any
 
 import structlog
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, or_, select
+from sqlalchemy.sql import ColumnElement
 
 from jarvis.config.settings import get_settings
 from jarvis.database import core as db_core
@@ -114,6 +115,11 @@ class SearchResult:
     entry: MemoryEntry
     score: float
     distance: float
+
+
+def active_memory_filter() -> ColumnElement[bool]:
+    """Exclude expired rows before ranking, pagination or aggregation, even before purge."""
+    return or_(MemoryNode.expires_at.is_(None), MemoryNode.expires_at > datetime.now(UTC))
 
 
 def _content_hash(user_id: int | None, category: str, text: str) -> str:
@@ -273,6 +279,7 @@ class MemoryManager:
                 c_hash = _content_hash(user_id, resolved_cat, text_chunk)
                 # Duplicate detection within same user+category
                 dup_stmt = select(MemoryNode).where(
+                    active_memory_filter(),
                     MemoryNode.content_hash == c_hash,
                     MemoryNode.user_id == user_id,
                     MemoryNode.organization_id == organization_id,
@@ -362,17 +369,29 @@ class MemoryManager:
         limit: int = 5,
         min_relevance: float = 0.0,
         project_id: int | str | None = None,
+        project_ids: list[str] | None = None,
+        mode: str = "hybrid",
+        include_expired: bool = False,
         user_id: int | None = None,
         organization_id: int | None = None,
         is_admin: bool = False,
         strict_scope: bool = False,
     ) -> list[SearchResult]:
-        """Hybrid vector + keyword scoped search strictly enforcing user/org boundaries."""
+        """Scoped retrieval with vector, keyword or hybrid ranking.
+
+        ``project_ids`` is an allowlist: when present, memories from projects
+        outside it never surface even if they belong to the same user.
+        """
+        ranking = str(mode or "hybrid").strip().lower()
+        if ranking not in {"hybrid", "vector", "keyword"}:
+            raise ValueError("mode must be one of: hybrid, vector, keyword")
         query_vecs = await self._embed_async([query])
         query_vec = query_vecs[0]
 
         async with db_core.AsyncSessionLocal() as session:
             stmt = select(MemoryNode)
+            if not include_expired:
+                stmt = stmt.where(active_memory_filter())
             if not is_admin and user_id is not None:
                 stmt = stmt.where(MemoryNode.user_id == user_id)
             elif user_id is not None:
@@ -385,19 +404,16 @@ class MemoryManager:
                 stmt = stmt.where(MemoryNode.category == category.lower())
             if project_id is not None:
                 stmt = stmt.where(MemoryNode.project_id == str(project_id))
+            elif project_ids is not None:
+                stmt = stmt.where(MemoryNode.project_id.in_([str(p) for p in project_ids]))
 
             res = await session.execute(stmt)
             rows = res.scalars().all()
 
         scored: list[SearchResult] = []
-        now_dt = datetime.now(UTC)
         now_ts = time.time()
         q_lower = query.lower().strip()
         for row in rows:
-            if row.expires_at is not None:
-                exp = row.expires_at.replace(tzinfo=UTC) if row.expires_at.tzinfo is None else row.expires_at
-                if exp <= now_dt:
-                    continue
             emb = row.embedding
             if isinstance(emb, str):
                 try:
@@ -409,14 +425,20 @@ class MemoryManager:
             phrase_bonus = 0.08 if q_lower and q_lower in row.content.lower() else 0.0
             age_days = max(0.0, (now_ts - float(row.timestamp or now_ts)) / 86400.0)
             recency_score = math.exp(-0.03 * age_days)
-            # Hybrid reranked score combining vector similarity, lexical overlap, recency & importance
-            combined = (
-                0.55 * vec_sim
-                + 0.25 * kw_sim
-                + 0.10 * recency_score
-                + 0.10 * float(row.importance or 0.5)
-                + phrase_bonus
-            )
+            # Hybrid reranked score combining vector similarity, lexical overlap,
+            # recency & importance. Explicit modes stay pure for evaluation.
+            if ranking == "vector":
+                combined = vec_sim + phrase_bonus
+            elif ranking == "keyword":
+                combined = kw_sim + phrase_bonus
+            else:
+                combined = (
+                    0.55 * vec_sim
+                    + 0.25 * kw_sim
+                    + 0.10 * recency_score
+                    + 0.10 * float(row.importance or 0.5)
+                    + phrase_bonus
+                )
             combined = min(1.0, combined)
             if combined < min_relevance:
                 continue
@@ -447,10 +469,17 @@ class MemoryManager:
         user_id: int | None = None,
         organization_id: int | None = None,
         project_id: int | str | None = None,
+        project_ids: list[str] | None = None,
+        include_expired: bool = False,
         is_admin: bool = False,
     ) -> list[MemoryEntry]:
         async with db_core.AsyncSessionLocal() as session:
-            stmt = select(MemoryNode).order_by(MemoryNode.timestamp.desc()).limit(min(200, max(1, limit)))
+            stmt = select(MemoryNode)
+            if not include_expired:
+                stmt = stmt.where(active_memory_filter())
+            stmt = stmt.order_by(MemoryNode.timestamp.desc()).limit(
+                min(200, max(1, limit))
+            )
             if not is_admin and user_id is not None:
                 stmt = stmt.where(MemoryNode.user_id == user_id)
             elif user_id is not None:
@@ -463,6 +492,8 @@ class MemoryManager:
                 stmt = stmt.where(MemoryNode.category == category.lower())
             if project_id is not None:
                 stmt = stmt.where(MemoryNode.project_id == str(project_id))
+            elif project_ids is not None:
+                stmt = stmt.where(MemoryNode.project_id.in_([str(p) for p in project_ids]))
             res = await session.execute(stmt)
             rows = res.scalars().all()
             return [
@@ -539,7 +570,11 @@ class MemoryManager:
         is_admin: bool = False,
     ) -> dict[str, Any]:
         async with db_core.AsyncSessionLocal() as session:
-            stmt = select(MemoryNode.category, func.count(MemoryNode.id)).group_by(MemoryNode.category)
+            stmt = (
+                select(MemoryNode.category, func.count(MemoryNode.id))
+                .where(active_memory_filter())
+                .group_by(MemoryNode.category)
+            )
             if not is_admin and user_id is not None:
                 stmt = stmt.where(MemoryNode.user_id == user_id)
             res = await session.execute(stmt)
@@ -647,6 +682,127 @@ class MemoryManager:
             chunk=False,
         )
         return {"consolidated": True, "summary_ids": new_ids, "source_count": len(source_ids), "source_ids": source_ids}
+
+    async def compress_memories(
+        self,
+        *,
+        user_id: int,
+        organization_id: int | None = None,
+        category: str = "conversation",
+        project_id: str | None = None,
+        max_items: int = 40,
+        min_items: int = 4,
+        retention_days: int = 30,
+    ) -> dict[str, Any]:
+        """Extractive compression that preserves provenance instead of deleting data.
+
+        Source rows keep their content, gain ``superseded_by`` metadata and expire
+        after ``retention_days``; the compressed summary is a normal memory row so
+        it is retrievable and exportable like any other.
+        """
+        entries = await self.get_recent(
+            limit=max_items,
+            category=category,
+            project_id=project_id,
+            user_id=user_id,
+            organization_id=organization_id,
+        )
+        if len(entries) < min_items:
+            return {
+                "compressed": False,
+                "reason": f"Fewer than {min_items} memories in scope",
+                "count": len(entries),
+            }
+
+        source_ids = [e.id for e in entries]
+        bullets = [f"- [{e.id}] {e.content.strip()[:180]}" for e in entries[:20]]
+        summary = (
+            f"Compressed {category} memory ({len(entries)} entries):\n" + "\n".join(bullets)
+        )
+        new_ids = await self.store(
+            summary,
+            memory_type=MemoryType.SEMANTIC,
+            category=category,
+            importance=0.8,
+            project_id=project_id,
+            user_id=user_id,
+            organization_id=organization_id,
+            metadata={
+                "compressed_from": source_ids,
+                "compression": "extractive",
+                "compression_ratio": round(
+                    len(summary) / max(1, sum(len(e.content) for e in entries)), 3
+                ),
+            },
+            chunk=False,
+        )
+        summary_id = new_ids[0] if new_ids else ""
+
+        expires_at = datetime.now(UTC) + timedelta(days=max(1, retention_days))
+        async with db_core.AsyncSessionLocal() as session:
+            for source_id in source_ids:
+                node = await session.get(MemoryNode, source_id)
+                if node is None:
+                    continue
+                meta = dict(node.metadata_ or {})
+                meta["superseded_by"] = summary_id
+                meta["compressed_at"] = time.time()
+                node.metadata_ = meta
+                node.expires_at = expires_at
+            await session.commit()
+
+        return {
+            "compressed": True,
+            "summary_ids": new_ids,
+            "source_ids": source_ids,
+            "source_count": len(source_ids),
+            "retention_days": retention_days,
+        }
+
+    async def get_history(
+        self,
+        memory_id: str,
+        *,
+        user_id: int | None,
+        is_admin: bool = False,
+        max_depth: int = 20,
+    ) -> dict[str, Any] | None:
+        """Walk the recorded supersedes/compressed provenance chain for a memory."""
+        async with db_core.AsyncSessionLocal() as session:
+            node = await session.get(MemoryNode, memory_id)
+            if node is None:
+                return None
+            if not is_admin and node.user_id != user_id:
+                raise PermissionError("Cannot read another user's memory history")
+
+            chain: list[dict[str, Any]] = []
+            current = node
+            seen: set[str] = set()
+            while current is not None and current.id not in seen and len(chain) < max_depth:
+                seen.add(current.id)
+                meta = dict(current.metadata_ or {})
+                chain.append(
+                    {
+                        "id": current.id,
+                        "content": current.content,
+                        "category": current.category,
+                        "version": int(meta.get("version", 1)),
+                        "supersedes_id": meta.get("supersedes_id"),
+                        "superseded_by": meta.get("superseded_by"),
+                        "compressed_from": meta.get("compressed_from"),
+                        "timestamp": current.timestamp,
+                        "expires_at": (
+                            current.expires_at.isoformat() if current.expires_at else None
+                        ),
+                    }
+                )
+                parent = meta.get("supersedes_id")
+                if not parent:
+                    break
+                current = await session.get(MemoryNode, str(parent))
+                if current is not None and not is_admin and current.user_id != user_id:
+                    break
+        return {"memory_id": memory_id, "chain": chain}
 
     async def export_memories(
         self,

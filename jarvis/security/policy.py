@@ -14,7 +14,10 @@ Evaluates EVERY protected tool invocation deterministically using:
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import tempfile
 from dataclasses import dataclass
 from typing import Any
 
@@ -174,41 +177,69 @@ class PolicyEngine:
         self._revoked_tools: set[str] = set()
         self._cancelled_plans: set[str] = set()
         self._emergency_hooks: list[Any] = []
+        self._state_persisted = True
         self._load_emergency_state()
 
     def _state_file(self):
         from pathlib import Path
+
         from jarvis.config.settings import PROJECT_ROOT
+
         return Path(PROJECT_ROOT) / "data" / "emergency_state.json"
 
     def _load_emergency_state(self) -> None:
-        import json
         try:
             path = self._state_file()
             if path.is_file():
                 data = json.loads(path.read_text(encoding="utf-8"))
-                self._global_autonomous_paused = bool(data.get("global_autonomous_paused", False))
-                self._revoked_tools = set(data.get("revoked_tools") or [])
-        except Exception:
-            pass
+                revoked = data.get("revoked_tools", [])
+                if (
+                    type(data.get("global_autonomous_paused")) is not bool
+                    or not isinstance(revoked, list)
+                    or not all(isinstance(t, str) for t in revoked)
+                ):
+                    raise ValueError("Invalid emergency state")
+                self._global_autonomous_paused = data["global_autonomous_paused"]
+                self._revoked_tools = set(revoked)
+        except (OSError, ValueError, AttributeError) as exc:
+            self._state_persisted = False
+            self._global_autonomous_paused = True
+            logger.error("policy.emergency_state_unreadable", error_type=type(exc).__name__)
 
     def _persist_emergency_state(self) -> None:
-        import json
+        tmp: str | None = None
         try:
             path = self._state_file()
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(
-                json.dumps(
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                delete=False,
+                dir=path.parent,
+                prefix="emergency-",
+            ) as stream:
+                tmp = stream.name
+                json.dump(
                     {
                         "global_autonomous_paused": self._global_autonomous_paused,
                         "revoked_tools": sorted(self._revoked_tools),
                     },
-                    indent=2,
-                ),
-                encoding="utf-8",
-            )
-        except Exception:
-            pass
+                    stream,
+                )
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(tmp, path)
+            self._state_persisted = True
+        except OSError as exc:
+            self._state_persisted = False
+            self._global_autonomous_paused = True
+            logger.error("policy.emergency_state_write_failed", error_type=type(exc).__name__)
+            if tmp:
+                from contextlib import suppress
+                from pathlib import Path
+
+                with suppress(OSError):
+                    Path(tmp).unlink(missing_ok=True)
 
     def register_emergency_stop_hook(self, callback: Any) -> None:
         """Register a synchronous hook called immediately when global emergency stop triggers."""
@@ -253,6 +284,7 @@ class PolicyEngine:
             "global_autonomous_paused": self._global_autonomous_paused,
             "revoked_tools": sorted(self._revoked_tools),
             "cancelled_plans_count": len(self._cancelled_plans),
+            "state_persisted": self._state_persisted,
             "deployment_profile": get_settings().server.deployment_profile,
         }
 
@@ -262,7 +294,9 @@ class PolicyEngine:
         name = tool.name
         profile = get_settings().server.deployment_profile
 
-        if profile == "public_demo" and name in PUBLIC_DEMO_PROHIBITED_TOOLS:
+        if profile == "public_demo" and (
+            name in PUBLIC_DEMO_PROHIBITED_TOOLS or tool.metadata.category == ToolCategory.DESKTOP
+        ):
             return RiskLevel.PROHIBITED
 
         if name == "v_nexus_api_call":
@@ -316,6 +350,12 @@ class PolicyEngine:
         actor_id = principal.user_id if principal else None
         org_id = principal.organization_id if principal else None
         actor_role = principal.role if principal else "viewer"
+        if principal is None or actor_id is None:
+            return PolicyDecision("deny", RiskLevel.PROHIBITED, "Authenticated actor required")
+        if tool.name in {"play_music", "claude_code"}:
+            return PolicyDecision(
+                "deny", RiskLevel.PROHIBITED, "External action is not implemented"
+            )
         # 1. Global emergency pause & plan cancellation
         if self._global_autonomous_paused:
             return PolicyDecision(
@@ -375,6 +415,11 @@ class PolicyEngine:
             and f"tool:{tool.name}" not in scopes and "tools:execute" not in scopes
         ):
             return PolicyDecision("deny", RiskLevel.HIGH, "Credential is missing tool permissions")
+
+        if principal.device_id and (
+            tool.metadata.category == ToolCategory.DESKTOP or tool.name.startswith("desktop_")
+        ):
+            return PolicyDecision("deny", RiskLevel.HIGH, "Desktop requires a user session")
 
         account_scoped = tool.name.startswith(("docs_", "drive_"))
         owner_tool = (
@@ -498,7 +543,7 @@ class PolicyEngine:
                 step_id=step_id,
                 correlation_id=correlation_id,
             )
-            created_id = rec.id
+            created_id = str(rec.id)
         return PolicyDecision(
             decision="require_approval",
             risk_level=risk,

@@ -81,36 +81,35 @@ class MouseController:
     ) -> dict[str, Any]:
         if native_desktop_engine.is_emergency_stopped:
             raise RuntimeError("Emergency stop is active.")
-        if start_x is None or start_y is None:
+        if (start_x is not None) != (start_y is not None):
             cur = await cls.get_cursor_pos()
             start_x = cur["x"] if start_x is None else start_x
             start_y = cur["y"] if start_y is None else start_y
-        steps = max(12, min(90, int(max(duration, 0.1) * 60)))
-        step_delay_ms = max(3, min(20, int((max(duration, 0.1) * 1000) / steps)))
         ok = await asyncio.to_thread(
             native_desktop_engine.drag_mouse,
-            int(start_x),
-            int(start_y),
             int(x),
             int(y),
+            float(duration),
             button,
-            steps,
-            step_delay_ms,
+            start_x=int(start_x) if start_x is not None else None,
+            start_y=int(start_y) if start_y is not None else None,
         )
         if not ok:
             raise RuntimeError(
                 "Native SendInput mouse drag/select failed or emergency stop is active."
             )
         logger.info("mouse.dragged", start_x=start_x, start_y=start_y, x=x, y=y, button=button)
-        return {
-            "action": "drag_select",
-            "start_x": int(start_x),
-            "start_y": int(start_y),
+        result: dict[str, Any] = {
+            "action": "drag_select" if start_x is not None else "drag",
             "x": int(x),
             "y": int(y),
             "button": button,
             "status": "success",
         }
+        if start_x is not None and start_y is not None:
+            result["start_x"] = int(start_x)
+            result["start_y"] = int(start_y)
+        return result
 
     @classmethod
     async def click_element(

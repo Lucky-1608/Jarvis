@@ -13,19 +13,25 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
-
 from sqlalchemy import select
 
 from jarvis.database import core
 from jarvis.database.models import AgentHandoffRecord, ToolCallRecord, WorkflowEvent
-from jarvis.planner.planner import MAX_PLAN_STEPS, ExecutionPlan, PlanStep, list_plans, load_plan, save_plan
+from jarvis.memory.memory_manager import MemoryType
+from jarvis.planner.planner import (
+    MAX_PLAN_STEPS,
+    ExecutionPlan,
+    PlanStep,
+    list_plans,
+    load_plan,
+    save_plan,
+)
 from jarvis.security.approvals import approval_service
 from jarvis.server.auth import AuthPrincipal, get_current_principal
 from jarvis.server.dependencies import get_brain
 from jarvis.server.routes.trust import authorize_decision
 from jarvis.team.registry import team_registry
 from jarvis.team.runtime import WorkflowBusy, owned_by
-from jarvis.memory.memory_manager import MemoryType
 
 router = APIRouter()
 
@@ -60,7 +66,7 @@ class ExecutePlanRequest(BaseModel):
 class CollaborateRequest(BaseModel):
     goal: str = Field(..., min_length=3, max_length=2000)
     specialist: str = Field(default="Research Agent")
-    context: str = Field(default="")
+    context: str = Field(default="", max_length=8000)
     max_review_turns: int = Field(default=2, ge=1, le=5)
 
 
@@ -155,11 +161,7 @@ async def execute_plan_route(
     ):
         raise HTTPException(409, "Approval does not match the saved workflow task")
     try:
-        if plan.status == "paused" or plan.metadata.get("paused"):
-            plan.metadata.pop("paused", None)
-            plan.status = "pending"
-            await save_plan(plan)
-        return (await get_brain().execute_workflow(plan, principal)).plan
+        return (await get_brain().execute_workflow(plan, principal, resume=True)).plan
     except WorkflowBusy as exc:
         raise HTTPException(409, str(exc)) from exc
 
@@ -208,9 +210,12 @@ async def collaborate_route(
     body: CollaborateRequest, request: Request,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
-    result = await get_brain().process(
-        (body.goal + "\n" + body.context).strip(), principal=principal,
-        correlation_id=request.state.correlation_id,
+    specialist = team_registry.get_agent(body.specialist)
+    if not specialist or specialist.name == "Reviewer Agent" or not body.goal.strip():
+        raise HTTPException(422, "Choose a worker separate from the reviewer and provide a goal")
+    result = await get_brain().run_specialist(
+        (body.goal + "\n" + body.context).strip(), body.specialist, principal,
+        request.state.correlation_id, review=True, max_review_turns=body.max_review_turns,
     )
     return {"final_output": result.content, "status": (result.plan or {}).get("status", "completed"),
             "plan_id": (result.plan or {}).get("id"), "plan": result.plan}

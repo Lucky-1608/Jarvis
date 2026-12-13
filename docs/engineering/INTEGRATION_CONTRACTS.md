@@ -1,6 +1,18 @@
 # Integration contracts
 
-Scoped to the GitHub pull-request review repair. Other connectors stay documented in `JARVIS_TOOL_INVENTORY.md` and `jarvis/plugins/`.
+| Boundary | Runtime configuration and behavior | Evidence and remaining work |
+| --- | --- | --- |
+| Database | `jarvis/database/core.py` reads `JARVIS_DATABASE_URL` or `DATABASE_URL`, normalizes PostgreSQL URLs and configures asyncpg. | Tests used SQLite and migrations in temporary databases. Check hosted PostgreSQL, pgvector and time-zone handling separately. |
+| Providers | `jarvis/router/ai_router.py` dispatches through existing provider adapters. Preserve provider capability checks, usage limits and stream state. | Gateway tests use controlled HTTP transports. They cover parsing, fallback and context limits. No live provider identity or throughput was validated. |
+| V-Nexus / LifeOS | `v_nexus_api_call` uses `VNEXUS_BASE_URL` and `VNEXUS_PAT` with `LIFEOS_*` aliases. Requests target `/api/v1/{resource}` with bearer auth and a 15-second timeout. | Selector, GET vs write policy and configured status were tested. Live accounts and remote persistence remain unverified. |
+| Telegram reminders | Private owner updates reach `/api/telegram/reminders` with the reminder bridge header. The worker persists claims and sends through `/reminders/deliver`. | Restart and delivery tests use a local test bridge. A provider acknowledgement alone leaves the outcome unknown. |
+| WhatsApp and Telegram chat | The server lifespan starts separate Node entry points under their bridge directories when present. | In-process channel tests exercise principal propagation. No external delivery was attempted. |
+| Desktop and voice | Desktop control uses the native engine and scheduler. The wake-word listener is opt-in. | Scheduler and state-machine tests passed. Hardware, focus, OS input and microphone behavior require separate sessions. |
+| Jarvis web app | React, TypeScript and Vite use the API client in `jarvis/frontend/src/lib/api.ts`. Tauri and Capacitor use separate packaging flows. | Type-check and production build passed. Browser interaction, Tauri, mobile and iGPU performance remain unverified. |
+
+No VAS.AI runtime linkage was added. Store local credentials outside tracked
+files. Exercise external writes only on authorized accounts and retain
+independent readback when claiming delivery.
 
 ## GitHub pull request review
 
@@ -16,7 +28,7 @@ Scoped to the GitHub pull-request review repair. Other connectors stay documente
 | Risk | Metadata and `PolicyEngine` classify the tool as `high` (`write_external`, not idempotent). |
 | Timeout | 20 seconds. |
 
-`GitHubPRTool` still creates a pull request with `POST /repos/{owner}/{repo}/pulls` and now sends the same timeout. It was not rewritten in this repair.
+`GitHubPRTool` still creates a pull request with `POST /repos/{owner}/{repo}/pulls` and sends the same timeout.
 
 ## Notion markdown append
 

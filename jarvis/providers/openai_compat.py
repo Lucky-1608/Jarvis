@@ -31,6 +31,7 @@ from jarvis.providers.base import (
     backoff_delay,
     redact_secrets,
 )
+from jarvis.providers.sse import stream_openai_sse
 
 logger = structlog.get_logger(__name__)
 
@@ -88,6 +89,7 @@ class OpenAICompatibleProvider(AIProvider):
         timeout: int | None = None,
         max_retries: int | None = None,
         extra_headers: dict[str, str] | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         super().__init__()
         cfg = get_settings().openai_compat
@@ -103,6 +105,7 @@ class OpenAICompatibleProvider(AIProvider):
         self._timeout = timeout if timeout is not None else cfg.timeout
         self._max_retries = max(1, max_retries if max_retries is not None else cfg.max_retries)
         self._extra_headers = extra_headers or {}
+        self._transport = transport
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json", **self._extra_headers}
@@ -149,7 +152,9 @@ class OpenAICompatibleProvider(AIProvider):
         last_error: Exception | None = None
         for attempt in range(1, self._max_retries + 1):
             try:
-                async with httpx.AsyncClient(timeout=self._timeout) as client:
+                async with httpx.AsyncClient(
+                    timeout=self._timeout, transport=self._transport
+                ) as client:
                     resp = await client.post(
                         f"{self._base_url}/chat/completions",
                         json=payload,
@@ -196,6 +201,8 @@ class OpenAICompatibleProvider(AIProvider):
         model: str | None = None,
         temperature: float = 0.7,
         max_tokens: int = 4096,
+        tools: list[dict[str, Any]] | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> AsyncIterator[StreamChunk]:
         if self.is_cooling_down():
             raise ConnectionError(
@@ -203,44 +210,46 @@ class OpenAICompatibleProvider(AIProvider):
             )
         resolved_model = model or self._default_model
         self._check_configured(resolved_model)
-        payload = {
+        payload: dict[str, Any] = {
             "model": resolved_model,
             "messages": self._messages_to_dicts(messages),
             "temperature": temperature,
             "max_tokens": max_tokens,
             "stream": True,
+            "stream_options": {"include_usage": True},
         }
-        async with httpx.AsyncClient(timeout=self._timeout) as client:
-            async with client.stream(
-                "POST",
-                f"{self._base_url}/chat/completions",
-                json=payload,
-                headers=self._headers(),
-            ) as resp:
-                resp.raise_for_status()
-                async for line in resp.aiter_lines():
-                    if not line.startswith("data: "):
-                        continue
-                    data_str = line[6:].strip()
-                    if data_str == "[DONE]":
-                        yield StreamChunk(done=True, model=resolved_model, provider=self.name)
-                        return
-                    try:
-                        chunk = json.loads(data_str)
-                    except json.JSONDecodeError:
-                        continue
-                    choices = chunk.get("choices") or []
-                    if not choices:
-                        continue
-                    delta = choices[0].get("delta") or {}
-                    text = delta.get("content") or ""
-                    if text:
-                        yield StreamChunk(content=text, model=resolved_model, provider=self.name)
+        if tools:
+            payload["tools"] = tools
+        if response_format:
+            payload["response_format"] = response_format
+        try:
+            async with httpx.AsyncClient(
+                timeout=self._timeout, transport=self._transport
+            ) as client:
+                async with client.stream(
+                    "POST",
+                    f"{self._base_url}/chat/completions",
+                    json=payload,
+                    headers=self._headers(),
+                ) as resp:
+                    resp.raise_for_status()
+                    async for chunk in stream_openai_sse(
+                        resp.aiter_lines(),
+                        provider=self.name,
+                        model=resolved_model,
+                    ):
+                        yield chunk
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 429:
+                self.handle_rate_limit(exc.response, key_rotator=self._key_rotator)
+            raise
 
     async def embed(self, texts: list[str], *, model: str | None = None) -> list[list[float]]:
         resolved_model = model or self._default_model
         self._check_configured(resolved_model)
-        async with httpx.AsyncClient(timeout=self._timeout) as client:
+        async with httpx.AsyncClient(
+            timeout=self._timeout, transport=self._transport
+        ) as client:
             resp = await client.post(
                 f"{self._base_url}/embeddings",
                 json={"model": resolved_model, "input": texts},
@@ -264,7 +273,9 @@ class OpenAICompatibleProvider(AIProvider):
             )
         start = self._timer()
         try:
-            async with httpx.AsyncClient(timeout=8.0) as client:
+            async with httpx.AsyncClient(
+                timeout=8.0, transport=self._transport
+            ) as client:
                 resp = await client.get(f"{self._base_url}/models", headers=self._headers())
                 resp.raise_for_status()
             return ProviderHealth(
@@ -355,7 +366,9 @@ class LocalOllamaProvider(OpenAICompatibleProvider):
         resolved_model = model or self._embedding_model
         if not resolved_model:
             raise ConnectionError("Local Ollama embedding model is not configured")
-        async with httpx.AsyncClient(timeout=self._timeout) as client:
+        async with httpx.AsyncClient(
+            timeout=self._timeout, transport=self._transport
+        ) as client:
             resp = await client.post(
                 f"{self._raw_ollama_root}/api/embed",
                 json={"model": resolved_model, "input": texts},
@@ -374,7 +387,9 @@ class LocalOllamaProvider(OpenAICompatibleProvider):
             )
         start = self._timer()
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
+            async with httpx.AsyncClient(
+                timeout=5.0, transport=self._transport
+            ) as client:
                 resp = await client.get(f"{self._raw_ollama_root}/api/tags")
                 resp.raise_for_status()
             return ProviderHealth(

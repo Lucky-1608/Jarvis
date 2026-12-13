@@ -102,6 +102,10 @@ class ExecutionPlan:
         adj: dict[int, list[int]] = {s.id: [] for s in self.steps}
 
         for s in self.steps:
+            if type(s.id) is not int or s.id < 0 or any(type(d) is not int for d in s.depends_on):
+                raise ValueError("Step IDs and dependencies must be non-negative integers")
+            if len(set(s.depends_on)) != len(s.depends_on):
+                raise ValueError("Duplicate dependency")
             for dep in s.depends_on:
                 if dep not in id_map:
                     raise ValueError(f"Step {s.id} depends on unknown step {dep}")
@@ -205,7 +209,9 @@ class ExecutionPlan:
             "plan_id": self.plan_id,
             "goal": self.goal,
             "goal_id": self.goal_id,
-            "reasoning": self.reasoning,
+            # Preserve the compatibility key without disclosing provider deliberation.
+            "reasoning": f"{len(self.steps)} planned steps",
+            "verification": self.metadata.get("verification", "unverified"),
             "requires_confirmation": self.requires_confirmation,
             "status": self.status,
             "version": self.version,
@@ -262,6 +268,11 @@ async def save_plan(plan: ExecutionPlan) -> None:
             )
             db.add(rec)
         else:
+            if (existing.user_id, existing.organization_id) != (plan.user_id, plan.organization_id):
+                raise PermissionError("Cannot overwrite a different actor's plan")
+            if existing.status == "paused" and plan.status not in ("cancelled", "completed", "failed"):
+                plan.metadata["paused"] = True
+                plan.status = "paused"
             existing.goal_text = plan.goal
             existing.reasoning = plan.reasoning
             existing.status = plan.status
@@ -352,7 +363,7 @@ async def load_plan(plan_id: str) -> ExecutionPlan | None:
             status=rec.status,
             version=rec.version,
             summary=rec.summary or "",
-            metadata=dict(rec.metadata_ or {}),
+            metadata={**dict(rec.metadata_ or {}), **({"paused": True} if rec.status == "paused" else {})},
             steps=steps,
         )
 
@@ -605,14 +616,21 @@ class Planner:
             lines = cleaned.splitlines()
             cleaned = "\n".join(lines[1:-1] if lines[-1].startswith("```") else lines[1:])
         data = json.loads(cleaned)
+        if not isinstance(data, dict):
+            raise ValueError("Expected a plan object")
         raw_steps = data.get("steps") or []
         if not isinstance(raw_steps, list) or not 1 <= len(raw_steps) <= MAX_PLAN_STEPS:
             raise ValueError("Planner returned an empty or oversized plan")
         steps: list[PlanStep] = []
         for idx, item in enumerate(raw_steps):
             if not isinstance(item, dict):
-                continue
-            step_id = int(item.get("id", idx))
+                raise ValueError("Expected a step object")
+            step_id = item.get("id", idx)
+            deps = item.get("depends_on", [])
+            params = item.get("params", item.get("tool_params", {}))
+            if (type(step_id) is not int or not isinstance(deps, list)
+                    or not isinstance(params, dict) or any(type(d) is not int for d in deps)):
+                raise ValueError("Invalid step ID, dependencies or parameters")
             tool_name = item.get("tool") or item.get("tool_name")
             if tool_name in ("", "none", "null"):
                 tool_name = None
@@ -622,13 +640,13 @@ class Planner:
                     description=str(item.get("description") or f"Step {step_id}"),
                     agent_id=str(item.get("agent_id") or "master_orchestrator"),
                     tool_name=str(tool_name) if tool_name else None,
-                    tool_params=dict(item.get("params") or item.get("tool_params") or {}),
-                    depends_on=[int(d) for d in (item.get("depends_on") or [])],
+                    tool_params=params,
+                    depends_on=deps,
                     expected_output=str(item.get("expected_output") or ""),
                 )
             )
         return ExecutionPlan(
             goal=goal,
-            reasoning=str(data.get("reasoning") or ""),
+            reasoning="Validated workflow plan",
             steps=steps,
         )

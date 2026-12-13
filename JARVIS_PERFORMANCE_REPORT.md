@@ -6,7 +6,7 @@ All metrics below were directly measured on the active Windows host (Python 3.11
 
 Measured via isolated `collect_inventory_and_perf.py` using SQLite + `psutil`:
 - Process RSS before `JarvisBrain` init: **`114.74 MB`**
-- Process RSS after migrations + `JarvisBrain.initialize()` (loading 132 tools across 29 plugins + 25 concrete agents): **`120.43 MB`** (+**5.69 MB** resident overhead)
+- Historical baseline: Process RSS after migrations + `JarvisBrain.initialize()` (loading 132 tools across 29 plugins + 25 concrete agents): **`120.43 MB`** (+**5.69 MB** resident overhead). Re-run required after the specialist expansion.
 - Full `run_migrations()` + `JarvisBrain.initialize()` cold boot: **`789.69 ms`** (`JarvisBrain.ready` internal init alone: **`123.9–279.6 ms`** across repeated runs)
 - Concurrent ASGI HTTP latency for 2 live diagnostic calls (`/api/desktop/status` + `/api/observability/system`): **`178.64 ms`** total
 

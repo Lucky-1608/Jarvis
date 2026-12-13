@@ -130,6 +130,20 @@ class SubAgent:
     required_permissions: list[str] = []
     verification_strategy: str = "evidence_and_schema_check"
     safety_notice: str = ""
+    input_schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {"task": {"type": "string"}},
+        "required": ["task"],
+    }
+    output_schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "content": {"type": "string"},
+            "status": {"type": "string"},
+            "tool_calls_executed": {"type": "array"},
+        },
+        "required": ["content", "status"],
+    }
 
     def __init__(
         self,
@@ -165,6 +179,8 @@ class SubAgent:
             verification_strategy=self.verification_strategy,
             safety_notice=self.safety_notice,
             logical_roles=list(self.logical_roles),
+            input_schema=dict(self.input_schema),
+            output_schema=dict(self.output_schema),
         )
 
     async def execute_structured(
@@ -291,11 +307,11 @@ class SubAgent:
                         try:
                             parsed_args = json.loads(raw_args) if raw_args.strip() else {}
                         except json.JSONDecodeError:
-                            parsed_args = {}
+                            parsed_args = None
                     elif isinstance(raw_args, dict):
                         parsed_args = raw_args
                     else:
-                        parsed_args = {}
+                        parsed_args = None
 
                     if tname not in allowed_tools or not isinstance(parsed_args, dict):
                         err_msg = f"Tool '{tname}' is unavailable or arguments are invalid."
@@ -352,7 +368,7 @@ class SubAgent:
                 error=f"Agent {self.name} timed out after {self.timeout_s}s",
             )
         except Exception as exc:
-            logger.error("sub_agent.task_failed", agent=self.name, error=str(exc))
+            logger.error("sub_agent.task_failed", agent=self.name, error_type=type(exc).__name__)
             return AgentExecutionResult(
                 agent_id=self.agent_id,
                 agent_name=self.name,
@@ -360,7 +376,7 @@ class SubAgent:
                 status="failed",
                 tokens_used=tokens_used,
                 tool_calls_executed=executed_calls,
-                error=str(exc),
+                error=f"Specialist failed ({type(exc).__name__})",
             )
 
     async def execute_task(self, task: str) -> str:

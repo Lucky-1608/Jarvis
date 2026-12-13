@@ -1,6 +1,6 @@
 # JARVIS OS — AGENT ECOSYSTEM INVENTORY
 
-Verified against live `team_registry` (`25` concrete `SubAgent` classes + `57` mapped logical roles covering `A01`–`A56` + `DESKTOP`).
+Verified against live `team_registry` (`39` concrete `SubAgent` classes + `57` mapped logical roles covering `A01`–`A56` + `DESKTOP`). The historical role count and implementation count remain separate.
 
 ## 1. Concrete Registered `SubAgent` Classes
 

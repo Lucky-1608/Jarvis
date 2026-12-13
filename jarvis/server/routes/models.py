@@ -92,6 +92,15 @@ async def providers_usage(
     }
 
 
+@router.get("/capabilities")
+async def provider_capabilities(principal: AuthPrincipal = Depends(get_current_principal)):
+    """Declared capability matrix, configured endpoints and effective RPM caps."""
+    brain = get_brain()
+    if not brain._router:
+        return {"providers": {}}
+    return brain._router.get_capability_matrix()
+
+
 @router.get("/discover")
 async def discover_models(principal: AuthPrincipal = Depends(get_current_principal)):
     """Discover configured and live-queried models across providers."""

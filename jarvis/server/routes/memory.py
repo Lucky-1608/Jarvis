@@ -7,13 +7,15 @@ and memory retention opt-out controls.
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jarvis.database.core import get_db
 from jarvis.database.models import User
-from jarvis.memory.memory_manager import VALID_MEMORY_CATEGORIES, MemoryManager, MemoryType
+from jarvis.memory.memory_manager import VALID_MEMORY_CATEGORIES, MemoryManager
 from jarvis.server.auth import AuthPrincipal, get_current_principal
 from jarvis.server.dependencies import get_brain
 
@@ -78,6 +80,9 @@ async def search_memories(
     limit: int = Query(default=10, ge=1, le=100),
     category: str | None = None,
     project_id: str | None = None,
+    project_ids: list[str] | None = Query(default=None),
+    mode: str = Query(default="hybrid", pattern="^(hybrid|vector|keyword)$"),
+    include_expired: bool = False,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     mm = _get_memory()
@@ -86,11 +91,15 @@ async def search_memories(
         limit=limit,
         category=category,
         project_id=project_id,
+        project_ids=project_ids,
+        mode=mode,
+        include_expired=include_expired,
         user_id=principal.user_id,
         is_admin=principal.is_admin,
     )
     return {
         "query": query,
+        "mode": mode,
         "count": len(results),
         "results": [{**r.entry.to_dict(), "score": r.score} for r in results],
     }
@@ -191,6 +200,51 @@ async def export_memories_route(
     )
 
 
+@router.get("/memory/{memory_id}/history")
+async def memory_history(
+    memory_id: str,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    """Recorded provenance/version chain for one memory."""
+    mm = _get_memory()
+    try:
+        history = await mm.get_history(
+            memory_id, user_id=principal.user_id, is_admin=principal.is_admin
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if history is None:
+        raise HTTPException(status_code=404, detail="Memory not found")
+    return history
+
+
+class CompressRequest(BaseModel):
+    category: str = Field(default="conversation")
+    project_id: str | None = None
+    max_items: int = Field(default=40, ge=4, le=200)
+    min_items: int = Field(default=4, ge=2, le=50)
+    retention_days: int = Field(default=30, ge=1, le=365)
+
+
+@router.post("/memory/compress")
+async def compress_memories_route(
+    body: CompressRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    if principal.user_id is None:
+        raise HTTPException(status_code=400, detail="Authenticated user required")
+    mm = _get_memory()
+    return await mm.compress_memories(
+        user_id=principal.user_id,
+        organization_id=principal.organization_id,
+        category=body.category,
+        project_id=body.project_id,
+        max_items=body.max_items,
+        min_items=body.min_items,
+        retention_days=body.retention_days,
+    )
+
+
 class ConsolidateRequest(BaseModel):
     category: str = Field(default="episodic")
     project_id: str | None = None
@@ -246,6 +300,8 @@ class ExperienceCreateRequest(BaseModel):
 async def list_experience_route(
     kind: str | None = None,
     project_id: str | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
     limit: int = Query(default=40, ge=1, le=200),
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
@@ -256,6 +312,8 @@ async def list_experience_route(
         organization_id=principal.organization_id,
         project_id=project_id,
         kind=kind,
+        since=since,
+        until=until,
         limit=limit,
     )
     summary = await experience_engine.summarize_performance(
@@ -263,6 +321,94 @@ async def list_experience_route(
         organization_id=principal.organization_id,
     )
     return {"count": len(items), "experiences": items, "summary": summary}
+
+
+@router.get("/memory/experience/timeline")
+async def experience_timeline_route(
+    project_id: str | None = None,
+    days: int = Query(default=14, ge=1, le=365),
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    from jarvis.memory.experience import experience_engine
+
+    return await experience_engine.timeline(
+        user_id=principal.user_id,
+        organization_id=principal.organization_id,
+        project_id=project_id,
+        days=days,
+    )
+
+
+@router.get("/memory/experience/snapshot")
+async def experience_snapshot_route(
+    project_id: str | None = None,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    from jarvis.memory.experience import experience_engine
+
+    return await experience_engine.snapshot(
+        user_id=principal.user_id,
+        organization_id=principal.organization_id,
+        project_id=project_id,
+    )
+
+
+@router.get("/memory/experience/export")
+async def experience_export_route(
+    project_id: str | None = None,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    from jarvis.memory.experience import experience_engine
+
+    return await experience_engine.export_experiences(
+        user_id=principal.user_id,
+        organization_id=principal.organization_id,
+        project_id=project_id,
+    )
+
+
+class ExperienceDeleteRequest(BaseModel):
+    project_id: str | None = None
+    confirm: bool = Field(default=False)
+
+
+@router.delete("/memory/experience/{experience_id}")
+async def delete_experience_route(
+    experience_id: str,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    from jarvis.memory.experience import experience_engine
+
+    try:
+        deleted = await experience_engine.delete_experience(
+            experience_id, user_id=principal.user_id, is_admin=principal.is_admin
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Experience record not found")
+    return {"deleted": True, "id": experience_id}
+
+
+@router.post("/memory/experience/purge")
+async def delete_experience_scope_route(
+    body: ExperienceDeleteRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    from jarvis.memory.experience import experience_engine
+
+    if not body.confirm:
+        raise HTTPException(status_code=400, detail="Set confirm=true to delete experience records")
+    try:
+        removed = await experience_engine.delete_scope(
+            user_id=principal.user_id,
+            organization_id=principal.organization_id,
+            project_id=body.project_id,
+            is_admin=principal.is_admin,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return {"deleted": removed, "project_id": body.project_id}
 
 
 @router.post("/memory/experience")

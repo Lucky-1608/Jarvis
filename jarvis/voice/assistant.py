@@ -20,6 +20,7 @@ from typing import Any
 import structlog
 
 from jarvis.events.bus import Event, get_event_bus
+from jarvis.server.auth import AuthPrincipal
 
 logger = structlog.get_logger(__name__)
 
@@ -38,10 +39,20 @@ class VoiceStateMachine:
     """Explicit state machine managing voice session transitions, barge-in, and recovery."""
 
     _VALID_TRANSITIONS: dict[VoiceState, set[VoiceState]] = {
-        VoiceState.IDLE: {VoiceState.LISTENING, VoiceState.PROCESSING, VoiceState.SPEAKING, VoiceState.ERROR},
+        VoiceState.IDLE: {
+            VoiceState.LISTENING,
+            VoiceState.PROCESSING,
+            VoiceState.SPEAKING,
+            VoiceState.ERROR,
+        },
         VoiceState.LISTENING: {VoiceState.TRANSCRIBING, VoiceState.IDLE, VoiceState.ERROR},
         VoiceState.TRANSCRIBING: {VoiceState.PROCESSING, VoiceState.IDLE, VoiceState.ERROR},
-        VoiceState.PROCESSING: {VoiceState.EXECUTING, VoiceState.SPEAKING, VoiceState.IDLE, VoiceState.ERROR},
+        VoiceState.PROCESSING: {
+            VoiceState.EXECUTING,
+            VoiceState.SPEAKING,
+            VoiceState.IDLE,
+            VoiceState.ERROR,
+        },
         VoiceState.EXECUTING: {VoiceState.SPEAKING, VoiceState.IDLE, VoiceState.ERROR},
         VoiceState.SPEAKING: {VoiceState.IDLE, VoiceState.LISTENING, VoiceState.ERROR},
         VoiceState.ERROR: {VoiceState.IDLE},
@@ -155,13 +166,16 @@ class VoiceAssistant:
 
         self._stt = SpeechToText(model_size="base")
         self._tts = TextToSpeech()
-        self._recorder = AudioRecorder()
+        self._recorder = AudioRecorder(device=self.state_machine.selected_input_device)
+        self._tts.output_device = self.state_machine.selected_output_device
 
         logger.info("voice_assistant.initialized")
 
     # -- Push-to-Talk (default for CLI) -------------------------------------
 
-    async def listen_and_respond(self) -> dict[str, Any]:
+    async def listen_and_respond(
+        self, principal: AuthPrincipal | None = None
+    ) -> dict[str, Any]:
         """
         Single interaction cycle: Idle -> Listening -> Transcribing -> Processing -> Speaking -> Idle.
         """
@@ -170,6 +184,14 @@ class VoiceAssistant:
         try:
             await self._set_state(VoiceState.LISTENING)
             logger.info("voice_assistant.listening")
+            self._recorder.device = self.state_machine.selected_input_device
+            self._recorder.user_id = principal.user_id if principal else None
+            self._recorder.organization_id = (
+                principal.organization_id if principal else None
+            )
+            self._tts.output_device = self.state_machine.selected_output_device
+            self._tts.user_id = principal.user_id if principal else None
+            self._tts.organization_id = principal.organization_id if principal else None
             audio = await self._recorder.record_until_silence(
                 silence_threshold=0.01,
                 silence_duration=1.5,
@@ -186,7 +208,7 @@ class VoiceAssistant:
                 await self._set_state(VoiceState.IDLE)
                 return {"text": "", "response": "", "error": "Could not understand audio"}
 
-            logger.info("voice_assistant.heard", text=text)
+            logger.info("voice_assistant.transcription_completed", character_count=len(text))
 
             await self._set_state(VoiceState.PROCESSING)
             result = await self._brain.process(text, channel="voice")
@@ -209,8 +231,23 @@ class VoiceAssistant:
                 "provider": result.provider,
                 "model": result.model,
                 "latency_ms": round(result.latency_ms, 1),
+                "transcription_backend": getattr(self._stt, "last_backend", None),
+                "transcription_sent_to_cloud": getattr(
+                    self._stt, "audio_sent_to_cloud", False
+                ),
+                "speech_backend": getattr(self._tts, "last_backend", None),
+                "speech_text_sent_to_cloud": getattr(
+                    self._tts, "text_sent_to_cloud", False
+                ),
                 "voice_state": self.state_machine.state.value,
             }
+        except asyncio.CancelledError:
+            if self._recorder:
+                self._recorder.stop()
+            if self._tts:
+                self._tts.stop()
+            self.state_machine.cancel_to_idle()
+            raise
         except Exception as exc:
             await self._set_state(VoiceState.ERROR, error=str(exc))
             await self._set_state(VoiceState.IDLE)
@@ -244,20 +281,21 @@ class VoiceAssistant:
 
     async def _on_wake_word_detected(self, text: str = "") -> None:
         """Called when the wake word is detected."""
-        logger.info("voice_assistant.wake_word_triggered", text=text)
+        logger.info("voice_assistant.wake_word_triggered")
 
         # Check if the user already spoke a command along with the wake word (e.g. "Jarvis open chrome")
         command = ""
         if text:
             cleaned = text.strip()
             from jarvis.voice.wake_word import WakeWordDetector
+
             for ww in WakeWordDetector.WAKE_WORDS:
                 if cleaned.lower().startswith(ww):
-                    command = cleaned[len(ww):].strip(",.!? ")
+                    command = cleaned[len(ww) :].strip(",.!? ")
                     break
 
         if command:
-            logger.info("voice_assistant.direct_command", command=command)
+            logger.info("voice_assistant.direct_command_received", character_count=len(command))
             result = await self._brain.process(command, channel="voice")
             await self._tts.speak(result.content)
             return

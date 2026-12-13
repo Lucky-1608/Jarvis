@@ -16,6 +16,7 @@ from sqlalchemy import desc, func, select
 
 from jarvis.database import core as db_core
 from jarvis.database.models import MemoryNode, MemorySnapshotRecord
+from jarvis.memory.memory_manager import active_memory_filter
 
 logger = structlog.get_logger(__name__)
 
@@ -32,7 +33,9 @@ class TimeTravelMemory:
         label: str = "Checkpoint",
     ) -> dict[str, Any]:
         async with db_core.AsyncSessionLocal() as db:
-            stmt = select(MemoryNode).where(MemoryNode.user_id == user_id)
+            stmt = select(MemoryNode).where(
+                MemoryNode.user_id == user_id, active_memory_filter()
+            )
             if organization_id is not None:
                 stmt = stmt.where(MemoryNode.organization_id == organization_id)
             if project_id is not None:

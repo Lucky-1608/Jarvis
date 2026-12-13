@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable
 from typing import Any
 
 import structlog
@@ -57,6 +57,7 @@ class WakeWordDetector:
         # 1. Forward to connected PC companion if running in backend/server mode
         try:
             from jarvis.server.companion_manager import companion_manager
+
             if companion_manager.has_companions():
                 asyncio.create_task(
                     companion_manager.broadcast_command(
@@ -72,6 +73,7 @@ class WakeWordDetector:
         if sys.platform == "win32":
             try:
                 import pygetwindow as gw  # type: ignore[import-not-found,import-untyped]
+
                 for title in ["Jarvis Companion OS", "Jarvis"]:
                     wins = gw.getWindowsWithTitle(title)
                     if wins:
@@ -89,6 +91,7 @@ class WakeWordDetector:
             return
 
         import inspect
+
         try:
             sig = inspect.signature(self._on_wake)
             accepts_args = len(sig.parameters) > 0
@@ -117,10 +120,11 @@ class WakeWordDetector:
 
         # Subscribe to external companion wake word events (e.g. from mobile or desktop companion WebSocket)
         if not self._subscribed_external:
+
             async def _handle_external_wake(event: Event) -> None:
                 if event.source == "wake_word":
                     return  # Ignore events published by ourselves
-                logger.info("wake_word.external_detected", source=event.source, data=event.data)
+                logger.info("wake_word.external_detected", source=event.source)
                 self._activate_pc_window()
                 event_text = str(event.data.get("text", "") or event.data.get("wake_word", ""))
                 await self._dispatch_wake_callback(event_text)
@@ -129,6 +133,7 @@ class WakeWordDetector:
             self._subscribed_external = True
 
         try:
+            from jarvis.voice.assistant import voice_assistant
             from jarvis.voice.audio import SAMPLE_RATE, AudioRecorder
             from jarvis.voice.stt import SpeechToText
         except ImportError as exc:
@@ -139,10 +144,14 @@ class WakeWordDetector:
         # Check for microphone availability before entering loop
         try:
             import sounddevice as sd  # type: ignore[import-not-found,import-untyped]
+
             devices = sd.query_devices()
             has_input = any(d.get("max_input_channels", 0) > 0 for d in devices)
             if not has_input:
-                logger.warning("wake_word.no_input_devices", details="No microphone found on system. Wake word listener paused.")
+                logger.warning(
+                    "wake_word.no_input_devices",
+                    details="No microphone found on system. Wake word listener paused.",
+                )
                 # Keep active so external companion events still trigger, but skip local recording loop
                 while self._active:
                     await asyncio.sleep(2.0)
@@ -151,7 +160,10 @@ class WakeWordDetector:
             logger.warning("wake_word.device_query_error", error=str(e))
 
         stt = SpeechToText()
-        self._recorder = AudioRecorder(sample_rate=SAMPLE_RATE)
+        self._recorder = AudioRecorder(
+            sample_rate=SAMPLE_RATE,
+            device=voice_assistant.state_machine.selected_input_device,
+        )
         consecutive_errors = 0
 
         while self._active:
@@ -188,13 +200,15 @@ class WakeWordDetector:
                             break
 
                         self._last_trigger = now
-                        logger.info("wake_word.detected", text=text_lower)
+                        logger.info("wake_word.detected")
 
-                        await self._bus.publish(Event(
-                            type=EventTypes.WAKE_WORD_DETECTED,
-                            data={"text": text_lower, "wake_word": wake_word},
-                            source="wake_word",
-                        ))
+                        await self._bus.publish(
+                            Event(
+                                type=EventTypes.WAKE_WORD_DETECTED,
+                                data={"text": text_lower, "wake_word": wake_word},
+                                source="wake_word",
+                            )
+                        )
 
                         # Unminimize/show window on PC
                         self._activate_pc_window()

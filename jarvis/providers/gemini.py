@@ -7,7 +7,6 @@ OpenAI-compatible chat completions API endpoint.
 
 from __future__ import annotations
 
-import json
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -23,6 +22,7 @@ from jarvis.providers.base import (
     ProviderHealth,
     StreamChunk,
 )
+from jarvis.providers.sse import stream_openai_sse
 
 logger = structlog.get_logger(__name__)
 
@@ -124,24 +124,16 @@ class GeminiProvider(AIProvider):
                         cooldown_seconds=cooldown,
                         keys_available=self._key_rotator.key_count,
                     )
-                    if not self._key_rotator.has_multiple_keys:
-                        break
+                    # Multiple authorized keys are never rotated to evade an
+                    # account or provider rate limit.
+                    break
                 elif status in (401, 402):
-                    if self._key_rotator.has_multiple_keys:
-                        logger.warning(
-                            "gemini.chat.key_error_rotating",
-                            status=status,
-                            attempt=attempt,
-                            keys_available=self._key_rotator.key_count,
-                        )
-                        self._key_rotator.rotate()
-                    else:
-                        logger.warning(
-                            "gemini.chat.unauthorized_or_payment_required",
-                            status=status,
-                            error=str(exc),
-                        )
-                        break
+                    logger.warning(
+                        "gemini.chat.unauthorized_or_payment_required",
+                        status=status,
+                        error=str(exc),
+                    )
+                    break
                 elif status in (400, 403, 404, 413, 422):
                     logger.warning(
                         "gemini.chat.client_error",
@@ -172,6 +164,8 @@ class GeminiProvider(AIProvider):
         model: str | None = None,
         temperature: float = 0.7,
         max_tokens: int = 4096,
+        tools: list[dict[str, Any]] | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> AsyncIterator[StreamChunk]:
         if self.is_cooling_down():
             raise ConnectionError(
@@ -180,13 +174,18 @@ class GeminiProvider(AIProvider):
 
         model = model or self._default_model
 
-        payload = {
+        payload: dict[str, Any] = {
             "model": model,
             "messages": self._messages_to_dicts(messages),
             "temperature": temperature,
             "max_tokens": max_tokens,
             "stream": True,
+            "stream_options": {"include_usage": True},
         }
+        if tools:
+            payload["tools"] = tools
+        if response_format:
+            payload["response_format"] = response_format
 
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
@@ -197,35 +196,13 @@ class GeminiProvider(AIProvider):
                     headers=self._headers(),
                 ) as resp:
                     resp.raise_for_status()
-                    async for line in resp.aiter_lines():
-                        if not line or not line.startswith("data: "):
-                            continue
-                        data_str = line[6:]
-                        if data_str.strip() == "[DONE]":
-                            yield StreamChunk(done=True, model=model, provider=self.name)
-                            return
-
-                        try:
-                            data = json.loads(data_str)
-                        except json.JSONDecodeError:
-                            continue
-
-                        choices = data.get("choices") or []
-                        if not choices:
-                            continue
-                        delta = choices[0].get("delta", {})
-                        content = delta.get("content", "")
-                        if content:
-                            yield StreamChunk(
-                                content=content,
-                                model=data.get("model", model),
-                                provider=self.name,
-                            )
+                    async for chunk in stream_openai_sse(
+                        resp.aiter_lines(), provider=self.name, model=model
+                    ):
+                        yield chunk
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 429:
                 self.handle_rate_limit(exc.response, key_rotator=self._key_rotator)
-            elif exc.response.status_code in (401, 402) and self._key_rotator.has_multiple_keys:
-                self._key_rotator.rotate()
             raise
 
     # -- Health check -------------------------------------------------------

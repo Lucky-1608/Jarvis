@@ -136,6 +136,118 @@ async def register_mcp_server(
         raise HTTPException(status_code=502, detail=f"MCP discovery failed: {exc}") from exc
 
 
+@router.get("/tools/mcp/health")
+async def mcp_health(principal: AuthPrincipal = Depends(get_current_principal)):
+    """Ping every configured MCP server; unhealthy servers are reported as such."""
+    return {"servers": await mcp_manager.health_check_all()}
+
+
+@router.get("/tools/mcp/{server_id}/resources")
+async def mcp_list_resources(
+    server_id: str, principal: AuthPrincipal = Depends(get_current_principal)
+):
+    client = mcp_manager.get(server_id)
+    if client is None:
+        raise HTTPException(status_code=404, detail=f"Unknown MCP server '{server_id}'")
+    try:
+        return {"server_id": server_id, "resources": await client.list_resources()}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"MCP resource discovery failed: {exc}") from exc
+
+
+@router.get("/tools/mcp/{server_id}/prompts")
+async def mcp_list_prompts(
+    server_id: str, principal: AuthPrincipal = Depends(get_current_principal)
+):
+    client = mcp_manager.get(server_id)
+    if client is None:
+        raise HTTPException(status_code=404, detail=f"Unknown MCP server '{server_id}'")
+    try:
+        return {"server_id": server_id, "prompts": await client.list_prompts()}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"MCP prompt discovery failed: {exc}") from exc
+
+
+class MCPResourceReadRequest(BaseModel):
+    uri: str = Field(..., min_length=3, max_length=1024)
+
+
+@router.post("/tools/mcp/{server_id}/resources/read")
+async def mcp_read_resource(
+    server_id: str,
+    body: MCPResourceReadRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    """Read an MCP resource. Output is untrusted and labelled as such."""
+    client = mcp_manager.get(server_id)
+    if client is None:
+        raise HTTPException(status_code=404, detail=f"Unknown MCP server '{server_id}'")
+    try:
+        result = await client.read_resource(body.uri)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"MCP resource read failed: {exc}") from exc
+    return {"server_id": server_id, "uri": body.uri, "result": result, "untrusted": True}
+
+
+class MCPPromptGetRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/tools/mcp/{server_id}/prompts/get")
+async def mcp_get_prompt(
+    server_id: str,
+    body: MCPPromptGetRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    client = mcp_manager.get(server_id)
+    if client is None:
+        raise HTTPException(status_code=404, detail=f"Unknown MCP server '{server_id}'")
+    try:
+        result = await client.get_prompt(body.name, body.arguments)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"MCP prompt fetch failed: {exc}") from exc
+    return {"server_id": server_id, "prompt": body.name, "result": result, "untrusted": True}
+
+
+@router.post("/tools/mcp/{server_id}/connect")
+async def mcp_connect(
+    server_id: str, principal: AuthPrincipal = Depends(require_roles("admin"))
+):
+    """Run the MCP initialize handshake and report real negotiated capabilities."""
+    try:
+        info = await mcp_manager.connect(server_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"MCP initialize failed: {exc}") from exc
+    return {"server_id": server_id, **{k: v for k, v in info.items() if k != "result"}}
+
+
+@router.post("/tools/mcp/{server_id}/recover")
+async def mcp_recover(
+    server_id: str, principal: AuthPrincipal = Depends(require_roles("admin"))
+):
+    """Re-handshake a dropped server; failures are reported, never hidden."""
+    try:
+        return await mcp_manager.recover(server_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/tools/mcp/{server_id}/cancel")
+async def mcp_cancel(
+    server_id: str,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    """Best-effort MCP cancellation notification for in-flight requests."""
+    client = mcp_manager.get(server_id)
+    if client is None:
+        raise HTTPException(status_code=404, detail=f"Unknown MCP server '{server_id}'")
+    await client.cancel_request("server-wide", "cancelled by API caller")
+    return {"server_id": server_id, "cancellation": "sent"}
+
+
 @router.post("/tools/execute")
 async def execute_tool(
     body: ExecuteToolRequest,

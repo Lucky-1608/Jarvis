@@ -168,11 +168,13 @@ class SecurityManager:
         organization_id: int | None = None,
         scopes: list[str] | None = None,
         ttl_minutes: int = 60,
+        session_id: str | None = None,
     ) -> str:
         now = int(time.time())
         payload: dict[str, Any] = {
             "iss": "jarvis-os",
             "typ": "access",
+            **({"sid": session_id} if session_id else {}),
             "sub": str(user_id),
             "username": username,
             "role": role,
@@ -224,6 +226,8 @@ class SecurityManager:
         except Exception as exc:
             raise ValueError("Invalid JWT encoding") from exc
 
+        if not isinstance(header, dict) or not isinstance(payload, dict):
+            raise ValueError("Invalid JWT claims")
         if header.get("alg") != "HS256":
             raise ValueError("Unsupported JWT algorithm")
 
@@ -232,7 +236,9 @@ class SecurityManager:
         if not hmac.compare_digest(supplied_sig, expected_sig):
             raise ValueError("Invalid JWT signature")
 
-        exp = int(payload.get("exp", 0))
+        if payload.get("iss") != "jarvis-os" or type(payload.get("exp")) is not int:
+            raise ValueError("Invalid issuer or expiry")
+        exp = int(payload["exp"])
         if exp <= int(time.time()):
             raise ValueError("JWT expired")
 

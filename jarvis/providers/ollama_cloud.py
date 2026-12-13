@@ -21,6 +21,7 @@ from jarvis.providers.base import (
     ProviderHealth,
     StreamChunk,
 )
+from jarvis.providers.sse import stream_ollama_ndjson
 
 logger = structlog.get_logger(__name__)
 
@@ -116,11 +117,7 @@ class OllamaCloudProvider(AIProvider):
             payload["format"] = "json"
 
         last_error: Exception | None = None
-        total_attempts = (
-            max(self._max_retries, self._key_rotator.key_count)
-            if self._key_rotator.has_multiple_keys
-            else self._max_retries
-        )
+        total_attempts = max(1, self._max_retries)
         for attempt in range(1, total_attempts + 1):
             try:
                 async with httpx.AsyncClient(
@@ -161,24 +158,16 @@ class OllamaCloudProvider(AIProvider):
                         cooldown_seconds=cooldown,
                         keys_available=self._key_rotator.key_count,
                     )
-                    if not self._key_rotator.has_multiple_keys:
-                        break
+                    # Multiple authorized keys are never rotated to evade an
+                    # account or provider rate limit.
+                    break
                 elif status in (401, 402):
-                    if self._key_rotator.has_multiple_keys:
-                        logger.warning(
-                            "ollama_cloud.chat.key_error_rotating",
-                            status=status,
-                            attempt=attempt,
-                            keys_available=self._key_rotator.key_count,
-                        )
-                        self._key_rotator.rotate()
-                    else:
-                        logger.warning(
-                            "ollama_cloud.chat.unauthorized_or_payment_required",
-                            status=status,
-                            error=str(exc),
-                        )
-                        break
+                    logger.warning(
+                        "ollama_cloud.chat.unauthorized_or_payment_required",
+                        status=status,
+                        error=str(exc),
+                    )
+                    break
                 elif status in (400, 403, 404, 413, 422):
                     logger.warning(
                         "ollama_cloud.chat.client_error",
@@ -209,6 +198,8 @@ class OllamaCloudProvider(AIProvider):
         model: str | None = None,
         temperature: float = 0.7,
         max_tokens: int = 4096,
+        tools: list[dict[str, Any]] | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> AsyncIterator[StreamChunk]:
         if self.is_cooling_down():
             raise ConnectionError(
@@ -217,7 +208,7 @@ class OllamaCloudProvider(AIProvider):
 
         model = model or self._default_model
 
-        payload = {
+        payload: dict[str, Any] = {
             "model": model,
             "messages": self._messages_to_dicts(messages),
             "stream": True,
@@ -226,6 +217,10 @@ class OllamaCloudProvider(AIProvider):
                 "num_predict": max_tokens,
             },
         }
+        if tools:
+            payload["tools"] = tools
+        if response_format:
+            payload["format"] = response_format.get("json_schema", {}).get("schema", "json")
 
         try:
             async with httpx.AsyncClient(
@@ -237,35 +232,13 @@ class OllamaCloudProvider(AIProvider):
                     json=payload,
                 ) as resp:
                     resp.raise_for_status()
-                    import json
-
-                    async for line in resp.aiter_lines():
-                        if not line.strip():
-                            continue
-                        try:
-                            data = json.loads(line)
-                        except json.JSONDecodeError:
-                            continue
-
-                        message = data.get("message", {})
-                        content = message.get("content", "")
-                        done = data.get("done", False)
-
-                        if content:
-                            yield StreamChunk(
-                                content=content,
-                                model=data.get("model", model),
-                                provider=self.name,
-                            )
-
-                        if done:
-                            yield StreamChunk(done=True, model=model, provider=self.name)
-                            return
+                    async for chunk in stream_ollama_ndjson(
+                        resp.aiter_lines(), provider=self.name, model=model
+                    ):
+                        yield chunk
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 429:
                 self.handle_rate_limit(exc.response, key_rotator=self._key_rotator)
-            elif exc.response.status_code in (401, 402) and self._key_rotator.has_multiple_keys:
-                self._key_rotator.rotate()
             raise
 
     # -- Health check -------------------------------------------------------

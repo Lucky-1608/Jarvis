@@ -31,13 +31,23 @@ def redact_sensitive_data(obj: Any, _depth: int = 0) -> Any:
         cleaned: dict[str, Any] = {}
         for k, v in obj.items():
             key_str = str(k)
-            if _SENSITIVE_KEY_PATTERNS.search(key_str):
+            if (
+                _SENSITIVE_KEY_PATTERNS.search(key_str)
+                or key_str in {"image_b64", "stream_prompt"}
+                or (key_str == "text" and ("_binding" in obj or "focus_id" in obj))
+            ):
                 cleaned[key_str] = "[REDACTED]"
             else:
                 cleaned[key_str] = redact_sensitive_data(v, _depth + 1)
         return cleaned
-    if isinstance(obj, list):
+    if isinstance(obj, (list, tuple)):
         return [redact_sensitive_data(item, _depth + 1) for item in obj[:100]]
+    if isinstance(obj, str):
+        obj = re.sub(
+            r"(?i)(bearer\s+|(?:api[_-]?key|password|token|secret)\s*[=:]\s*)[^\s&,;]+",
+            r"\1[REDACTED]",
+            obj,
+        )
     if isinstance(obj, str) and len(obj) > 2000:
         return obj[:2000] + "...[TRUNCATED]"
     return obj
@@ -83,7 +93,7 @@ async def log_action(
         return audit_entry
     except Exception as exc:
         await session.rollback()
-        logger.error("audit.failed", action=action, error=str(exc))
+        logger.error("audit.failed", action=action, error_type=type(exc).__name__)
         return None
 
 

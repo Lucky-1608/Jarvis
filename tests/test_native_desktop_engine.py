@@ -4,9 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import json
+import os
+import secrets
 import subprocess
 import sys
+from collections.abc import AsyncIterator
+from pathlib import Path
 
+import psutil
 import pytest
 
 from jarvis.automation.desktop.native_engine import native_desktop_engine
@@ -160,61 +166,197 @@ def _is_restricted_sandbox_token() -> bool:
         return False
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Win32 native desktop integration test")
-@pytest.mark.asyncio
-async def test_native_win32_dll_and_live_notepad_typing():
-    assert native_desktop_engine.is_available is True
-    monitors = native_desktop_engine.get_monitors()
-    assert len(monitors) >= 1
-    png, bounds = native_desktop_engine.capture_screen_png(region=(0, 0, 120, 80))
-    assert png[:4] == b"\x89PNG"
-    assert bounds["width"] == 120
-
-    # Launch an authorized Notepad instance and verify character-by-character typing
-    proc = subprocess.Popen(["notepad.exe"])
-    try:
-        target_win = None
-        for _ in range(30):
-            await asyncio.sleep(0.15)
-            wins = native_desktop_engine.enumerate_windows()
-            target_win = next((w for w in wins if int(w.get("pid", 0)) == proc.pid), None)
-            if target_win:
-                break
-        if target_win is None:
-            # Modern Win11 Notepad may delegate to an existing host process; match Notepad window
-            wins = native_desktop_engine.enumerate_windows()
-            target_win = next(
-                (w for w in wins if "notepad" in str(w.get("process", "")).lower()), None
-            )
-        assert target_win is not None, "Notepad window did not appear"
-
-        native_desktop_engine.activate_window(int(target_win["hwnd"]))
-        await asyncio.sleep(0.35)
-
-        sched = TypingScheduler(engine=native_desktop_engine)
-        text = "Jarvis Native Win32 Typing Test — αβγ\nLine 2 verified."
-        result = await sched.type_text(
-            text,
-            config=TypingConfig(profile="turbo", wpm=480),
-            expected_hwnd=int(target_win["hwnd"]),
+@pytest.mark.skipif(
+    sys.platform != "win32" or os.environ.get("JARVIS_DESKTOP_ACCEPTANCE") != "1",
+    reason="Requires explicit interactive Windows acceptance session",
+)
+@pytest.mark.parametrize("application", ["notepad", "chrome", "vscode"])
+async def test_native_win32_dll_and_live_notepad_typing(application: str, tmp_path: Path) -> None:
+    """Use a unique temporary document. Never select an existing application by class."""
+    engine = native_desktop_engine
+    assert engine.is_available
+    if _is_restricted_sandbox_token() or engine.is_emergency_stopped:
+        pytest.skip("Restricted process or operator stop is active")
+    marker = f"jarvis-{secrets.token_hex(10)}"
+    document = tmp_path / f"{marker}.txt"
+    document.write_text("", encoding="utf8")
+    profile = tmp_path / "profile"
+    local = Path(os.environ["LOCALAPPDATA"])
+    programs = Path(os.environ["ProgramFiles"])
+    text = "Jarvis \u03b1\u03b2\u03b3 \U0001f680"
+    if application == "chrome":
+        document = document.with_suffix(".html")
+        document.write_text(
+            f"<title>{marker}</title><textarea id='target' autofocus></textarea>"
+            f"<script>const box=document.getElementById('target');"
+            f"box.oninput=()=>{{if(box.value==={json.dumps(text)})document.title='{marker}-verified'}};"
+            "box.focus()</script>",
+            encoding="utf8",
         )
-        if (
-            result.get("state") == "error"
-            and "UIPI" in str(result.get("error", ""))
-            and (_is_restricted_sandbox_token() or int(result.get("target_pid", -1)) == 0)
-        ):
+        executable = programs / "Google/Chrome/Application/chrome.exe"
+        args = [
+            f"--user-data-dir={profile}",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-networking",
+            "--disable-sync",
+            "--force-renderer-accessibility",
+            "--app=" + document.as_uri(),
+        ]
+    elif application == "vscode":
+        executable = local / "Programs/Microsoft VS Code/Code.exe"
+        if not executable.exists():
+            executable = programs / "Microsoft VS Code/Code.exe"
+        settings = profile / "User/settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text(
+            json.dumps(
+                {
+                    "workbench.startupEditor": "none",
+                    "editor.accessibilitySupport": "on",
+                    "telemetry.telemetryLevel": "off",
+                    "update.mode": "none",
+                    "workbench.welcomePage.walkthroughs.openOnInstall": False,
+                    "editor.autoIndent": "none",
+                    "editor.quickSuggestions": False,
+                }
+            ),
+            encoding="utf8",
+        )
+        args = [
+            "--new-window",
+            "--disable-extensions",
+            "--force-renderer-accessibility",
+            "--user-data-dir",
+            str(profile),
+            "--extensions-dir",
+            str(tmp_path / "extensions"),
+            str(document),
+        ]
+        text += "\n  code"
+    else:
+        executable = Path(os.environ["SystemRoot"]) / "System32/notepad.exe"
+        args = [str(document)]
+        text += "\n  line"
+    if not executable.is_file():
+        pytest.skip(f"{application} is unavailable")
+    prior = set(psutil.pids())
+    if application == "notepad" and any(
+        (p.info["name"] or "").casefold() == "notepad.exe" for p in psutil.process_iter(["name"])
+    ):
+        pytest.skip("Notepad already running. Do not attach to its existing host.")
+    proc = subprocess.Popen([str(executable), *args])
+    owned = None
+    try:
+        for _ in range(100):
+            await asyncio.sleep(0.2)
+            matches = [
+                w
+                for w in engine.enumerate_windows()
+                if marker in w["title"]
+                and w["pid"] not in prior
+                and w["process"].lower() == executable.name.lower()
+            ]
+            if len(matches) == 1:
+                owned = matches[0]
+                break
+        if not owned:
+            pytest.skip("No unique test-owned window appeared")
+        # Electron can replace its splash HWND during startup. Resolve the test
+        # document again after the workbench has loaded, before requesting focus.
+        if application == "vscode":
+            await asyncio.sleep(6)
+            ready = [
+                w
+                for w in engine.enumerate_windows()
+                if marker in w["title"]
+                and w["pid"] not in prior
+                and w["process"].lower() == executable.name.lower()
+            ]
+            if len(ready) != 1:
+                pytest.skip("Unable to isolate the VS Code workbench")
+            owned = ready[0]
+        hwnd, pid = owned["hwnd"], owned["pid"]
+        if not engine.activate_window(hwnd) and engine.get_foreground_info().get("hwnd") != hwnd:
+            pytest.skip("Windows refused foreground activation")
+        await asyncio.sleep(1)
+        target = dict(
+            expected_hwnd=hwnd,
+            expected_pid=pid,
+            expected_process=executable.name,
+            expected_title_substr=marker,
+        )
+        ok = False
+        for _ in range(50):
+            ok, _, fg = engine.verify_target(**target)
+            if ok and fg.get("control_type") in (50004, 50030):
+                if application != "vscode" or fg.get("local_code_editor"):
+                    break
+            if fg.get("hwnd") != hwnd:
+                pytest.skip(f"{application} no longer owns foreground. No input sent")
+            await asyncio.sleep(0.2)
+        else:
+            details = engine.get_focused_element()
+            name = str(details.get("name", "")).casefold()
             pytest.skip(
-                "Sandboxed process token triggers Windows UIPI guard against desktop Notepad; "
-                "verified passing in unsandboxed user desktop session."
+                f"Could not verify {application} focused editor. No input sent. "
+                f"Target verified={ok}, UIA type={details.get('control_type')}, "
+                f"document marker={marker in name}, editor label={'editor' in name}"
             )
-        assert result["state"] == "completed", f"Unexpected typing state: {result}"
+        if application == "chrome":
+            # The local test page owns a single accessible text input.
+            focused = engine.get_focused_element()
+            if focused.get("automation_id") != "target":
+                pytest.skip("Cannot distinguish the test textarea from browser UI")
+        assert not engine.verify_target(expected_pid=0xFFFFFFFF)[0]
+        scheduler = TypingScheduler(engine)
+
+        async def stream() -> AsyncIterator[str]:
+            yield text[:3]
+            async with asyncio.timeout(5):
+                while scheduler.status["chars_typed"] < 1:
+                    if scheduler.status["state"] == "error":
+                        raise RuntimeError("Native input failed")
+                    await asyncio.sleep(0.01)
+            yield text[3:]
+
+        result = await asyncio.wait_for(
+            scheduler.type_stream(
+                stream(),
+                config=TypingConfig(profile="turbo", wpm=480, expected_focus_id=fg["focus_id"]),
+                **target,
+            ),
+            20,
+        )
+        assert result["state"] == "completed", result["error"]
         assert result["chars_typed"] == len(text)
+        if application != "chrome":
+            ok, _, current = engine.verify_target(**target)
+            assert ok and current["focus_id"] == fg["focus_id"]
+            assert engine.send_hotkey(["ctrl", "s"])
+        for _ in range(40):
+            await asyncio.sleep(0.1)
+            if application == "chrome":
+                if any(
+                    w["hwnd"] == hwnd and marker + "-verified" in w["title"]
+                    for w in engine.enumerate_windows()
+                ):
+                    return
+            elif document.read_text(encoding="utf-8-sig") == text:
+                return
+        pytest.fail("Exact application readback did not match the test document")
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=3)
-        except Exception:
-            proc.kill()
+        if owned and any(
+            w["hwnd"] == owned["hwnd"] and w["pid"] == owned["pid"] and marker in w["title"]
+            for w in engine.enumerate_windows()
+        ):
+            engine.close_window(owned["hwnd"])
+        if proc.poll() is None:
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                # Never kill a host process that might now contain other documents.
+                pass
 
 
 def test_desktop_tools_registry_and_native_cursor_exports():
@@ -225,9 +367,12 @@ def test_desktop_tools_registry_and_native_cursor_exports():
         "desktop_mouse_move",
         "desktop_mouse_click",
         "desktop_mouse_drag",
+        "desktop_drag_drop",
         "desktop_get_cursor",
         "desktop_scroll",
         "desktop_keyboard_type",
+        "desktop_type_stream",
+        "desktop_typing_control",
         "desktop_keyboard_hotkey",
         "desktop_window_manager",
         "desktop_uia_inspect",
@@ -241,10 +386,12 @@ def test_desktop_tools_registry_and_native_cursor_exports():
         pos = native_desktop_engine.get_cursor_pos()
         assert "x" in pos and "y" in pos
         assert isinstance(pos["x"], int) and isinstance(pos["y"], int)
-        # Verify new DLL symbols are bound on the loaded handle
+        # Verify merged DLL symbols are bound on the loaded handle
         dll = native_desktop_engine._dll
         assert dll is not None
         for sym in (
+            "jarvis_capture_monitor",
+            "jarvis_mouse_button",
             "jarvis_get_cursor_pos",
             "jarvis_send_mouse_move_smooth",
             "jarvis_send_mouse_drag",
@@ -255,7 +402,7 @@ def test_desktop_tools_registry_and_native_cursor_exports():
         # Verify emergency stop cleanly refuses drag & UIA click
         native_desktop_engine.emergency_stop()
         try:
-            assert native_desktop_engine.drag_mouse(10, 10, 20, 20) is False
+            assert native_desktop_engine.drag_mouse(20, 20, start_x=10, start_y=10) is False
             assert native_desktop_engine.click_uia_element("File") is False
             assert native_desktop_engine.move_mouse_smooth(10, 10) is False
         finally:

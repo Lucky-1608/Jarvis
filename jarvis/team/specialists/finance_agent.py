@@ -1,6 +1,8 @@
 
 from jarvis.router.ai_router import AIRouter
 from jarvis.team.sub_agent import SubAgent
+from jarvis.tools.builtin.market_tools import get_market_tools
+from jarvis.tools.builtin.utility_tools import get_utility_tools
 
 
 class FinanceAgent(SubAgent):
@@ -23,4 +25,9 @@ OUTPUT FORMAT:
 Provide your output in clear, structured Markdown. Use headings, bullet points, and code blocks where applicable. Ensure your final deliverable is immediately actionable by the Orchestrator or the user."""
 
     def __init__(self, router: AIRouter | None = None):
-        super().__init__(name=self.name, persona=self.persona, router=router, tools=[])
+        super().__init__(
+            name=self.name,
+            persona=self.persona,
+            router=router,
+            tools=[*get_utility_tools(), *get_market_tools()],
+        )

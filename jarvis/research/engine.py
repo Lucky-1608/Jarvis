@@ -31,7 +31,9 @@ from jarvis.tools.builtin.web_tools import WebSearchTool
 
 logger = structlog.get_logger(__name__)
 
-_NUMBER_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*(%|ms|s|gb|mb|usd|\$|hours?|days?|rpm)\b", re.IGNORECASE)
+_NUMBER_RE = re.compile(
+    r"\b(\d+(?:\.\d+)?)\s*(%|ms|s|gb|mb|usd|\$|hours?|days?|rpm)\b", re.IGNORECASE
+)
 _NEGATION_RE = re.compile(r"(?i)\b(not|never|cannot|no longer|deprecated|unsupported|false)\b")
 
 
@@ -74,7 +76,11 @@ class ResearchEngine:
     def decompose_question(query: str) -> list[str]:
         """Deterministically decompose a research question into focused sub-questions."""
         clean = query.strip().rstrip("?")
-        parts = [p.strip() for p in re.split(r"\b(?:and|vs\.?|versus|;)\b", clean, flags=re.IGNORECASE) if len(p.strip()) > 4]
+        parts = [
+            p.strip()
+            for p in re.split(r"\b(?:and|vs\.?|versus|;)\b", clean, flags=re.IGNORECASE)
+            if len(p.strip()) > 4
+        ]
         subquestions: list[str] = []
         if len(parts) >= 2:
             for p in parts[:4]:
@@ -236,11 +242,21 @@ class ResearchEngine:
         if enable_web:
             try:
                 web_res = await self._web_search.execute(query=topic, max_results=4)
-                if web_res.success and isinstance(web_res.output, list):
-                    for item in web_res.output[:4]:
+                if web_res.success:
+                    web_output = web_res.output
+                    web_items = (
+                        web_output.get("results", [])
+                        if isinstance(web_output, dict)
+                        else web_output
+                    )
+                    if not isinstance(web_items, list):
+                        web_items = []
+                    for item in web_items[:4]:
                         if not isinstance(item, dict):
                             continue
-                        snippet = str(item.get("snippet") or item.get("body") or item.get("title") or "")
+                        snippet = str(
+                            item.get("snippet") or item.get("body") or item.get("title") or ""
+                        )
                         url = str(item.get("url") or item.get("href") or "")
                         title = str(item.get("title") or url or "Web Result")
                         if snippet:
@@ -313,7 +329,9 @@ class ResearchEngine:
         }
 
     @staticmethod
-    def _build_grounded_claims(topic: str, sources: list[RetrievedEvidence]) -> list[dict[str, Any]]:
+    def _build_grounded_claims(
+        topic: str, sources: list[RetrievedEvidence]
+    ) -> list[dict[str, Any]]:
         if not sources:
             return [
                 {
@@ -415,7 +433,11 @@ class ResearchEngine:
         limit: int = 30,
     ) -> list[dict[str, Any]]:
         async with db_core.AsyncSessionLocal() as db:
-            stmt = select(ResearchSession).order_by(desc(ResearchSession.created_at)).limit(min(100, limit))
+            stmt = (
+                select(ResearchSession)
+                .order_by(desc(ResearchSession.created_at))
+                .limit(min(100, limit))
+            )
             if not is_admin and user_id is not None:
                 stmt = stmt.where(ResearchSession.user_id == user_id)
             res = await db.execute(stmt)

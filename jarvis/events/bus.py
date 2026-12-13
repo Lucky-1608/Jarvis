@@ -76,6 +76,8 @@ class EventTypes:
     # Intent / routing
     INTENT_DETECTED = "router.intent_detected"
     PROVIDER_SELECTED = "router.provider_selected"
+    PROVIDER_STREAM_COMPLETED = "router.provider_stream_completed"
+    PROVIDER_REQUEST_CANCELLED = "router.provider_request_cancelled"
 
     # Planning
     PLAN_CREATED = "planner.plan_created"

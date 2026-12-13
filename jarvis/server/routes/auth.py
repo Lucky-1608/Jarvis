@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jarvis.config.settings import get_settings
@@ -71,7 +71,9 @@ async def _issue_session_tokens(
         username=user.username,
         role=user.role,
         organization_id=user.organization_id,
+        scopes=["*"] if user.id == 1 and user.role == "admin" else [],
         ttl_minutes=settings.jwt_access_ttl_minutes,
+        session_id=session_id,
     )
     refresh_token = security_manager.create_refresh_token(
         user_id=user.id,
@@ -116,7 +118,13 @@ async def register_user(
 
     actor: AuthPrincipal | None = getattr(request.state, "principal", None)
     assigned_role = "user"
+    if actor and actor.device_id:
+        raise HTTPException(403, "User enrollment requires an interactive session")
     if existing_count == 0:
+        if settings.deployment_profile != "local_dev" and not (
+            actor and actor.is_admin and actor.user_id == 1
+        ):
+            raise HTTPException(403, "Owner authentication is required for initial setup")
         assigned_role = "admin"
     elif actor and actor.is_admin:
         if body.role not in {"admin", "manager", "employee", "user", "customer", "demo", "viewer"}:
@@ -134,6 +142,8 @@ async def register_user(
     if dup.scalar_one_or_none() is not None:
         raise HTTPException(status_code=409, detail="Username already exists")
 
+    if existing_count and not (actor and actor.is_admin) and body.organization_name:
+        raise HTTPException(403, "Only an administrator may select an organization")
     org = await _ensure_default_org(db, body.organization_name or "Default Organization")
     user = User(
         username=body.username,
@@ -253,9 +263,20 @@ async def refresh_session(
     if exp <= datetime.now(UTC) or not user.is_active:
         raise HTTPException(status_code=401, detail="Session expired")
 
-    # Rotate old session
-    session_row.revoked_at = datetime.now(UTC)
-    await db.flush()
+    # The conditional update and replacement session commit in the same transaction.
+    now = datetime.now(UTC)
+    claimed = await db.execute(
+        update(UserSession).where(
+            UserSession.session_id == sid,
+            UserSession.user_id == user.id,
+            UserSession.refresh_token_hash == token_digest,
+            UserSession.revoked_at.is_(None),
+            UserSession.expires_at > now,
+        ).values(revoked_at=now).execution_options(synchronize_session=False)
+    )
+    if claimed.rowcount != 1:
+        await db.rollback()
+        raise HTTPException(401, "Refresh session was already rotated or revoked")
     return await _issue_session_tokens(db, user, request)
 
 
@@ -328,6 +349,12 @@ async def pair_device(
     if principal.user_id is None:
         raise HTTPException(status_code=400, detail="Authenticated user required to pair device")
 
+    allowed = {"companion:read", "notifications:receive", "chat:send", "voice:use", "events:read"}
+    if (principal.device_id or not body.scopes or len(body.scopes) > 32
+            or any(scope not in allowed and not (
+                principal.is_admin and scope.startswith("tool:") and len(scope) in range(6, 106)
+            ) for scope in body.scopes)):
+        raise HTTPException(403, "Device authorization exceeds enrollment permissions")
     # Ensure owner user row exists when pairing via legacy api_key/local_owner
     user_res = await db.execute(select(User).where(User.id == principal.user_id))
     user = user_res.scalar_one_or_none()
@@ -382,7 +409,7 @@ async def list_devices(
     db: AsyncSession = Depends(get_db),
 ):
     """List paired devices owned by the caller (or all org devices for admin)."""
-    stmt = select(Device)
+    stmt = select(Device).where(Device.organization_id == principal.organization_id)
     if not principal.is_admin:
         stmt = stmt.where(Device.user_id == principal.user_id)
     res = await db.execute(stmt.order_by(Device.created_at.desc()))
@@ -411,7 +438,9 @@ async def revoke_device(
     db: AsyncSession = Depends(get_db),
 ):
     """Revoke a paired device credential immediately."""
-    res = await db.execute(select(Device).where(Device.device_id == device_id))
+    res = await db.execute(select(Device).where(
+        Device.device_id == device_id, Device.organization_id == principal.organization_id,
+    ))
     device = res.scalar_one_or_none()
     if device is None:
         raise HTTPException(status_code=404, detail="Device not found")

@@ -23,7 +23,13 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jarvis.database.core import get_db
-from jarvis.database.models import ApprovalRecord, AuditLog, VerificationReceipt
+from jarvis.database.models import (
+    ApprovalRecord,
+    AuditLog,
+    ExecutionPlanRecord,
+    ToolCallRecord,
+    VerificationReceipt,
+)
 from jarvis.security.approvals import approval_service
 from jarvis.security.audit import log_action
 from jarvis.security.policy import policy_engine
@@ -60,6 +66,7 @@ async def list_approvals(
     items = await approval_service.list_approvals(
         user_id=principal.user_id,
         is_admin=principal.role in ("admin", "manager"),
+        organization_id=principal.organization_id,
         status_filter=status,
         limit=limit,
     )
@@ -134,7 +141,21 @@ async def list_receipts(
         .order_by(desc(VerificationReceipt.created_at))
         .limit(min(200, max(1, limit)))
     )
-    if not principal.is_admin and principal.user_id is not None:
+    # Receipts predate tenant IDs. Use the authoritative call or plan, and
+    # scope older unattached receipts to the exact actor.
+    call = select(ToolCallRecord.id).where(
+        ToolCallRecord.organization_id == principal.organization_id
+    )
+    plan = select(ExecutionPlanRecord.id).where(
+        ExecutionPlanRecord.organization_id == principal.organization_id
+    )
+    stmt = stmt.where(
+        VerificationReceipt.tool_call_id.in_(call)
+        | (VerificationReceipt.tool_call_id.is_(None) & VerificationReceipt.plan_id.in_(plan))
+        | (VerificationReceipt.tool_call_id.is_(None) & VerificationReceipt.plan_id.is_(None)
+           & (VerificationReceipt.user_id == principal.user_id))
+    )
+    if not principal.is_admin or principal.organization_id is None:
         stmt = stmt.where(VerificationReceipt.user_id == principal.user_id)
     res = await db.execute(stmt)
     rows = res.scalars().all()
@@ -166,6 +187,9 @@ async def list_audit_logs(
 ):
     """List persistent redacted security and execution audit logs."""
     stmt = select(AuditLog).order_by(desc(AuditLog.timestamp)).limit(min(500, max(1, limit)))
+    stmt = stmt.where(AuditLog.organization_id == principal.organization_id)
+    if principal.organization_id is None:
+        stmt = stmt.where(AuditLog.user_id == principal.user_id)
     if action:
         stmt = stmt.where(AuditLog.action == action)
     res = await db.execute(stmt)

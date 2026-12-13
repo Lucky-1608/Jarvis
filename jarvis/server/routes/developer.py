@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from jarvis.config.settings import PROJECT_ROOT
 from jarvis.engineering.coding_engine import CodingEngine
 from jarvis.engineering.devops_engine import DevOpsEngine
-from jarvis.server.auth import AuthPrincipal, get_current_principal
+from jarvis.security.files import allowed_file_path
+from jarvis.server.auth import AuthPrincipal, get_current_principal, require_roles
 from jarvis.server.dependencies import get_brain
 from jarvis.team.core.reviewer_agent import ReviewerAgent
 
@@ -156,6 +161,21 @@ class PreparePRRequest(BaseModel):
     base_branch: str = "main"
 
 
+class CodingAgentRunRequest(BaseModel):
+    task: str = Field(..., min_length=4, max_length=20_000)
+    worktree: str | None = Field(
+        default=None,
+        description="Existing worktree name; omit to run in the repository root",
+    )
+    create_worktree: bool = Field(
+        default=False, description="Create a fresh isolated worktree for this task"
+    )
+    test_target: str | None = Field(
+        default=None, description="Optional pytest target used to verify the change"
+    )
+    timeout_s: int | None = Field(default=None, ge=10, le=1800)
+
+
 @router.get("/worktrees")
 async def list_worktrees(principal: AuthPrincipal = Depends(get_current_principal)):
     from jarvis.engineering.worktree import worktree_manager
@@ -202,3 +222,89 @@ async def prepare_pr_route(
     from jarvis.engineering.worktree import worktree_manager
 
     return worktree_manager.prepare_pr_summary(title=body.title, base_branch=body.base_branch)
+
+
+@router.get("/coding-agent/status")
+async def coding_agent_status(principal: AuthPrincipal = Depends(get_current_principal)):
+    """Report whether an authorized coding-agent executable is available."""
+    from jarvis.engineering.coding_agent import CodingAgentConfig
+
+    cfg = CodingAgentConfig.from_settings(PROJECT_ROOT)
+    resolved = cfg.resolved_command()
+    return {
+        "available": bool(resolved),
+        "command": cfg.command,
+        "resolved_command": resolved,
+        "args": cfg.args,
+        "timeout_s": cfg.timeout_s,
+        "max_output_bytes": cfg.max_output_bytes,
+        "note": (
+            "Configure JARVIS_CODING_AGENT_COMMAND or install 'opencode' on PATH."
+            if not resolved
+            else "Agent runs without a shell, inside a bounded worktree."
+        ),
+    }
+
+
+@router.post("/coding-agent/run")
+async def coding_agent_run(
+    body: CodingAgentRunRequest,
+    principal: AuthPrincipal = Depends(require_roles("admin")),
+):
+    """Run a coding agent inside an isolated worktree and return a change summary."""
+    from jarvis.engineering.coding_agent import (
+        CodingAgentConfig,
+        CodingAgentError,
+        CodingAgentRunner,
+        CodingAgentUnavailable,
+    )
+    from jarvis.engineering.worktree import worktree_manager
+
+    workdir = PROJECT_ROOT
+    worktree_info: dict[str, Any] = {}
+    if body.worktree:
+        match = next(
+            (
+                t
+                for t in worktree_manager.list_worktrees()
+                if body.worktree in {t.get("worktree"), t.get("path")}
+            ),
+            None,
+        )
+        if match is None or not match.get("path"):
+            raise HTTPException(status_code=404, detail="Unknown worktree")
+        workdir = Path(str(match["path"])).resolve()
+    elif body.create_worktree:
+        try:
+            worktree_info = worktree_manager.create_worktree()
+        except RuntimeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        workdir = Path(worktree_info["path"]).resolve()
+
+    cfg = CodingAgentConfig.from_settings(PROJECT_ROOT)
+    if body.timeout_s:
+        cfg.timeout_s = body.timeout_s
+    if body.test_target:
+        try:
+            allowed_file_path(body.test_target, root_override=PROJECT_ROOT)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    test_command = (
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", body.test_target]
+        if body.test_target
+        else None
+    )
+
+    runner = CodingAgentRunner(cfg)
+    try:
+        result = await runner.run(
+            body.task, cwd=workdir, test_command=test_command
+        )
+    except CodingAgentUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except CodingAgentError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    payload = result.to_dict()
+    payload["cwd"] = str(workdir)
+    payload["worktree"] = worktree_info
+    return payload

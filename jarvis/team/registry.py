@@ -52,7 +52,7 @@ LOGICAL_ROLE_CATALOG: list[dict[str, Any]] = [
     {"id": 26, "code": "A26", "role": "Browser Agent", "category": "Specialized", "kind": "specialist_agent", "mapped_to": "Browser Agent", "safety_notice": ""},
     {"id": 27, "code": "A27", "role": "Communication Agent", "category": "Specialized", "kind": "external_connector", "mapped_to": "NotificationRouter", "safety_notice": "External messaging actions require human approval unless explicitly configured."},
     {"id": 28, "code": "A28", "role": "Inventory Agent", "category": "Specialized", "kind": "specialist_agent", "mapped_to": "Inventory Agent", "safety_notice": ""},
-    {"id": 29, "code": "A29", "role": "Health Agent", "category": "Specialized", "kind": "deterministic_service", "mapped_to": "PersonalAssistantService", "safety_notice": "Habit and wellness tracking only; not medical advice."},
+    {"id": 29, "code": "A29", "role": "Health Agent", "category": "Specialized", "kind": "specialist_agent", "mapped_to": "Health Agent", "safety_notice": "Habit and wellness tracking only; not medical advice."},
     {"id": 30, "code": "A30", "role": "Learning Agent", "category": "Specialized", "kind": "specialist_agent", "mapped_to": "Learning Agent", "safety_notice": ""},
     {"id": 31, "code": "A31", "role": "Knowledge Agent", "category": "Specialized", "kind": "specialist_agent", "mapped_to": "Knowledge Agent", "safety_notice": ""},
     {"id": 32, "code": "A32", "role": "Plugin Agent", "category": "Specialized", "kind": "specialist_agent", "mapped_to": "Plugin Agent", "safety_notice": ""},
@@ -61,24 +61,24 @@ LOGICAL_ROLE_CATALOG: list[dict[str, Any]] = [
     {"id": 34, "code": "A34", "role": "Reviewer Agent", "category": "Advanced", "kind": "reasoning_agent", "mapped_to": "Reviewer Agent", "safety_notice": ""},
     {"id": 35, "code": "A35", "role": "Verification Agent", "category": "Advanced", "kind": "deterministic_service", "mapped_to": "Verifier", "safety_notice": ""},
     {"id": 36, "code": "A36", "role": "Cybersecurity Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "Security Agent", "safety_notice": "Defensive security assessment only; unauthorized exploitation is prohibited."},
-    {"id": 37, "code": "A37", "role": "Data Science Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "Analytics Agent", "safety_notice": ""},
-    {"id": 38, "code": "A38", "role": "Machine Learning Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "Distillation Agent", "safety_notice": ""},
-    {"id": 39, "code": "A39", "role": "Product Manager Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "Architecture Agent", "safety_notice": ""},
-    {"id": 40, "code": "A40", "role": "Project Manager Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "Productivity Agent", "safety_notice": ""},
-    {"id": 41, "code": "A41", "role": "Meeting Agent", "category": "Advanced", "kind": "workflow", "mapped_to": "PersonalAssistantService", "safety_notice": ""},
+    {"id": 37, "code": "A37", "role": "Data Science Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "Data Science Agent", "safety_notice": ""},
+    {"id": 38, "code": "A38", "role": "Machine Learning Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "Machine Learning Agent", "safety_notice": ""},
+    {"id": 39, "code": "A39", "role": "Product Manager Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "Product Manager Agent", "safety_notice": ""},
+    {"id": 40, "code": "A40", "role": "Project Manager Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "Project Manager Agent", "safety_notice": ""},
+    {"id": 41, "code": "A41", "role": "Meeting Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "Meeting Agent", "safety_notice": ""},
     {"id": 42, "code": "A42", "role": "Goal Management Agent", "category": "Advanced", "kind": "deterministic_service", "mapped_to": "PersonalAssistantService", "safety_notice": ""},
     {"id": 43, "code": "A43", "role": "Predictive Agent", "category": "Advanced", "kind": "deterministic_service", "mapped_to": "AnalyticsEngine", "safety_notice": ""},
     {"id": 44, "code": "A44", "role": "Simulation Agent", "category": "Advanced", "kind": "workflow", "mapped_to": "MultiAgentOrchestrator", "safety_notice": ""},
     {"id": 45, "code": "A45", "role": "IoT Agent", "category": "Advanced", "kind": "external_connector", "mapped_to": "HomeAssistantConnector", "safety_notice": ""},
-    {"id": 46, "code": "A46", "role": "Customer Support Agent", "category": "Advanced", "kind": "deterministic_service", "mapped_to": "CustomerSupportService", "safety_notice": ""},
-    {"id": 47, "code": "A47", "role": "Sales Agent", "category": "Advanced", "kind": "deterministic_service", "mapped_to": "CustomerSupportService", "safety_notice": ""},
-    {"id": 48, "code": "A48", "role": "CRM Agent", "category": "Advanced", "kind": "deterministic_service", "mapped_to": "CustomerSupportService", "safety_notice": ""},
-    {"id": 49, "code": "A49", "role": "HR Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "Productivity Agent", "safety_notice": "Human review required for personnel decisions."},
-    {"id": 50, "code": "A50", "role": "Legal Research Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "Research Agent", "safety_notice": "Legal research summary only; does not constitute legal advice or representation."},
-    {"id": 51, "code": "A51", "role": "Medical Research Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "Research Agent", "safety_notice": "Educational medical literature synthesis only; not clinical diagnosis or medical advice."},
-    {"id": 52, "code": "A52", "role": "Travel Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "Productivity Agent", "safety_notice": "Bookings and purchases require explicit human approval."},
+    {"id": 46, "code": "A46", "role": "Customer Support Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "Customer Support Agent", "safety_notice": ""},
+    {"id": 47, "code": "A47", "role": "Sales Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "Sales Agent", "safety_notice": ""},
+    {"id": 48, "code": "A48", "role": "CRM Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "CRM Agent", "safety_notice": ""},
+    {"id": 49, "code": "A49", "role": "HR Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "HR Agent", "safety_notice": "Human review required for personnel decisions."},
+    {"id": 50, "code": "A50", "role": "Legal Research Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "Legal Research Agent", "safety_notice": "Legal research summary only; does not constitute legal advice or representation."},
+    {"id": 51, "code": "A51", "role": "Medical Research Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "Medical Research Agent", "safety_notice": "Educational medical literature synthesis only; not clinical diagnosis or medical advice."},
+    {"id": 52, "code": "A52", "role": "Travel Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "Travel Agent", "safety_notice": "Bookings and purchases require explicit human approval."},
     {"id": 53, "code": "A53", "role": "Robotics Agent", "category": "Advanced", "kind": "external_connector", "mapped_to": "CompanionManager", "safety_notice": "Physical actuation requires hardware safety interlocks and explicit approval."},
-    {"id": 54, "code": "A54", "role": "Market Research Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "Research Agent", "safety_notice": ""},
+    {"id": 54, "code": "A54", "role": "Market Research Agent", "category": "Advanced", "kind": "specialist_agent", "mapped_to": "Market Research Agent", "safety_notice": ""},
     {"id": 55, "code": "A55", "role": "Experience Agent", "category": "Advanced", "kind": "deterministic_service", "mapped_to": "ExperienceEngine", "safety_notice": ""},
     {"id": 56, "code": "A56", "role": "Self-Evaluation Agent", "category": "Advanced", "kind": "deterministic_service", "mapped_to": "SelfEvaluationEngine", "safety_notice": "Self-improvement proposals require tests and human review before code application."},
     # Native desktop capability (57)
@@ -94,11 +94,30 @@ class TeamRegistry:
         self._by_id: dict[str, type[SubAgent]] = {}
 
     def register(self, agent_class: type[SubAgent]) -> None:
-        if not hasattr(agent_class, "name"):
-            logger.warning("team_registry.missing_name", agent_class=agent_class.__name__)
-            return
-        name = getattr(agent_class, "name")
-        aid = make_agent_id(name)
+        if not isinstance(agent_class, type) or not issubclass(agent_class, SubAgent):
+            raise TypeError("Expected a SubAgent class")
+        definition = agent_class(router=None).get_definition()
+        name = definition.name
+        aid = definition.agent_id
+        if (name != agent_class.name or name != name.strip() or not name
+                or aid != make_agent_id(name) or aid == "spec_" or len(aid) > 80
+                or not definition.responsibility.strip() or not definition.model_tier.strip()
+                or not definition.capabilities or not all(c.strip() for c in definition.capabilities)
+                or not 0 < definition.timeout_s <= 3600
+                or not 0 < definition.token_budget <= 1_000_000
+                or not 0 < definition.max_iterations <= 32
+                or definition.memory_scope not in {"user", "project", "org", "session", "none"}
+                or not definition.verification_strategy or not definition.supports_cancellation
+                or len(set(definition.allowed_tools)) != len(definition.allowed_tools)):
+            raise ValueError(f"Invalid agent definition for {name!r}")
+        for schema, fields in ((definition.input_schema, {"task"}),
+                               (definition.output_schema, {"status", "content"})):
+            if (schema.get("type") != "object" or not fields.issubset(schema.get("required", []))
+                    or any(schema.get("properties", {}).get(k, {}).get("type") != "string"
+                           for k in fields)):
+                raise ValueError(f"Invalid agent schema for {name}")
+        if aid in self._by_id and self._by_id[aid] is not agent_class:
+            raise ValueError(f"Agent identifier collision for {aid}")
         self._agents[name] = agent_class
         self._by_id[aid] = agent_class
         logger.info("team_registry.registered", agent=name, agent_id=aid)
@@ -139,6 +158,8 @@ class TeamRegistry:
             inst = cls(router=None)
             defn = inst.get_definition()
             d = defn.to_dict()
+            d["contract_version"] = "1.0"
+            d["history_url"] = f"/api/agents/{defn.agent_id}/history"
             matched_roles = [r for r in LOGICAL_ROLE_CATALOG if r["mapped_to"] == cls.name]
             d["logical_roles"] = [f"{r['code']}: {r['role']}" for r in matched_roles]
             d["role_codes"] = [r["code"] for r in matched_roles]
@@ -149,7 +170,9 @@ class TeamRegistry:
         return defs
 
     def find_by_capability(self, capability: str) -> list[type[SubAgent]]:
-        cap_l = capability.lower()
+        cap_l = capability.strip().lower()
+        if not cap_l:
+            return []
         matches: list[type[SubAgent]] = []
         for cls in self._agents.values():
             inst = cls(router=None)

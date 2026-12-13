@@ -5,6 +5,8 @@ Jarvis OS — Desktop Keyboard Automation (Native Win32 SendInput + Typing Sched
 from __future__ import annotations
 
 import asyncio
+import re
+from collections.abc import AsyncIterator
 from typing import Any
 
 import structlog
@@ -13,6 +15,36 @@ from jarvis.automation.desktop.native_engine import native_desktop_engine
 from jarvis.automation.desktop.typing_scheduler import TypingConfig, typing_scheduler
 
 logger = structlog.get_logger(__name__)
+
+
+async def generated_text(prompt: str, user_id: int | None) -> AsyncIterator[str]:
+    """Only forward text deltas. Never restart a partly typed generation."""
+    from jarvis.providers.base import Message
+    from jarvis.server.dependencies import get_brain
+
+    if re.search(
+        r"(?i)\b(password|passcode|credit card|secret|api[_ -]?key|token|purchase|checkout)\b",
+        prompt,
+    ):
+        raise ValueError("Sensitive work requires a reviewed literal draft")
+    async for chunk in get_brain().router.chat_stream(
+        [
+            Message(
+                role="system",
+                content="Generate plain document text only. No actions or credentials.",
+            ),
+            Message(role="user", content=prompt),
+        ],
+        max_tokens=1500,
+        user_id=user_id,
+    ):
+        if chunk.type in {"error", "cancelled", "tool_call"} or chunk.error or chunk.tool_calls:
+            raise RuntimeError("Generation interrupted")
+        if chunk.content:
+            yield chunk.content
+        if chunk.done:
+            return
+    raise ConnectionError("Generation ended without a terminal event")
 
 
 class KeyboardController:
@@ -27,15 +59,21 @@ class KeyboardController:
         profile: str = "natural",
         wpm: float | None = None,
         expected_hwnd: int | None = None,
+        expected_pid: int | None = None,
+        expected_focus_id: str | None = None,
         expected_process: str | None = None,
         expected_title: str | None = None,
         allow_password_field: bool = False,
     ) -> dict[str, Any]:
+        from jarvis.tools.execution_context import tool_actor
+
+        actor = tool_actor.get()
         resolved_wpm = wpm
         if resolved_wpm is None and interval is not None and interval > 0:
             resolved_wpm = max(10.0, min(600.0, (1.0 / interval) * 60.0 / 5.0))
         cfg = TypingConfig(
             profile=profile,
+            expected_focus_id=expected_focus_id,
             wpm=resolved_wpm,
             allow_password_field=allow_password_field,
         )
@@ -43,6 +81,8 @@ class KeyboardController:
             text,
             config=cfg,
             expected_hwnd=expected_hwnd,
+            expected_pid=expected_pid,
+            user_id=actor.user_id if actor else None,
             expected_process=expected_process,
             expected_title_substr=expected_title,
         )

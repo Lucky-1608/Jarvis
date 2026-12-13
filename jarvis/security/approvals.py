@@ -137,7 +137,9 @@ class ApprovalService:
             if exp.tzinfo is None:
                 exp = exp.replace(tzinfo=UTC)
             if exp <= now:
-                rec.status = "expired"
+                await db.execute(update(ApprovalRecord).where(
+                    ApprovalRecord.id == approval_id, ApprovalRecord.status == "pending",
+                ).values(status="expired"))
                 await db.commit()
                 raise ValueError("Approval request has expired")
 
@@ -214,7 +216,10 @@ class ApprovalService:
             if exp.tzinfo is None:
                 exp = exp.replace(tzinfo=UTC)
             if exp <= now:
-                rec.status = "expired"
+                await db.execute(update(ApprovalRecord).where(
+                    ApprovalRecord.id == approval_id,
+                    ApprovalRecord.status.in_(("approved", "pending")),
+                ).values(status="expired"))
                 await db.commit()
                 return False, "Approval has expired"
 
@@ -245,8 +250,13 @@ class ApprovalService:
                     ApprovalRecord.id == approval_id,
                     ApprovalRecord.status == "approved",
                     ApprovalRecord.args_sha256 == expected_hash,
+                    ApprovalRecord.user_id == actor_user_id,
+                    ApprovalRecord.organization_id == organization_id,
+                    ApprovalRecord.plan_id == plan_id, ApprovalRecord.step_id == step_id,
+                    ApprovalRecord.expires_at > now,
                 )
                 .values(status="consumed", consumed_at=now)
+                .execution_options(synchronize_session="fetch")
             )
             upd = await db.execute(stmt)
             if upd.rowcount != 1:
@@ -276,12 +286,14 @@ class ApprovalService:
         *,
         user_id: int | None = None,
         is_admin: bool = False,
+        organization_id: int | None = None,
         status_filter: str | None = None,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
         async with db_core.AsyncSessionLocal() as db:
             stmt = select(ApprovalRecord).order_by(desc(ApprovalRecord.created_at)).limit(min(200, max(1, limit)))
-            if not is_admin and user_id is not None:
+            stmt = stmt.where(ApprovalRecord.organization_id == organization_id)
+            if not is_admin or organization_id is None:
                 stmt = stmt.where(ApprovalRecord.user_id == user_id)
             if status_filter:
                 stmt = stmt.where(ApprovalRecord.status == status_filter)

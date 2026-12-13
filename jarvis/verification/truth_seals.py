@@ -79,7 +79,7 @@ class TruthSealManager:
             "status": verification_status,
             "independent_check": independent_check,
             "integrity_hash": integrity_hash,
-            "valid": verification_status in ("verified", "partially_verified", "unverified"),
+            "valid": verification_status == "verified" and independent_check,
         }
         return seal_id
 
@@ -98,7 +98,7 @@ class TruthSealManager:
         correlation_id: str | None = None,
     ) -> dict[str, Any]:
         """Persist a durable, redacted VerificationReceipt row in the database."""
-        if status not in VALID_VERIFICATION_STATES:
+        if status not in VALID_VERIFICATION_STATES or (status == "verified" and not independent_check):
             status = "unverified"
         evidence = redact_sensitive_data(
             {
@@ -121,7 +121,7 @@ class TruthSealManager:
             }
         )
         receipt_id = f"rcpt_{secrets.token_hex(8)}"
-        cls._seals[receipt_id] = {
+        seal = {
             "tool": action_type,
             "timestamp": time.time(),
             "status": status,
@@ -150,7 +150,12 @@ class TruthSealManager:
                 )
                 await db.commit()
         except Exception as exc:
-            logger.debug("receipt.persist_skipped", action=action_type, error=str(exc))
+            logger.error("receipt.persistence_failed", action=action_type, error_type=type(exc).__name__)
+            return {"receipt_id": None, "status": "unverified", "independent_check": False}
+
+        if len(cls._seals) >= 1024:
+            cls._seals.pop(next(iter(cls._seals)))
+        cls._seals[receipt_id] = seal
 
         return {
             "receipt_id": receipt_id,

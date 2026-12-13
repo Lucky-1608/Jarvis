@@ -37,6 +37,8 @@ class TextToSpeech:
         voice: str = DEFAULT_VOICE,
         rate: str = "+0%",
         volume: str = "+0%",
+        user_id: int | None = None,
+        organization_id: int | None = None,
     ) -> None:
         self._voice = voice
         self._rate = rate
@@ -44,12 +46,20 @@ class TextToSpeech:
         self._bus = get_event_bus()
         self._is_speaking = False
         self._stop_requested = False
+        self.output_device: int | None = None
+        self.user_id = user_id
+        self.organization_id = organization_id
+        self.last_status = "idle"
+        self.last_backend: str | None = None
+        self.text_sent_to_cloud = False
         self._settings = get_settings()
 
         # Gather all ElevenLabs API keys
         api_keys = []
         if self._settings.elevenlabs.api_keys:
-            api_keys.extend([k.strip() for k in self._settings.elevenlabs.api_keys.split(",") if k.strip()])
+            api_keys.extend(
+                [k.strip() for k in self._settings.elevenlabs.api_keys.split(",") if k.strip()]
+            )
 
         for key in [
             self._settings.elevenlabs.api_key_1,
@@ -60,10 +70,7 @@ class TextToSpeech:
             if key and key.strip():
                 api_keys.append(key.strip())
 
-        self._elevenlabs_rotator = APIKeyRotator(
-            api_keys,
-            self._settings.elevenlabs.api_key
-        )
+        self._elevenlabs_rotator = APIKeyRotator(api_keys, self._settings.elevenlabs.api_key)
 
     async def speak(self, text: str) -> None:
         """Speak the text, falling back to Edge-TTS."""
@@ -72,40 +79,96 @@ class TextToSpeech:
 
         self._is_speaking = True
         self._stop_requested = False
+        self.last_status = "speaking"
+        self.last_backend = None
+        self.text_sent_to_cloud = False
 
-        await self._bus.publish(Event(
-            type=EventTypes.TTS_STARTED,
-            data={"text": text, "preview": text[:100], "voice": self._voice},
-            source="tts",
-        ))
+        await self._bus.publish(
+            Event(
+                type=EventTypes.TTS_STARTED,
+                data={"voice": self._voice},
+                source="tts",
+                user_id=self.user_id,
+                organization_id=self.organization_id,
+            )
+        )
 
         try:
             await self._speak_primary(text)
+        except asyncio.CancelledError:
+            self.last_status = "cancelled"
+            raise
         except Exception as exc:
-            logger.warning("tts.elevenlabs_failed_using_edge", error=str(exc), msg="ElevenLabs failed, falling back to Edge TTS")
+            if self.last_backend in {"offline", "piper", "pyttsx3", "kokoro"}:
+                self.last_status = "failed"
+                logger.error("tts.offline_failed", error_type=type(exc).__name__)
+                return
+            logger.warning(
+                "tts.primary_failed_using_edge", error_type=type(exc).__name__
+            )
             try:
+                self.last_backend = "edge_tts"
+                self.text_sent_to_cloud = True
                 await self._speak_edge_tts(text)
             except Exception as fallback_exc:
-                logger.error("tts.all_failed", error=str(fallback_exc))
+                self.last_status = "failed"
+                logger.error("tts.all_failed", error_type=type(fallback_exc).__name__)
+        else:
+            self.last_status = "cancelled" if self._stop_requested else "completed"
         finally:
             self._is_speaking = False
-            await self._bus.publish(Event(
-                type=EventTypes.TTS_COMPLETED,
-                data={"text": text[:100]},
-                source="tts",
-            ))
+            await self._bus.publish(
+                Event(
+                    type=EventTypes.TTS_COMPLETED,
+                    data={
+                        "status": self.last_status,
+                        "backend": self.last_backend,
+                        "text_sent_to_cloud": self.text_sent_to_cloud,
+                    },
+                    source="tts",
+                    user_id=self.user_id,
+                    organization_id=self.organization_id,
+                )
+            )
 
     async def _speak_primary(self, text: str) -> None:
         """Primary TTS implementation based on configured provider."""
         provider = self._settings.tts_provider
+        self.last_backend = (
+            provider
+            if provider in {"azure", "edge_tts", "elevenlabs", "offline", "piper", "pyttsx3", "kokoro"}
+            else "azure"
+        )
+        self.text_sent_to_cloud = self.last_backend in {"azure", "edge_tts", "elevenlabs"}
         if provider == "azure":
             await self._speak_azure(text)
         elif provider == "edge_tts":
             await self._speak_edge_tts(text)
         elif provider == "elevenlabs":
             await self._speak_elevenlabs(text)
+        elif provider in ("offline", "piper", "pyttsx3", "kokoro"):
+            await self._speak_offline(text)
         else:
             await self._speak_azure(text)
+
+    async def _speak_offline(self, text: str) -> None:
+        from jarvis.voice.audio import AudioPlayer
+        from jarvis.voice.offline import OfflineSpeechEngine
+
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+            tmp_path = Path(tmp.name)
+        try:
+            await OfflineSpeechEngine().synthesize_to_file(text, tmp_path)
+            if self._stop_requested:
+                return
+            await AudioPlayer.play_file(
+                tmp_path,
+                device=self.output_device,
+                user_id=self.user_id,
+                organization_id=self.organization_id,
+            )
+        finally:
+            tmp_path.unlink(missing_ok=True)
 
     async def _speak_azure(self, text: str) -> None:
         """Synthesize and play speech using Azure Speech."""
@@ -117,13 +180,18 @@ class TextToSpeech:
             if self._stop_requested:
                 return
             from jarvis.voice.audio import AudioPlayer
-            await AudioPlayer.play_file(tmp_path)
+
+            await AudioPlayer.play_file(
+                tmp_path,
+                device=self.output_device,
+                user_id=self.user_id,
+                organization_id=self.organization_id,
+            )
         finally:
             Path(tmp_path).unlink(missing_ok=True)
 
     async def _synthesize_azure_to_file(self, text: str, output_path: Path) -> Path:
         """Synthesize speech using Azure Cognitive Services Speech SDK."""
-        import os
 
         import azure.cognitiveservices.speech as speechsdk
 
@@ -131,7 +199,9 @@ class TextToSpeech:
             self._settings.azure_speech.key if hasattr(self._settings, "azure_speech") else ""
         )
         service_region = os.environ.get("AZURE_SPEECH_REGION") or (
-            self._settings.azure_speech.region if hasattr(self._settings, "azure_speech") else "centralindia"
+            self._settings.azure_speech.region
+            if hasattr(self._settings, "azure_speech")
+            else "centralindia"
         )
 
         if not speech_key:
@@ -171,13 +241,7 @@ class TextToSpeech:
         voice_id = getattr(self, "_voice_id", None) or self._settings.elevenlabs.voice_id
         url = f"{self._settings.elevenlabs.base_url.rstrip('/')}/v1/text-to-speech/{voice_id}"
 
-        payload = {
-            "text": text,
-            "voice_settings": {
-                "stability": 0.5,
-                "similarity_boost": 0.75
-            }
-        }
+        payload = {"text": text, "voice_settings": {"stability": 0.5, "similarity_boost": 0.75}}
         if self._settings.elevenlabs.model:
             payload["model_id"] = self._settings.elevenlabs.model
 
@@ -190,44 +254,48 @@ class TextToSpeech:
                 if not api_key:
                     raise ValueError("ElevenLabs API key not configured.")
 
-                headers = {
-                    "xi-api-key": api_key,
-                    "Content-Type": "application/json"
-                }
+                headers = {"xi-api-key": api_key, "Content-Type": "application/json"}
 
                 try:
-                    async with httpx.AsyncClient(timeout=self._settings.elevenlabs.timeout) as client:
+                    async with httpx.AsyncClient(
+                        timeout=self._settings.elevenlabs.timeout
+                    ) as client:
                         response = await client.post(url, headers=headers, json=payload)
                         response.raise_for_status()
                         with open(tmp_path, "wb") as f:
                             f.write(response.content)
                         break  # Success, exit retry loop
                 except httpx.HTTPStatusError as e:
-                    error_msg = e.response.text
-                    try:
-                        error_data = e.response.json()
-                        error_msg = error_data.get("detail", {}).get("message", error_msg) if isinstance(error_data.get("detail"), dict) else str(error_data)
-                    except Exception:
-                        pass
-
-                    if e.response.status_code == 401 and attempt < self._settings.elevenlabs.max_retries - 1:
-                        logger.debug("tts.elevenlabs.rotator", status=e.response.status_code, error=error_msg, msg="Rotating key")
+                    if (
+                        e.response.status_code == 401
+                        and attempt < self._settings.elevenlabs.max_retries - 1
+                    ):
+                        logger.debug(
+                            "tts.elevenlabs.rotator",
+                            status=e.response.status_code,
+                            msg="Rotating key",
+                        )
                         self._elevenlabs_rotator.rotate()
                         continue
 
-                    logger.error("tts.elevenlabs.error", status=e.response.status_code, error=error_msg)
+                    logger.error("tts.elevenlabs.error", status=e.response.status_code)
                     raise e
 
             if self._stop_requested:
                 return
 
             from jarvis.voice.audio import AudioPlayer
-            await AudioPlayer.play_file(tmp_path)
-            logger.debug("tts.elevenlabs_done", text_preview=text[:50])
+
+            await AudioPlayer.play_file(
+                tmp_path,
+                device=self.output_device,
+                user_id=self.user_id,
+                organization_id=self.organization_id,
+            )
+            logger.debug("tts.elevenlabs_done")
 
         finally:
             Path(tmp_path).unlink(missing_ok=True)
-
 
     async def _speak_edge_tts(self, text: str) -> None:
         """Fallback: Synthesize and play speech using Edge-TTS."""
@@ -257,12 +325,18 @@ class TextToSpeech:
 
             # Play the audio
             from jarvis.voice.audio import AudioPlayer
-            await AudioPlayer.play_file(tmp_path)
+
+            await AudioPlayer.play_file(
+                tmp_path,
+                device=self.output_device,
+                user_id=self.user_id,
+                organization_id=self.organization_id,
+            )
 
         finally:
             Path(tmp_path).unlink(missing_ok=True)
 
-        logger.debug("tts.edge_tts_done", text_preview=text[:50])
+        logger.debug("tts.edge_tts_done")
 
     async def synthesize_to_file(
         self,
@@ -270,7 +344,7 @@ class TextToSpeech:
         output_path: str | Path,
     ) -> Path:
         """Synthesize speech to an audio file (MP3) without playing, using multi-tier fallback."""
-        import os
+
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -312,13 +386,7 @@ class TextToSpeech:
         voice_id = getattr(self, "_voice_id", None) or self._settings.elevenlabs.voice_id
         url = f"{self._settings.elevenlabs.base_url.rstrip('/')}/v1/text-to-speech/{voice_id}"
 
-        payload = {
-            "text": text,
-            "voice_settings": {
-                "stability": 0.5,
-                "similarity_boost": 0.75
-            }
-        }
+        payload = {"text": text, "voice_settings": {"stability": 0.5, "similarity_boost": 0.75}}
         if self._settings.elevenlabs.model:
             payload["model_id"] = self._settings.elevenlabs.model
 
@@ -327,10 +395,7 @@ class TextToSpeech:
             if not api_key:
                 raise ValueError("ElevenLabs API key not configured.")
 
-            headers = {
-                "xi-api-key": api_key,
-                "Content-Type": "application/json"
-            }
+            headers = {"xi-api-key": api_key, "Content-Type": "application/json"}
 
             try:
                 async with httpx.AsyncClient(timeout=self._settings.elevenlabs.timeout) as client:
@@ -340,24 +405,23 @@ class TextToSpeech:
                         f.write(response.content)
                     break
             except httpx.HTTPStatusError as e:
-                error_msg = e.response.text
-                try:
-                    error_data = e.response.json()
-                    error_msg = error_data.get("detail", {}).get("message", error_msg) if isinstance(error_data.get("detail"), dict) else str(error_data)
-                except Exception:
-                    pass
-
-                if e.response.status_code == 401 and attempt < self._settings.elevenlabs.max_retries - 1:
-                    logger.debug("tts.elevenlabs.rotator", status=e.response.status_code, error=error_msg, msg="Rotating key")
+                if (
+                    e.response.status_code == 401
+                    and attempt < self._settings.elevenlabs.max_retries - 1
+                ):
+                    logger.debug(
+                        "tts.elevenlabs.rotator",
+                        status=e.response.status_code,
+                        msg="Rotating key",
+                    )
                     self._elevenlabs_rotator.rotate()
                     continue
 
-                logger.error("tts.elevenlabs.error", status=e.response.status_code, error=error_msg)
+                logger.error("tts.elevenlabs.error", status=e.response.status_code)
                 raise e
 
         logger.info("tts.synthesized_elevenlabs_to_file", path=str(output_path))
         return output_path
-
 
     async def _synthesize_edge_tts_to_file(
         self,
@@ -405,6 +469,7 @@ class TextToSpeech:
         """List available Edge-TTS voices."""
         try:
             import edge_tts
+
             voices = await edge_tts.list_voices()
             return [
                 {

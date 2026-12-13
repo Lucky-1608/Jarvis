@@ -87,10 +87,8 @@ class Verifier:
 
         if independent:
             status = "partially_verified" if warning else "verified"
-        elif tool.metadata.side_effects == "none":
-            status = "partially_verified" if warning else "verified"
         else:
-            status = "partially_verified" if warning else "unverified"
+            status = "unverified"
 
         return VerificationOutcome(
             passed=True,

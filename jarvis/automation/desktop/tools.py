@@ -2,7 +2,8 @@
 Jarvis OS — Native Desktop Tools.
 
 Exposes verified Win32 desktop automation, character-by-character typing,
-UI Automation inspection, and native screen capture to the AI Planner.
+UI Automation inspection/clicking, clipboard reading, and native screen capture
+to the AI Planner.
 """
 
 from __future__ import annotations
@@ -25,6 +26,96 @@ from jarvis.tools.base import (
 logger = structlog.get_logger(__name__)
 
 
+INPUT_TOOLS = frozenset(
+    {
+        "desktop_keyboard_type",
+        "desktop_keyboard_hotkey",
+        "desktop_type_stream",
+        "desktop_scroll",
+        "desktop_drag_drop",
+        "desktop_mouse_drag",
+        "desktop_mouse_move",
+        "desktop_mouse_click",
+        "desktop_uia_click",
+        "desktop_window_manager",
+    }
+)
+
+
+def snapshot_target(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    """Compute trusted approval fields from Windows. Never accept them from the caller."""
+    from jarvis.automation.desktop.native_engine import native_desktop_engine as engine
+
+    if name == "desktop_window_manager":
+        if args.get("action") not in {"activate", "position", "close"}:
+            return {}
+        windows = [w for w in engine.enumerate_windows() if w.get("hwnd") == args.get("hwnd")]
+        if len(windows) != 1 or not windows[0].get("pid") or windows[0].get("elevated"):
+            raise ValueError("Select an accessible window")
+        win = windows[0]
+        if (
+            not win.get("process")
+            or str(args.get("title") or "").casefold() not in win["title"].casefold()
+        ):
+            raise ValueError("Window identity changed")
+        return {k: win[k] for k in ("hwnd", "pid", "process")}
+
+    keyboard = name.startswith("desktop_keyboard_") or name == "desktop_type_stream"
+    hwnd = (
+        args.get("expected_hwnd")
+        if keyboard
+        else (args.get("expected_hwnd") or args.get("hwnd") or None)
+    )
+    if keyboard and (type(hwnd) is not int or not 0 < hwnd < 2**63):
+        raise ValueError("Select a valid window")
+    valid, _, fg = engine.verify_target(
+        expected_hwnd=hwnd,
+        expected_title_substr=args.get("target_title"),
+        expected_process="notepad.exe"
+        if name == "desktop_type_stream"
+        else args.get("target_process"),
+    )
+    if not valid:
+        raise ValueError("Unable to verify foreground and keyboard focus")
+    binding: dict[str, Any] = {k: fg[k] for k in ("hwnd", "pid", "process", "focus_id")}
+    if keyboard or name == "desktop_uia_click":
+        return binding
+
+    import ctypes
+    from ctypes import wintypes
+
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.WindowFromPoint.argtypes = [wintypes.POINT]
+    user.WindowFromPoint.restype = wintypes.HWND
+    user.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    user.GetAncestor.restype = wintypes.HWND
+    points: list[wintypes.POINT] = []
+    if name == "desktop_mouse_drag":
+        if not all(
+            key in args and abs(int(args[key])) <= 131072
+            for key in ("start_x", "start_y", "end_x", "end_y")
+        ):
+            raise ValueError("Supply valid drag start and end coordinates")
+        points.append(wintypes.POINT(int(args["start_x"]), int(args["start_y"])))
+        points.append(wintypes.POINT(int(args["end_x"]), int(args["end_y"])))
+    else:
+        if "x" not in args or name == "desktop_drag_drop":
+            cursor = wintypes.POINT()
+            if not user.GetCursorPos(ctypes.byref(cursor)):
+                raise ValueError("Cursor position unavailable")
+            points.append(cursor)
+        if "x" in args or "y" in args:
+            if not all(key in args and abs(args[key]) <= 131072 for key in ("x", "y")):
+                raise ValueError("Supply a valid coordinate pair")
+            points.append(wintypes.POINT(args["x"], args["y"]))
+    for point in points:
+        child = user.WindowFromPoint(point)
+        if not child or user.GetAncestor(child, 2) != fg["hwnd"]:
+            raise ValueError("Pointer must stay within the approved foreground window")
+    binding["points"] = [[point.x, point.y] for point in points]
+    return binding
+
+
 class MouseMoveTool(Tool):
     """Move the physical mouse cursor."""
 
@@ -44,7 +135,7 @@ class MouseMoveTool(Tool):
                     type="boolean",
                     description="Interpolate cursor smoothly using ease-in-out",
                     required=False,
-                    default=True,
+                    default=False,
                 ),
             ],
         )
@@ -57,7 +148,7 @@ class MouseMoveTool(Tool):
         try:
             from jarvis.automation.desktop.mouse import MouseController
 
-            smooth = bool(params.get("smooth", True))
+            smooth = bool(params.get("smooth", False))
             result = await MouseController.move_to(int(x), int(y), smooth=smooth)
             return ToolResult(success=True, output=result)
         except Exception as exc:
@@ -151,6 +242,9 @@ class KeyboardTypeTool(Tool):
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="desktop_keyboard_type",
+            timeout_s=600,
+            max_retries=0,
+            idempotent=False,
             description=(
                 "Type Unicode text character-by-character into a verified window "
                 "using native SendInput."
@@ -165,12 +259,18 @@ class KeyboardTypeTool(Tool):
                 ToolParameter(
                     name="profile",
                     type="string",
-                    description="Typing speed profile: slow | natural | fast | turbo",
+                    description="Typing profile: slow, natural, fast, turbo or custom",
+                    enum=["slow", "natural", "fast", "turbo", "custom"],
                     required=False,
                     default="natural",
                 ),
                 ToolParameter(
                     name="wpm", type="number", description="Optional custom WPM", required=False
+                ),
+                ToolParameter(
+                    name="expected_hwnd",
+                    type="integer",
+                    description="Approved target window handle",
                 ),
                 ToolParameter(
                     name="target_title",
@@ -199,9 +299,14 @@ class KeyboardTypeTool(Tool):
                 profile=str(params.get("profile") or "natural"),
                 wpm=params.get("wpm"),
                 expected_title=params.get("target_title"),
+                expected_hwnd=params["expected_hwnd"],
+                expected_pid=params["_binding"]["pid"],
+                expected_focus_id=params["_binding"]["focus_id"],
                 expected_process=params.get("target_process"),
             )
-            return ToolResult(success=True, output=result)
+            return ToolResult(
+                success=result.get("state") == "completed", output=result, error=result.get("error")
+            )
         except Exception as exc:
             return ToolResult(success=False, error=str(exc))
 
@@ -219,6 +324,11 @@ class KeyboardHotkeyTool(Tool):
             side_effects="device_control",
             parameters=[
                 ToolParameter(
+                    name="expected_hwnd",
+                    type="integer",
+                    description="Approved target window handle",
+                ),
+                ToolParameter(
                     name="keys", type="string", description="Comma-separated list of keys"
                 ),
             ],
@@ -231,7 +341,15 @@ class KeyboardHotkeyTool(Tool):
         keys = [k.strip() for k in str(keys_str).split(",") if k.strip()]
         try:
             from jarvis.automation.desktop.keyboard import KeyboardController
+            from jarvis.automation.desktop.native_engine import native_desktop_engine
 
+            valid, _, fg = await asyncio.to_thread(
+                native_desktop_engine.verify_target,
+                expected_hwnd=params["expected_hwnd"],
+                expected_pid=params["_binding"]["pid"],
+            )
+            if not valid or fg.get("focus_id") != params["_binding"]["focus_id"]:
+                return ToolResult(success=False, error="Focused target changed")
             result = await KeyboardController.hotkey(*keys)
             return ToolResult(success=True, output=result)
         except Exception as exc:
@@ -253,8 +371,10 @@ class WindowManagerTool(Tool):
                 ToolParameter(
                     name="action",
                     type="string",
-                    description="'list_all', 'get_active', 'activate', 'position', or 'monitors'",
-                    enum=["list_all", "get_active", "activate", "position", "monitors"],
+                    description=(
+                        "'list_all', 'get_active', 'activate', 'position', 'monitors', or 'close'"
+                    ),
+                    enum=["list_all", "get_active", "activate", "position", "monitors", "close"],
                 ),
                 ToolParameter(
                     name="title",
@@ -297,26 +417,26 @@ class WindowManagerTool(Tool):
                 return ToolResult(success=True, output=WindowManager.get_active_window())
             if action == "monitors":
                 return ToolResult(success=True, output={"monitors": WindowManager.get_monitors()})
-            if action == "activate":
-                return ToolResult(
-                    success=True,
-                    output=WindowManager.activate_window(
-                        params.get("title"), hwnd=params.get("hwnd")
-                    ),
-                )
-            if action == "position":
+            if action in {"activate", "position", "close"}:
                 hwnd = params.get("hwnd")
-                if not hwnd:
-                    return ToolResult(success=False, error="hwnd is required for position action.")
+                if not isinstance(hwnd, int) or not 0 < hwnd <= 2**63 - 1:
+                    return ToolResult(success=False, error="Select a single target HWND")
+                if action == "activate":
+                    outcome = await asyncio.to_thread(WindowManager.activate_window, hwnd=hwnd)
+                elif action == "close":
+                    outcome = await asyncio.to_thread(WindowManager.close_window, hwnd)
+                else:
+                    outcome = await asyncio.to_thread(
+                        WindowManager.position_window,
+                        hwnd,
+                        params.get("x", 0),
+                        params.get("y", 0),
+                        params.get("width", 1024),
+                        params.get("height", 768),
+                    )
+                ok = outcome.get("status") == "success"
                 return ToolResult(
-                    success=True,
-                    output=WindowManager.position_window(
-                        int(hwnd),
-                        int(params.get("x", 0)),
-                        int(params.get("y", 0)),
-                        int(params.get("width", 1024)),
-                        int(params.get("height", 768)),
-                    ),
+                    success=ok, output=outcome, error=None if ok else "Window operation failed"
                 )
             return ToolResult(success=False, error=f"Unknown action: {action}")
         except Exception as exc:
@@ -331,8 +451,7 @@ class UIAInspectTool(Tool):
         return ToolMetadata(
             name="desktop_uia_inspect",
             description=(
-                "Inspect the focused UI control and Microsoft UI Automation "
-                "accessibility tree."
+                "Inspect the focused UI control and Microsoft UI Automation accessibility tree."
             ),
             category=ToolCategory.DESKTOP,
             risk_level=RiskLevel.LOW,
@@ -371,20 +490,27 @@ class UIAInspectTool(Tool):
 
 
 class DesktopScreenCaptureTool(Tool):
-    """Capture a monitor or screen region via native GDI BitBlt."""
+    """Capture a monitor or screen region via native GDI BitBlt, DXGI, or WGC."""
 
     @property
     def metadata(self) -> ToolMetadata:
         return ToolMetadata(
             name="desktop_screen_capture",
             description=(
-                "Capture a screenshot of a monitor or region using the "
-                "native Win32 engine."
+                "Capture a screenshot of a monitor or region using the native Win32 engine."
             ),
             category=ToolCategory.DESKTOP,
             risk_level=RiskLevel.MEDIUM,
             side_effects="read_local",
             parameters=[
+                ToolParameter(
+                    name="backend",
+                    type="string",
+                    description="Capture backend",
+                    required=False,
+                    enum=["gdi", "dxgi", "wgc"],
+                    default="gdi",
+                ),
                 ToolParameter(
                     name="monitor_index",
                     type="integer",
@@ -402,6 +528,7 @@ class DesktopScreenCaptureTool(Tool):
             png_bytes, bounds = await asyncio.to_thread(
                 native_desktop_engine.capture_screen_png,
                 monitor_index=params.get("monitor_index", 0),
+                backend=params.get("backend", "gdi"),
             )
             return ToolResult(
                 success=True,
@@ -416,7 +543,45 @@ class DesktopScreenCaptureTool(Tool):
 
 
 class MouseDragTool(Tool):
-    """Drag the mouse between two points to select text, move items, or draw."""
+    """Drag from the current cursor position to a destination coordinate."""
+
+    @property
+    def metadata(self) -> ToolMetadata:
+        return ToolMetadata(
+            name="desktop_drag_drop",
+            description="Drag from the current cursor to a screen position.",
+            category=ToolCategory.DESKTOP,
+            risk_level=RiskLevel.MEDIUM,
+            side_effects="device_control",
+            idempotent=False,
+            max_retries=0,
+            parameters=[
+                ToolParameter("x", "integer", "Destination X"),
+                ToolParameter("y", "integer", "Destination Y"),
+                ToolParameter("duration", "number", "Seconds", required=False, default=0.25),
+                ToolParameter(
+                    "button",
+                    "string",
+                    "Mouse button",
+                    required=False,
+                    default="left",
+                    enum=["left", "middle", "right"],
+                ),
+            ],
+        )
+
+    async def execute(self, **params: Any) -> ToolResult:
+        from jarvis.automation.desktop.mouse import MouseController
+
+        try:
+            outcome = await MouseController.drag_to(**self.metadata.validate_params(params))
+            return ToolResult(success=True, output=outcome)
+        except (RuntimeError, ValueError) as exc:
+            return ToolResult(success=False, error=str(exc))
+
+
+class MouseDragSelectTool(Tool):
+    """Drag the mouse between two explicit points to select text, move items, or draw."""
 
     @property
     def metadata(self) -> ToolMetadata:
@@ -429,6 +594,8 @@ class MouseDragTool(Tool):
             category=ToolCategory.DESKTOP,
             risk_level=RiskLevel.MEDIUM,
             side_effects="device_control",
+            idempotent=False,
+            max_retries=0,
             parameters=[
                 ToolParameter(name="start_x", type="integer", description="Start X coordinate"),
                 ToolParameter(name="start_y", type="integer", description="Start Y coordinate"),
@@ -440,6 +607,7 @@ class MouseDragTool(Tool):
                     description="'left', 'right', or 'middle'",
                     required=False,
                     default="left",
+                    enum=["left", "middle", "right"],
                 ),
                 ToolParameter(
                     name="duration",
@@ -506,6 +674,8 @@ class UIAClickElementTool(Tool):
             category=ToolCategory.DESKTOP,
             risk_level=RiskLevel.MEDIUM,
             side_effects="device_control",
+            idempotent=False,
+            max_retries=0,
             parameters=[
                 ToolParameter(
                     name="name",
@@ -525,6 +695,7 @@ class UIAClickElementTool(Tool):
                     description="'left', 'right', or 'middle'",
                     required=False,
                     default="left",
+                    enum=["left", "middle", "right"],
                 ),
                 ToolParameter(
                     name="clicks",
@@ -578,15 +749,111 @@ class ClipboardReadTool(Tool):
             return ToolResult(success=False, error=str(exc))
 
 
+class StreamingTypingTool(Tool):
+    @property
+    def metadata(self) -> ToolMetadata:
+        return ToolMetadata(
+            name="desktop_type_stream",
+            description="Stream a nonsensitive document into a selected Notepad editor.",
+            category=ToolCategory.DESKTOP,
+            risk_level=RiskLevel.HIGH,
+            side_effects="device_control",
+            idempotent=False,
+            max_retries=0,
+            timeout_s=600,
+            parameters=[
+                ToolParameter("stream_prompt", "string", "Plain document request"),
+                ToolParameter("expected_hwnd", "integer", "Approved Notepad window handle"),
+                ToolParameter(
+                    "profile",
+                    "string",
+                    "Profile",
+                    required=False,
+                    default="natural",
+                    enum=["slow", "natural", "fast", "turbo", "custom"],
+                ),
+                ToolParameter("wpm", "number", "Words per minute", required=False),
+            ],
+        )
+
+    async def execute(self, **params: Any) -> ToolResult:
+        from jarvis.automation.desktop.keyboard import generated_text
+        from jarvis.automation.desktop.typing_scheduler import TypingConfig, typing_scheduler
+        from jarvis.tools.execution_context import tool_actor
+
+        actor = tool_actor.get()
+        if not actor or actor.user_id != 1 or not actor.is_admin or actor.device_id:
+            return ToolResult(success=False, error="Interactive owner required")
+        values = self.metadata.validate_params(params)
+        if (
+            not 0 < values["expected_hwnd"] <= 2**63 - 1
+            or not 0 < len(values["stream_prompt"]) <= 10000
+        ):
+            return ToolResult(success=False, error="Invalid window or prompt")
+        result = await typing_scheduler.type_stream(
+            generated_text(values["stream_prompt"], actor.user_id),
+            config=TypingConfig(
+                profile=values["profile"],
+                wpm=values.get("wpm"),
+                expected_focus_id=params["_binding"]["focus_id"],
+            ),
+            expected_hwnd=values["expected_hwnd"],
+            expected_pid=params["_binding"]["pid"],
+            expected_process="notepad.exe",
+            user_id=actor.user_id,
+        )
+        return ToolResult(
+            success=result["state"] == "completed", output=result, error=result.get("error")
+        )
+
+
+class TypingControlTool(Tool):
+    @property
+    def metadata(self) -> ToolMetadata:
+        return ToolMetadata(
+            name="desktop_typing_control",
+            description="Control an active typing session by ID.",
+            category=ToolCategory.DESKTOP,
+            risk_level=RiskLevel.MEDIUM,
+            side_effects="device_control",
+            idempotent=False,
+            max_retries=0,
+            parameters=[
+                ToolParameter("session_id", "string", "Current typing session"),
+                ToolParameter("action", "string", "Action", enum=["pause", "resume", "cancel"]),
+            ],
+        )
+
+    async def execute(self, **params: Any) -> ToolResult:
+        from jarvis.automation.desktop.typing_scheduler import typing_scheduler
+
+        values = self.metadata.validate_params(params)
+        status = typing_scheduler.status
+        if status["session_id"] != values["session_id"] or status["state"] not in {
+            "typing",
+            "paused",
+        }:
+            return ToolResult(success=False, error="Session is no longer active")
+        actions = {
+            "pause": typing_scheduler.pause,
+            "resume": typing_scheduler.resume,
+            "cancel": typing_scheduler.cancel,
+        }
+        return ToolResult(success=True, output=actions[values["action"]]())
+
+
 def get_desktop_tools() -> list[Tool]:
     """Return instances of all built-in native desktop tools."""
     return [
         MouseMoveTool(),
         MouseClickTool(),
-        MouseDragTool(),
+        MouseDragSelectTool(),
         MousePositionTool(),
         MouseScrollTool(),
         KeyboardTypeTool(),
+        StreamingTypingTool(),
+        TypingControlTool(),
+        MouseDragTool(),
         KeyboardHotkeyTool(),
         WindowManagerTool(),
         UIAInspectTool(),

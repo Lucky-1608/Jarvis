@@ -186,13 +186,40 @@ class ChatResponse:
 
 @dataclass
 class StreamChunk:
-    """A single chunk from a streaming response."""
+    """A single event from a streaming response.
+
+    ``type`` distinguishes payloads so consumers can render text, dispatch
+    tool calls, observe completion metadata, report errors and react to
+    cancellation. The legacy ``content``/``done`` fields remain valid.
+    """
 
     content: str = ""
     done: bool = False
     model: str = ""
     provider: str = ""
     plan: dict[str, Any] | None = None
+    type: str = "text"  # text | tool_call | done | error | cancelled
+    tool_calls: list[dict[str, Any]] | None = None
+    usage: dict[str, int] = field(default_factory=dict)
+    finish_reason: str = ""
+    error: str = ""
+
+
+class RequestCancelledError(RuntimeError):
+    """Raised when a caller cancels an in-flight model request."""
+
+
+class ProviderStreamError(ConnectionError):
+    """Upstream reported an error inside a streaming response."""
+
+
+class StructuredOutputError(ValueError):
+    """Model output did not satisfy the requested structured contract."""
+
+    def __init__(self, message: str, *, errors: list[str] | None = None) -> None:
+        super().__init__(message)
+        self.errors = errors or []
+
 
 
 @dataclass
@@ -357,6 +384,8 @@ class AIProvider(ABC):
         model: str | None = None,
         temperature: float = 0.7,
         max_tokens: int = 4096,
+        tools: list[dict[str, Any]] | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> AsyncIterator[StreamChunk]:
         ...
 
