@@ -27,3 +27,4 @@
 - [x] **Phase 18**: System Intelligence, Self-Healing & Self-Evaluation Engine (`SelfHealingService` & `SelfEvaluationEngine`)
 - [x] **Phase 19**: Comprehensive Unit, Integration, Live Desktop (`3/3` unsandboxed), Security & Performance Tests (`64 passed, 1 skipped` in sandbox)
 - [x] **Phase 20**: Complete Documentation Suite & Final Reports (`JARVIS_*.md`)
+- [x] **Post-20 repair**: `GitHubReviewTool` no longer returns a fake success. It validates `owner/name`, pull number, and review event, requires `GITHUB_TOKEN`, and posts to `POST /repos/{owner}/{repo}/pulls/{pull_number}/reviews`. Policy risk is `high`. Live GitHub submission remains blocked without a token. Evidence: `tests/test_github_review_tool.py`.

@@ -84,6 +84,7 @@ DETERMINISTIC_RISK_OVERRIDES: dict[str, RiskLevel] = {
     "SQLQueryTool": RiskLevel.HIGH,
     "NetworkScannerTool": RiskLevel.HIGH,
     "GitHubPRTool": RiskLevel.HIGH,
+    "GitHubReviewTool": RiskLevel.HIGH,
     "mobile_send_sms": RiskLevel.HIGH,
     "mobile_make_call": RiskLevel.HIGH,
     "gmail_send_message": RiskLevel.HIGH,

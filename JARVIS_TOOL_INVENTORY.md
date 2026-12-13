@@ -5,7 +5,8 @@ Verified against live `ToolRegistry` during `JarvisBrain.initialize()`: **132 re
 ## 1. Summary by Category & Risk Level
 
 - **Categories**: `analytics` (3), `code` (6), `communication` (15), `custom` (23), `desktop` (12), `file` (20), `memory` (5), `research` (10), `support` (1), `system` (25), `web` (12)
-- **Risk Levels**: `high` (24), `low` (98), `medium` (9), `prohibited` (1)
+- **Risk Levels (Phase 20 registry snapshot)**: `high` (24), `low` (98), `medium` (9), `prohibited` (1)
+- **Later metadata corrections**: `v_nexus_api_call` declares `high` (policy still treats GET as `low` and writes as `high`). `GitHubReviewTool` now declares `high` and calls the GitHub reviews API. Do not treat the snapshot counts above as current until the registry is recounted.
 
 ## 2. Complete Tool Registry
 
@@ -16,7 +17,7 @@ Verified against live `ToolRegistry` during `JarvisBrain.initialize()`: **132 re
 | `unit_converter` | `analytics` | `low` | Convert values between standard units (c/f, km/mi, m/ft, kg/lb, mb/gb). |
 | `DependencyScannerTool` | `code` | `low` | Audit Python and frontend dependency manifests for unpinned or risky versions. |
 | `GitHubPRTool` | `code` | `high` | Create a pull request on GitHub. |
-| `GitHubReviewTool` | `code` | `low` | Stub for GitHub PR Reviews. |
+| `GitHubReviewTool` | `code` | `high` | Submit a GitHub pull request review (`COMMENT`, `APPROVE`, or `REQUEST_CHANGES`). Requires `GITHUB_TOKEN`. COMMENT and REQUEST_CHANGES require a body. |
 | `JupyterExecutionTool` | `code` | `prohibited` | Code execution is prohibited in-process and requires an isolated sandbox. |
 | `SecretsDetectorTool` | `code` | `low` | Scan authorized workspace source files for leaked API keys or private keys. |
 | `StaticAnalysisTool` | `code` | `low` | Run Bandit static security analysis on an authorized workspace path. |
@@ -57,7 +58,7 @@ Verified against live `ToolRegistry` during `JarvisBrain.initialize()`: **132 re
 | `tasks_get_tasks` | `custom` | `low` | Get tasks from a specific Google Tasks task list. |
 | `tasks_list_tasklists` | `custom` | `low` | List all Google Tasks task lists for the user. |
 | `tasks_update_task` | `custom` | `low` | Update a task (e.g., mark as completed, change title/notes). |
-| `v_nexus_api_call` | `custom` | `low` | Call the V_Nexus API to read or write tasks, notes, goals, resources, etc. Note for tasks: statuses are 'Todo', 'In Progress', and 'Done'. Pending tasks include BOTH 'Todo' and 'In Progress' (all tasks that are not 'Done'). |
+| `v_nexus_api_call` | `custom` | `low` for GET, `high` for POST/PATCH/DELETE | Call the V-Nexus / LifeOS API. Policy classifies reads as low and writes as high. Task statuses are Todo, In Progress, and Done. |
 | `analyze_screen` | `desktop` | `low` | Take a screenshot and analyze it with AI vision to understand what's on screen. |
 | `desktop_keyboard_hotkey` | `desktop` | `medium` | Press a combination of keys (e.g., ctrl, c). |
 | `desktop_keyboard_type` | `desktop` | `medium` | Type Unicode text character-by-character into a verified window using native SendInput. |
