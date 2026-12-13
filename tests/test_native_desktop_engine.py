@@ -277,7 +277,15 @@ async def test_native_win32_dll_and_live_notepad_typing(application: str, tmp_pa
                 pytest.skip("Unable to isolate the VS Code workbench")
             owned = ready[0]
         hwnd, pid = owned["hwnd"], owned["pid"]
-        if not engine.activate_window(hwnd) and engine.get_foreground_info().get("hwnd") != hwnd:
+        # Activation is asynchronous during startup. Never steal focus or retry
+        # activation on a different HWND. Wait for the owned document only.
+        engine.activate_window(hwnd)
+        for _ in range(40):
+            current = engine.get_foreground_info()
+            if current.get("hwnd") == hwnd and current.get("pid") == pid:
+                break
+            await asyncio.sleep(0.2)
+        else:
             pytest.skip("Windows refused foreground activation")
         await asyncio.sleep(1)
         target = dict(

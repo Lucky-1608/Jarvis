@@ -57,11 +57,15 @@ ROUTES = (
     "/settings",
 )
 BOOT = """
-import os,sys,threading,uvicorn
+import os,threading,time,uvicorn
+import psutil
 server = uvicorn.Server(uvicorn.Config("jarvis.server.app:app",host="127.0.0.1",
     port=int(os.environ["JARVIS_PORT"]),proxy_headers=False,access_log=False))
 def stop():
-    sys.stdin.readline()
+    # Do not block a thread on stdin. On Windows this can stall native module initialization.
+    parent = psutil.Process().parent()
+    while not os.path.exists(os.environ["AUDIT_STOP"]) and parent and parent.is_running():
+        time.sleep(0.1)
     server.should_exit = True
 threading.Thread(target=stop, daemon=True).start()
 server.run()
@@ -69,7 +73,9 @@ server.run()
 
 
 @contextmanager
-def running(area: Path, key: str) -> Iterator[tuple[httpx.Client, psutil.Process]]:
+def running(
+    area: Path, key: str, *, local_models: bool = False
+) -> Iterator[tuple[httpx.Client, psutil.Process]]:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -91,7 +97,9 @@ def running(area: Path, key: str) -> Iterator[tuple[httpx.Client, psutil.Process
             "PROGRAMDATA",
         }
     }
+    stop = area / ("stop-" + secrets.token_hex(8))
     env.update(
+        AUDIT_STOP=str(stop),
         JARVIS_SECRET_KEY=key,
         JARVIS_REQUIRE_AUTH="true",
         JARVIS_APPROVAL_TTL_SECONDS="30",
@@ -110,6 +118,17 @@ def running(area: Path, key: str) -> Iterator[tuple[httpx.Client, psutil.Process
         TEMP=str(area),
         TMP=str(area),
     )
+    if local_models:
+        env.update(
+            PYTHONPATH=os.pathsep.join((str(ROOT), str(ROOT / "build" / "inference"))),
+            OPENVINO_LLM_PATH=os.environ["OPENVINO_LLM_PATH"],
+            OPENVINO_WHISPER_PATH=os.environ["OPENVINO_WHISPER_PATH"],
+            OPENVINO_TELEMETRY_DISABLED="1",
+            STT_PROVIDER="openvino",
+            TTS_PROVIDER="pyttsx3",
+            AI_PRIMARY_PROVIDER="openvino_local",
+            AI_FALLBACK_PROVIDERS="",
+        )
     base = f"http://127.0.0.1:{port}"
     start = time.perf_counter()
     with (
@@ -124,7 +143,7 @@ def running(area: Path, key: str) -> Iterator[tuple[httpx.Client, psutil.Process
             [sys.executable, "-c", BOOT],
             cwd=area,
             env=env,
-            stdin=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=log,
         )
@@ -155,8 +174,7 @@ def running(area: Path, key: str) -> Iterator[tuple[httpx.Client, psutil.Process
             api.headers["X-API-Key"] = key
             yield api, process
         finally:
-            assert child.stdin
-            child.stdin.close()
+            stop.touch()
             try:
                 child.wait(timeout=30)
             except subprocess.TimeoutExpired:
@@ -439,7 +457,10 @@ def check_isolated_edit(api: httpx.Client, root: Path) -> None:
         )
 
     git("init")
-    contract = "from calc import add\n\ndef test_sum():\n    assert add(2, 3) == 5\n"
+    contract = (
+        "from calc import add\n\ndef test_sum():\n"
+        "    assert add(2, 3) == 5\n    assert add(-8, 3) == -5\n"
+    )
     original = "def add(a, b):\n    return a - b\n"
     (repo / "test_sum.py").write_text(contract, encoding="utf8")
     (repo / "calc.py").write_text(original, encoding="utf8")
@@ -452,29 +473,39 @@ def check_isolated_edit(api: httpx.Client, root: Path) -> None:
     before = manager.run_tests("test_sum.py")
     assert before["exit_code"] == 1 and "assert -1 == 5" in before["stdout"], before
     target = tree / "calc.py"
-    edited = "def add(a, b):\n    return (a + b)\n"
-    payload = {
-        "tool_name": "write_file",
-        "params": {"file_path": target.relative_to(root).as_posix(), "content": edited},
+    request = {
+        "file_path": target.relative_to(root).as_posix(),
+        "test_path": (tree / "test_sum.py").relative_to(root).as_posix(),
     }
-    action = "/api/tools/execute"
+    proposal = api.post("/api/developer/patch/diagnose-arithmetic", json=request)
+    diagnosis = proposal.raise_for_status().json()
+    assert diagnosis["cases"] == 2 and not diagnosis["applied"]
+    assert diagnosis["target_text"] == original and diagnosis["unified_diff"]
+    edited = diagnosis["replacement_text"]
+    compile(edited, str(target), "exec")
+    payload = {
+        "file_path": request["file_path"],
+        "target_text": original,
+        "replacement_text": edited,
+    }
+    action = "/api/developer/patch/apply"
     pending = api.post(action, json=payload).raise_for_status().json()
     assert pending["status"] == "awaiting_approval"
     token = pending["approval_id"]
     api.post(f"/api/trust/approvals/{token}/approve").raise_for_status()
-    altered = dict(payload, approval_id=token, params=dict(payload["params"], content="changed"))
+    altered = dict(payload, approval_id=token, replacement_text="changed")
     assert api.post(action, json=altered).status_code == 403
     assert target.read_text("utf8") == original
-    assert (
-        api.post(action, json=dict(payload, approval_id=token)).raise_for_status().json()["success"]
-    )
+    approved = dict(payload, approval_id=token)
+    assert api.post(action, json=approved).raise_for_status().json()["applied"]
+    assert api.post(action, json=approved).status_code == 403
     assert target.read_text("utf8") == edited
     assert (tree / "test_sum.py").read_text("utf8") == contract
     assert (repo / "calc.py").read_text("utf8") == original
     assert manager.run_tests("test_sum.py")["passed"]
     assert not trees.cleanup_worktree("edit") and target.exists()
     print(
-        "approved Git worktree edit passed, test failed then passed, fixture supplied fix",
+        "approved Git worktree edit passed, test failed then passed, AST proposed fix",
         flush=True,
     )
 
