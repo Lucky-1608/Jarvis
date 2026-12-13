@@ -23,6 +23,7 @@ import structlog
 from sqlalchemy import desc, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from jarvis.config.settings import get_settings
 from jarvis.database import core as db_core
 from jarvis.database.models import ApprovalRecord
 from jarvis.security.audit import log_action, redact_sensitive_data
@@ -70,7 +71,8 @@ class ApprovalService:
     ) -> ApprovalRecord:
         approval_id = f"apr_{secrets.token_hex(10)}"
         args_hash = compute_args_sha256(tool_name, validated_args, target_resource)
-        expires_at = datetime.now(UTC) + timedelta(seconds=max(30, ttl_seconds))
+        limit = get_settings().server.approval_ttl_seconds
+        expires_at = datetime.now(UTC) + timedelta(seconds=min(limit, max(30, ttl_seconds)))
 
         record = ApprovalRecord(
             id=approval_id,
@@ -148,9 +150,14 @@ class ApprovalService:
 
             decided = await db.execute(
                 update(ApprovalRecord).where(
-                    ApprovalRecord.id == approval_id, ApprovalRecord.status == "pending",
-                ).values(status="approved" if approve else "rejected",
-                         decided_by=decider_user_id, decided_at=now)
+                    ApprovalRecord.id == approval_id,
+                    ApprovalRecord.status == "pending",
+                    ApprovalRecord.expires_at > now,
+                ).execution_options(synchronize_session="fetch").values(
+                    status="approved" if approve else "rejected",
+                    decided_by=decider_user_id,
+                    decided_at=now,
+                )
             )
             if decided.rowcount != 1:
                 raise ValueError("Approval was already decided")

@@ -236,6 +236,7 @@ class ServerSettings(BaseSettings):
     # closed whenever it is required (for example, for a non-loopback host).
     secret_key: str = ""
     require_auth: bool = False
+    approval_ttl_seconds: int = Field(default=900, ge=30, le=900)
     # Supabase / PostgreSQL database URL (required for production; no silent local SQLite fallback)
     database_url: str = ""
     deployment_profile: Literal[
