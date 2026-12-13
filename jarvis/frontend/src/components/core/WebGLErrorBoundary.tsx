@@ -2,6 +2,7 @@ import { Component, ReactNode } from 'react';
 
 interface Props {
   fallback: ReactNode;
+  onError?: () => void;
   children: ReactNode;
 }
 
@@ -20,7 +21,7 @@ export class WebGLErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch() {
-    // swallow — fallback handles it
+    this.props.onError?.();
   }
 
   render() {

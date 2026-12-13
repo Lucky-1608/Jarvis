@@ -1105,6 +1105,7 @@ export function AppShell({
               <Command size={15} className="text-[var(--j-cyan)] shrink-0" aria-hidden="true" />
               <input
                 autoFocus
+                aria-label="Search workspaces and content"
                 value={paletteQuery}
                 onChange={(e) => {
                   setPaletteQuery(e.target.value);

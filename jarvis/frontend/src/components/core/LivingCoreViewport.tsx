@@ -28,8 +28,8 @@ export function LivingCoreViewport({
   const [adaptiveEco, setAdaptiveEco] = useState(false);
   const slowSamples = useRef(0);
   const onFps = useCallback((fps: number) => {
-    if (showFps) setMeasuredFps(fps);
     if (document.hidden) return;
+    if (showFps) setMeasuredFps(fps);
     slowSamples.current = fps < 32 ? slowSamples.current + 1 : 0;
     if (slowSamples.current >= 3) setAdaptiveEco(true);
   }, [showFps]);
@@ -46,6 +46,17 @@ export function LivingCoreViewport({
     return () => document.removeEventListener('visibilitychange', onVis);
   }, []);
 
+  const sampling = Boolean(hasWebGL && !reducedMotion && !hidden && showFps);
+  useEffect(() => {
+    if (!sampling) {
+      setMeasuredFps(null);
+      slowSamples.current = 0;
+      return;
+    }
+    if (measuredFps !== null) window.__JARVIS_CORE_FPS__ = measuredFps;
+    return () => { delete window.__JARVIS_CORE_FPS__; };
+  }, [sampling, measuredFps]);
+
   const spec = AI_CORE_STATE_SPECS[aiState] ?? AI_CORE_STATE_SPECS.idle;
   const isCompact = mode === 'compact';
   const resolvedScale = scale ?? (mode === 'voice' ? 1.06 : isCompact ? 0.85 : 1.0);
@@ -61,7 +72,7 @@ export function LivingCoreViewport({
       className={`relative w-full h-full flex items-center justify-center ${className}`}
     >
       {hasWebGL && !reducedMotion ? (
-        <WebGLErrorBoundary fallback={<WebGLFallbackBlob />}>
+        <WebGLErrorBoundary onError={() => setHasWebGL(false)} fallback={<WebGLFallbackBlob />}>
           <Suspense fallback={<WebGLFallbackBlob />}>
             <LivingCoreCanvas
               scale={resolvedScale}
@@ -87,7 +98,7 @@ export function LivingCoreViewport({
           <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#9ea5b3]">
             {spec.label}
           </span>
-          {showFps && measuredFps !== null && (
+          {sampling && measuredFps !== null && (
             <span className="font-mono text-[10px] text-[#687387] border-l border-[#252936] pl-2 tabular-nums">
               {measuredFps} FPS{adaptiveEco ? ' · Auto Eco' : ''}
             </span>

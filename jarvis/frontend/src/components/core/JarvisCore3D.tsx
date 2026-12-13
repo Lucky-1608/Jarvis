@@ -242,7 +242,6 @@ export function JarvisCore3D({
     fpsElapsedRef.current += delta;
     if (fpsElapsedRef.current >= 0.75) {
       const measured = Math.round(fpsFramesRef.current / fpsElapsedRef.current);
-      window.__JARVIS_CORE_FPS__ = measured;
       onFpsSample?.(measured);
       fpsFramesRef.current = 0;
       fpsElapsedRef.current = 0;
