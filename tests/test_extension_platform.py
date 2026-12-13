@@ -791,3 +791,74 @@ async def test_runner_preserves_argument_boundaries_and_caps_bytes(tmp_path: Pat
     cfg.max_output_bytes = 200
     result = await CodingAgentRunner(cfg).run("bounded", cwd=tmp_path)
     assert result.truncated and not result.success and result.status == "output_limit"
+
+
+async def test_no_replay_after_ambiguous_mcp_delivery():
+    server = FakeMCPServer()
+    server.fail_times = 1
+    client = MCPClient(_config(max_attempts=2), transport=server)
+    client.connected = True
+    with pytest.raises(ConnectionError):
+        await client.call_tool("echo", {"text": "once"})
+    assert len(server.calls) == 1
+    assert not client.connected
+
+
+async def test_mcp_rejects_mismatched_response_id():
+    async def wrong_id(payload):
+        return {"jsonrpc": "2.0", "id": "wrong", "result": {"tools": []}}
+
+    client = MCPClient(_config(), transport=wrong_id)
+    with pytest.raises(ValueError, match="response"):
+        await client.list_tools()
+
+
+async def test_cron_expression_controls_recurrence(isolated_db):
+    from datetime import UTC, datetime
+
+    from jarvis.personal.service import personal_service
+
+    now = datetime(2026, 1, 5, 12, 2, tzinfo=UTC)
+    kwargs = dict(
+        user_id=1, organization_id=None, title="Review results", job_type="reminder",
+        run_at_iso=now.isoformat(), timezone="Asia/Kolkata",
+    )
+    await personal_service.schedule_job(**kwargs, cron_expr="*/15 * * * *")
+    await personal_service.process_due_jobs(now=now)
+    jobs = await personal_service.list_jobs(user_id=1)
+    assert jobs[0]["next_run_at"].startswith("2026-01-05T12:15")
+    assert jobs[0]["attempts"] == 1
+    with pytest.raises(ValueError):
+        await personal_service.schedule_job(**kwargs, cron_expr="not cron")
+
+
+async def test_research_actor_and_citation_integrity(isolated_db, monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from jarvis.research.engine import ResearchEngine
+    from jarvis.server.auth import AuthPrincipal
+    from jarvis.server.routes import research
+
+    async def chat(*args, **kwargs):
+        return SimpleNamespace(content="Fictitious evidence [S99]")
+
+    engine = ResearchEngine(router=SimpleNamespace(chat=chat))
+    monkeypatch.setattr(research, "_get_engine", lambda: engine)
+    monkeypatch.setattr(engine._memory._settings, "embeddings_enabled", False)
+    report = await engine.deep_research(
+        "Orbital records", user_id=1, organization_id=7, enable_web=False,
+        documents=[{"title": "Handbook", "content": "Orbital records use UTC."}],
+    )
+    owner = AuthPrincipal(1, "local", "admin", 7)
+    sid = report["session_id"]
+    assert (await research.get_research_session(sid, owner))["claims"][0]["citations"] == ["S1"]
+    for other in (AuthPrincipal(2, "other", "admin", 7), AuthPrincipal(1, "local", "admin", 8)):
+        for get in (research.get_research_session, research.export_research_markdown):
+            with pytest.raises(HTTPException) as exc:
+                await get(sid, other)
+            assert exc.value.status_code == 404
+        assert (await research.list_research_sessions(principal=other))["count"] == 0
+    assert "[S99]" not in report["report_markdown"]
+    assert "[S1]" in report["report_markdown"]

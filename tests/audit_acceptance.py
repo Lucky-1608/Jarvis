@@ -4,6 +4,7 @@ Run from a checkout without .env after npm run build. Results stay under build/.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import secrets
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import time
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Iterator
 from urllib.parse import urlsplit
@@ -53,6 +55,7 @@ def running(area: Path, key: str) -> Iterator[tuple[httpx.Client, psutil.Process
     env.update(
         JARVIS_SECRET_KEY=key, JARVIS_REQUIRE_AUTH="true", JARVIS_AUTO_MIGRATE="true",
         JARVIS_DEPLOYMENT_PROFILE="personal_prod", JARVIS_START_BRIDGES="false", EMBEDDINGS_ENABLED="false",
+        GRAPHIFY_DATA_DIR=str(area / "graphs"), JARVIS_PLUGIN_STATE_FILE=str(area / "plugins.json"),
         JARVIS_PORT=str(port), JARVIS_DATABASE_URL=f"sqlite+aiosqlite:///{area.as_posix()}/run.db",
         JARVIS_FILE_ROOT=str(area / "files"), HF_HUB_OFFLINE="1", PYTHONUTF8="1",
         PYTHONPATH=str(ROOT), TEMP=str(area), TMP=str(area),
@@ -132,6 +135,37 @@ def browser_walk(api: httpx.Client, area: Path, key: str) -> None:
                 issues.append(f"render {route}")
             if route == "/desktop":
                 assert page.locator("#typing-profile option").count() == 5
+            if route == "/memory?tab=graph":
+                page.get_by_text("Index an authorized code folder").click()
+                page.get_by_label("Graph project name").fill("orbit")
+                page.get_by_label("Source directory").fill("sample")
+                with page.expect_response(
+                    lambda response: response.url.endswith("/api/graph/project"), timeout=130000
+                ) as graph_response:
+                    page.get_by_role("button", name="Add project", exact=True).click()
+                assert graph_response.value.ok, graph_response.value.status
+                page.get_by_label("Select Knowledge Graph project").locator(
+                    "option[value=orbit]"
+                ).wait_for(state="attached", timeout=30000)
+                page.get_by_label("Knowledge graph search query").fill("Planet")
+                page.get_by_role("button", name="Visualize Entity").click()
+                page.locator(".react-flow__edge").first.wait_for(state="attached")
+                page.get_by_text("orbit.py", exact=True).first.wait_for()
+                page.wait_for_timeout(600)
+                page.screenshot(path=str(area / "graph.png"))
+                rel = api.get("/api/graph/path", params={
+                    "project_name": "orbit", "source": "orbit", "target": "orbit_planet"
+                }).raise_for_status().json()
+                assert rel["path"][0]["edge_to_next"]["relation"]
+                result = api.post("/api/tools/execute", json={
+                    "tool_name": "GraphQueryTool",
+                    "params": {"entity": "Planet", "project_name": "orbit"},
+                }).raise_for_status().json()
+                assert result["success"] and result["output"]["count"] > 0
+                print("browser AST, plugin and graph path passed", flush=True)
+            if route == "/monitor":
+                page.get_by_text("CPU / Memory", exact=True).first.wait_for()
+                page.screenshot(path=str(area / "monitor.png"))
             if route == "/agents":
                 page.screenshot(path=str(area / "agents.png"))
         page.set_viewport_size({"width": 390, "height": 844})
@@ -144,7 +178,33 @@ def browser_walk(api: httpx.Client, area: Path, key: str) -> None:
     assert not issues, "Unexpected API or rendering errors"
 
 
+async def check_mcp(base: str, key: str, *, online: bool) -> None:
+    from jarvis.tools.mcp_adapter import MCPClient, MCPServerConfig
+
+    client = MCPClient(MCPServerConfig(
+        server_id="audit", name="Audit", endpoint_url=base.rstrip("/")+"/api/tools/mcp/host",
+        headers={"X-API-Key": key}, allow_private_network=True, max_attempts=1, timeout_s=4,
+    ))
+    if online:
+        await client.initialize()
+        assert "get_datetime" in {tool["name"] for tool in await client.list_tools()}
+        assert await client.list_resources() and await client.list_prompts()
+        answer = await client.call_tool("get_datetime", {})
+        assert not answer["isError"] and answer["structuredContent"]["untrusted"]
+        assert datetime.now().date().isoformat() in answer["content"][0]["text"]
+        try:
+            await client.call_tool("write_file", {})
+        except RuntimeError as exc:
+            assert "Unknown tool" in str(exc)
+        else:
+            raise AssertionError("Unlisted tool available via MCP")
+    else:
+        assert not await client.ping() and not client.connected
+    print("MCP online" if online else "MCP disconnect", "passed", flush=True)
+
+
 def main() -> None:
+    sys.path.insert(0, str(ROOT))
     (ROOT / "build").mkdir(exist_ok=True)
     area = ROOT / "build" / ("audit-" + secrets.token_hex(4))
     area.mkdir()
@@ -161,8 +221,25 @@ def main() -> None:
         data = {"content": "orbital canary", "project_id": "audit"}
         ids = api.post("/api/memory", json=data).raise_for_status().json()["ids"]
         assert len(ids) == 1
+        due = datetime.now(UTC) + timedelta(seconds=3)
+        job = api.post("/api/personal/jobs", json={
+            "title": "Audit reminder", "run_at_iso": due.isoformat(),
+            "idempotency_key": "once", "job_type": "reminder",
+        }).raise_for_status().json()
+        assert job["status"] == "scheduled"
         print("active_MiB", round(process.memory_info().rss/2**20), flush=True)
     with running(area, key) as (api, process):
+        for _ in range(30):
+            jobs = api.get("/api/personal/jobs").raise_for_status().json()["jobs"]
+            row = next(j for j in jobs if j["id"] == job["id"])
+            if row["status"] == "completed":
+                break
+            time.sleep(.5)
+        assert row["status"] == "completed" and row["attempts"] == 1
+        assert not api.post("/api/personal/jobs/run-due").raise_for_status().json()["processed"]
+        print("scheduled job after restart passed", flush=True)
+        base = str(api.base_url)
+        asyncio.run(check_mcp(base, key, online=True))
         query = "/api/memory/search?mode=keyword&query=orbital&project_id="
         start = time.perf_counter()
         found = api.get(query+"audit").raise_for_status().json()["results"]
@@ -183,6 +260,16 @@ def main() -> None:
         note.unlink()
         assert api.post(search, json=args).raise_for_status().json()["count"] == 0
         print("live indexing and removal passed", flush=True)
+        report = api.post("/api/research/run", json={
+            "query": "Orbit timing", "enable_web": False, "enable_synthesis": False,
+            "documents": [{"title": "Handbook", "content": "Orbit timing uses UTC.",
+                           "ref": "doc://handbook"}],
+        }).raise_for_status().json()
+        assert report["claims"][0]["citations"] == ["S1"]
+        assert report["sources"][0]["url_or_ref"] == "doc://handbook"
+        export = api.get("/api/research/sessions/"+report["session_id"]+"/export.md")
+        assert "Orbit timing uses UTC. [S1]" in export.raise_for_status().text
+        print("document citation and export passed", flush=True)
         request = {"tool_name": "write_file", "params": {
             "file_path": "approved.txt", "content": "approved text ✓",
         }}
@@ -200,10 +287,23 @@ def main() -> None:
         assert target.read_text(encoding="utf8") == request["params"]["content"]
         assert api.post(action, json=request).status_code == 403
         print("approval, content and replay passed", flush=True)
+        toggle = "/api/plugins/file_manager/"
+        api.post(toggle+"disable").raise_for_status()
+        assert api.post(action, json=request).status_code == 404
+        api.post(toggle+"enable").raise_for_status()
+        assert api.post(action, json=request).status_code == 403
+        print("plugin revocation and restore passed", flush=True)
+        source = area / "files" / "sample"
+        source.mkdir()
+        (source / "orbit.py").write_text(
+            "class Planet:\n    def rotate(self):\n        pass\n", encoding="utf8"
+        )
         metrics = api.get("/api/observability/system").raise_for_status().json()
-        print("metrics", list(metrics), flush=True)
+        assert 0 <= metrics["cpu_percent"] <= 100 and metrics["memory"]
+        print("metrics", list(metrics), "cpu", metrics["cpu_percent"], flush=True)
         if "--browser" in sys.argv:
             browser_walk(api, area, key)
+    asyncio.run(check_mcp(base, key, online=False))
 
 
 if __name__ == "__main__":
