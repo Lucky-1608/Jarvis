@@ -173,6 +173,17 @@ class UnifiedOrchestrator:
                 )
                 .values(cancelled_at=datetime.now(UTC))
             )
+            if cast(CursorResult[Any], changed).rowcount == 1:
+                await db.execute(
+                    update(ApprovalRecord)
+                    .where(
+                        ApprovalRecord.plan_id == plan.plan_id,
+                        ApprovalRecord.user_id == plan.user_id,
+                        ApprovalRecord.organization_id == plan.organization_id,
+                        ApprovalRecord.status.in_(("pending", "approved")),
+                    )
+                    .values(status="rejected", decided_at=datetime.now(UTC))
+                )
             await db.commit()
         if cast(CursorResult[Any], changed).rowcount == 1:
             await self.event(plan, "workflow.cancelled", "cancelled")

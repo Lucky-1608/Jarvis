@@ -20,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import desc, select, update
+from sqlalchemy import case, desc, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jarvis.config.settings import get_settings
@@ -298,14 +298,26 @@ class ApprovalService:
         limit: int = 50,
     ) -> list[dict[str, Any]]:
         async with db_core.AsyncSessionLocal() as db:
-            stmt = select(ApprovalRecord).order_by(desc(ApprovalRecord.created_at)).limit(min(200, max(1, limit)))
+            visible_status = case(
+                (
+                    ApprovalRecord.status.in_(("pending", "approved"))
+                    & (ApprovalRecord.expires_at <= datetime.now(UTC)),
+                    "expired",
+                ),
+                else_=ApprovalRecord.status,
+            )
+            stmt = (
+                select(ApprovalRecord, visible_status)
+                .order_by(desc(ApprovalRecord.created_at))
+                .limit(min(200, max(1, limit)))
+            )
             stmt = stmt.where(ApprovalRecord.organization_id == organization_id)
             if not is_admin or organization_id is None:
                 stmt = stmt.where(ApprovalRecord.user_id == user_id)
             if status_filter:
-                stmt = stmt.where(ApprovalRecord.status == status_filter)
+                stmt = stmt.where(visible_status == status_filter)
             res = await db.execute(stmt)
-            rows = res.scalars().all()
+            rows = res.all()
             return [
                 {
                     "id": r.id,
@@ -318,13 +330,13 @@ class ApprovalService:
                     "target_resource": r.target_resource,
                     "risk_level": r.risk_level,
                     "reason": r.reason,
-                    "status": r.status,
+                    "status": status,
                     "expires_at": r.expires_at.isoformat() if r.expires_at else None,
                     "decided_at": r.decided_at.isoformat() if r.decided_at else None,
                     "consumed_at": r.consumed_at.isoformat() if r.consumed_at else None,
                     "created_at": r.created_at.isoformat() if r.created_at else None,
                 }
-                for r in rows
+                for r, status in rows
             ]
 
 
