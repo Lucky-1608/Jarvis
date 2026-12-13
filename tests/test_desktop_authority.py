@@ -131,3 +131,42 @@ def test_native_abi_and_exclusive_keyboard() -> None:
     assert dll.jarvis_capture_monitor(0, 0, -1, 1, None, 0, 2) < 0
     assert dll.jarvis_send_utf16_surrogate_pair(65, 66) == 0
     assert dll.jarvis_send_utf16_unit(0xD800) == 0
+
+
+@pytest.mark.parametrize("action", ["hotkey", "mouse"])
+async def test_direct_input_requires_unchanged_focus_and_single_use(
+    owner_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    from jarvis.automation.desktop.keyboard import KeyboardController
+    from jarvis.automation.desktop.mouse import MouseController
+
+    engine = desktop.native_desktop_engine
+    target = {"hwnd": 23, "pid": 90, "process": "notepad.exe", "focus_id": "first"}
+    monkeypatch.setattr(NativeDesktopEngine, "is_available", property(lambda self: True))
+    monkeypatch.setattr(engine, "verify_target", lambda **kw: (True, "ok", target.copy()))
+    calls = []
+
+    async def sink(*args: Any, **kwargs: Any) -> dict[str, str]:
+        calls.append((args, kwargs))
+        return {"status": "success"}
+
+    monkeypatch.setattr(KeyboardController, "hotkey", sink)
+    monkeypatch.setattr(MouseController, "click_element", sink)
+    route = "/api/desktop/" + action
+    body = (
+        {"expected_hwnd": 23, "keys": ["ctrl", "a"]}
+        if action == "hotkey"
+        else {"hwnd": 23, "action": "uia_click", "element_name": "Test"}
+    )
+    pending = (await owner_client.post(route, json=body)).json()
+    assert pending["status"] == "awaiting_approval"
+    approval = pending["approval_id"]
+    assert (await owner_client.post(f"/api/trust/approvals/{approval}/approve")).status_code == 200
+    body["approval_id"] = approval
+    target["focus_id"] = "other"
+    assert (await owner_client.post(route, json=body)).status_code == 403
+    assert not calls
+    target["focus_id"] = "first"
+    assert (await owner_client.post(route, json=body)).json()["status"] == "success"
+    assert (await owner_client.post(route, json=body)).status_code == 403
+    assert len(calls) == 1

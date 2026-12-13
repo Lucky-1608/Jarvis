@@ -174,3 +174,25 @@ async def test_research_engine_accepts_web_search_dictionary_output(monkeypatch)
     assert len(web_sources) == 1
     assert web_sources[0]["url_or_ref"] == "https://example.com/source"
     assert web_sources[0]["excerpt"] == "A sourced fixture says 42 percent."
+
+
+async def test_filter_stale_chunks_and_scope_manifests(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    root.mkdir()
+    memory = FakeMemory()
+    index = UniversalKnowledgeIndex(memory, root=root, manifest_dir=tmp_path / "manifest")
+    notes = root / "notes.md"
+    notes.write_text("alpha private notes", encoding="utf8")
+    args = dict(user_id=1, organization_id=1, project_id="work")
+    await index.index_directory(**args)
+    assert (await index.search("alpha", **args))["count"] == 1
+    notes.write_text("beta updated notes", encoding="utf8")
+    assert (await index.search("alpha", **args))["count"] == 0
+    await index.index_directory(**args)
+    assert (await index.search("beta", **args))["count"] == 1
+    other = await index.index_directory(**{**args, "user_id": 2})
+    assert other["indexed_count"] == 1
+    notes.unlink()
+    assert (await index.search("beta", **args))["count"] == 0
+    await index.index_directory(**args)
+    assert (await index.search("alpha", **args))["count"] == 0

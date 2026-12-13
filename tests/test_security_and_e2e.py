@@ -350,3 +350,33 @@ async def test_e2e_api_endpoints_across_upgraded_subsystems(
     ):
         r = await owner_client.get(path)
         assert r.status_code == 200, f"GET {path} failed: {r.status_code} {r.text}"
+
+
+async def test_owner_memory_is_private_and_snapshot_forgets_deleted_entries(
+    owner_client: httpx.AsyncClient, e2e_env: E2EEnvironment
+) -> None:
+    brain, _ = e2e_env
+    foreign = await brain.memory.store(
+        "other account private", user_id=2, organization_id=1, project_id="project"
+    )
+    other_org = await brain.memory.store(
+        "prior tenant private", user_id=1, organization_id=2, project_id="project"
+    )
+    saved = await brain.memory.store(
+        "retained entry", user_id=1, organization_id=1, project_id="project"
+    )
+    deleted = await brain.memory.store(
+        "discarded entry", user_id=1, organization_id=1, project_id="project"
+    )
+    recent = (await owner_client.get("/api/memory/recent?project_id=project")).json()
+    assert {row["id"] for row in recent["results"]} == {*saved, *deleted}
+    for key in [*foreign, *other_org]:
+        assert (await owner_client.delete("/api/memory/" + key)).status_code == 403
+    snapshots = "/api/memory/snapshots"
+    snap = (await owner_client.post(snapshots, json={"project_id": "project"})).json()
+    assert snap["node_count"] == 2
+    assert (await owner_client.delete("/api/memory/" + deleted[0])).status_code == 200
+    restored = (await owner_client.post(f"{snapshots}/{snap['id']}/restore")).json()
+    assert restored["restored_count"] == 1
+    recent = (await owner_client.get("/api/memory/recent?project_id=project")).json()
+    assert [row["id"] for row in recent["results"]] == saved
