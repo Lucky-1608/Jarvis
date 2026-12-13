@@ -8,24 +8,32 @@ export default function LivingCoreCanvas({
   maxDpr,
   hidden,
   lowPowerMode,
+  compact = false,
+  onFpsSample,
 }: {
   scale: number;
   cameraZ: number;
   maxDpr: number;
   hidden: boolean;
   lowPowerMode: boolean;
+  compact?: boolean;
+  onFpsSample?: (fps: number) => void;
 }) {
   return (
     <Canvas
       dpr={[1, maxDpr]}
       frameloop={hidden ? 'never' : 'always'}
       camera={{ position: [0, 0, cameraZ], fov: 42 }}
-      gl={{ antialias: !lowPowerMode, powerPreference: lowPowerMode ? 'low-power' : 'high-performance' }}
+      gl={{
+        antialias: !lowPowerMode && !compact,
+        alpha: true,
+        powerPreference: lowPowerMode || compact ? 'low-power' : 'high-performance',
+      }}
     >
-      <JarvisCore3D scale={scale} />
-      {!lowPowerMode && (
+      <JarvisCore3D scale={scale} compact={compact} onFpsSample={onFpsSample} />
+      {!lowPowerMode && !compact && (
         <EffectComposer multisampling={0}>
-          <Bloom luminanceThreshold={0.28} luminanceSmoothing={0.85} intensity={0.85} mipmapBlur />
+          <Bloom luminanceThreshold={0.34} luminanceSmoothing={0.88} intensity={0.68} mipmapBlur />
         </EffectComposer>
       )}
     </Canvas>

@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Camera,
+  Command,
+  Crosshair,
   Eye,
   Keyboard,
+  MousePointer2,
   OctagonAlert,
   Pause,
   Play,
   RefreshCw,
   RotateCcw,
   ScrollText,
+  Server,
   Shield,
   Square,
 } from 'lucide-react';
@@ -23,12 +27,22 @@ import {
   TabBar,
   UnavailableState,
 } from '../components/ui/WorkspacePrimitives';
-import { apiFetch } from '../lib/api';
+import { apiFetch, getBaseUrl } from '../lib/api';
 
 interface DesktopStatus {
   native_engine_available: boolean;
+  platform?: string;
   emergency_stopped: boolean;
   global_paused: boolean;
+  cursor?: { x: number; y: number };
+  mouse_status?: {
+    action?: string;
+    x?: number | null;
+    y?: number | null;
+    target?: string;
+    clicks?: number;
+    status?: string;
+  };
   foreground_window: {
     hwnd?: number;
     pid?: number;
@@ -65,9 +79,10 @@ interface WinInfo {
 }
 
 export function DesktopControlPage() {
-  const [tab, setTab] = useState<'control' | 'screen' | 'logs'>(() =>
+  const [tab, setTab] = useState<'control' | 'pointer' | 'screen' | 'logs'>(() =>
     window.location.hash.includes('tab=screen') ? 'screen' : 'control'
   );
+  const [activeBackendUrl, setActiveBackendUrl] = useState<string>('');
   const [status, setStatus] = useState<DesktopStatus | null>(null);
   const [windows, setWindows] = useState<WinInfo[]>([]);
   const [uiaElements, setUiaElements] = useState<Array<Record<string, unknown>>>([]);
@@ -92,7 +107,18 @@ export function DesktopControlPage() {
   const [actionMsg, setActionMsg] = useState('');
   const [actionError, setActionError] = useState(false);
 
+  // Pointer, Drag-Select, UIA Click & Hotkey controls
+  const [ptrX, setPtrX] = useState('400');
+  const [ptrY, setPtrY] = useState('300');
+  const [ptrButton, setPtrButton] = useState<'left' | 'right' | 'middle'>('left');
+  const [dragEndX, setDragEndX] = useState('760');
+  const [dragEndY, setDragEndY] = useState('300');
+  const [uiaTargetName, setUiaTargetName] = useState('');
+  const [hotkeyInput, setHotkeyInput] = useState('ctrl, c');
+
   const refresh = useCallback(async () => {
+    const resolved = await getBaseUrl();
+    setActiveBackendUrl(resolved || window.location.origin);
     const [st, wins, execs] = await Promise.all([
       apiFetch<DesktopStatus>('/api/desktop/status'),
       apiFetch<{ windows: WinInfo[] }>('/api/desktop/windows'),
@@ -191,6 +217,71 @@ export function DesktopControlPage() {
     if (res.ok) setUiaElements(res.data.elements || []);
   };
 
+  const handleConnectLocalWindows = async () => {
+    try {
+      localStorage.setItem('JARVIS_BACKEND_URL', 'http://127.0.0.1:8000');
+    } catch {
+      // ignore storage failures
+    }
+    await getBaseUrl(true);
+    setActionError(false);
+    setActionMsg('Switched backend target to http://127.0.0.1:8000. Ensure `jarvis serve` is running locally on Windows.');
+    void refresh();
+  };
+
+  const handleMouseAction = async (payload: Record<string, unknown>) => {
+    setActionMsg('');
+    setActionError(false);
+    const res = await apiFetch<{ status?: string; approval_id?: string; action?: string }>(
+      '/api/desktop/mouse',
+      {
+        method: 'POST',
+        body: JSON.stringify({ ...payload, approval_id: approvalId || undefined }),
+      }
+    );
+    if (res.ok) {
+      if (res.data.status === 'awaiting_approval' && res.data.approval_id) {
+        setApprovalId(res.data.approval_id);
+        setActionMsg(`Approval required (${res.data.approval_id}) for pointer action.`);
+      } else {
+        setActionMsg(`Pointer action completed: ${res.data.action || String(payload.action)}`);
+      }
+    } else {
+      setActionError(true);
+      setActionMsg(res.detail);
+    }
+    void refresh();
+  };
+
+  const handleHotkey = async (keys: string[]) => {
+    setActionMsg('');
+    setActionError(false);
+    const res = await apiFetch<{ status?: string; approval_id?: string }>(
+      '/api/desktop/hotkey',
+      {
+        method: 'POST',
+        body: JSON.stringify({ keys, approval_id: approvalId || undefined }),
+      }
+    );
+    if (res.ok) {
+      if (res.data.status === 'awaiting_approval' && res.data.approval_id) {
+        setApprovalId(res.data.approval_id);
+        setActionMsg(`Approval required (${res.data.approval_id}) for hotkey ${keys.join('+')}.`);
+      } else {
+        setActionMsg(`Hotkey dispatched: ${keys.join(' + ')}`);
+      }
+    } else {
+      setActionError(true);
+      setActionMsg(res.detail);
+    }
+    void refresh();
+  };
+
+  const isRemoteHost = Boolean(
+    (status?.platform && status.platform !== 'win32') ||
+    (activeBackendUrl && !activeBackendUrl.includes('127.0.0.1') && !activeBackendUrl.includes('localhost'))
+  );
+
   const typingPct = Math.min(100, Math.max(0, status?.typing?.progress_pct || 0));
 
   return (
@@ -217,6 +308,7 @@ export function DesktopControlPage() {
         <TabBar
           tabs={[
             { id: 'control', label: 'Control Center' },
+            { id: 'pointer', label: 'Pointer, Select & Hotkeys' },
             { id: 'screen', label: 'Live Screen Viewer' },
             { id: 'logs', label: 'Execution Logs', count: desktopLogs.length },
           ]}
@@ -229,11 +321,29 @@ export function DesktopControlPage() {
         {loadError && <ErrorBanner message={loadError} onRetry={() => void refresh()} />}
 
         {status && !status.native_engine_available && (
-          <UnavailableState
-            capability="Native Win32 Desktop Engine"
-            reason="jarvis_desktop.dll is not loaded on this host. Keyboard injection, UIA inspection, and GDI capture require Windows with the compiled native DLL."
-            remediation="Build jarvis/automation/desktop/native/jarvis_desktop.cpp with MSVC on Windows."
-          />
+          <div className="space-y-2.5">
+            <UnavailableState
+              capability="Native Win32 Desktop Engine"
+              reason={
+                isRemoteHost
+                  ? `Connected to remote backend (${activeBackendUrl || 'cloud'}, OS: ${status.platform || 'linux'}). Native Win32 keyboard, mouse, selection, UIA, and GDI screen capture require a local Windows backend running jarvis_desktop.dll.`
+                  : 'jarvis_desktop.dll is not loaded on this host. Keyboard injection, mouse/drag control, UIA inspection, and GDI capture require Windows with the compiled native DLL.'
+              }
+              remediation={
+                isRemoteHost
+                  ? 'Start Jarvis locally on Windows with `jarvis serve` (port 8000) and click "Connect Local Windows Engine" below.'
+                  : 'Run jarvis/automation/desktop/native/build.bat with MSVC Build Tools on Windows, then restart `jarvis serve`.'
+              }
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <ActionButton variant="primary" size="sm" onClick={() => void handleConnectLocalWindows()}>
+                <Server size={13} /> Connect Local Windows Engine (127.0.0.1:8000)
+              </ActionButton>
+              <span className="text-[11px] font-mono text-[var(--j-muted)]">
+                Active backend: {activeBackendUrl || 'resolving...'} ({status.platform || 'unknown OS'})
+              </span>
+            </div>
+          </div>
         )}
 
         {tab === 'control' && (
@@ -277,6 +387,12 @@ export function DesktopControlPage() {
                     <StatusPill tone={status?.typing?.state === 'typing' ? 'info' : 'neutral'}>
                       {status?.typing?.state || 'idle'} · {profile}
                     </StatusPill>
+                  </div>
+                  <div className="flex justify-between items-center gap-2">
+                    <span className="text-[var(--j-slate)]">Cursor & Mouse</span>
+                    <span className="font-mono text-[11px] text-[var(--j-ice)] tabular-nums">
+                      ({status?.cursor?.x ?? 0}, {status?.cursor?.y ?? 0}) · {status?.mouse_status?.action || 'idle'}
+                    </span>
                   </div>
                   <div className="space-y-1 pt-1">
                     <div className="flex justify-between font-mono text-[11px] tabular-nums">
@@ -547,6 +663,255 @@ export function DesktopControlPage() {
                     >
                       Stream & type
                     </ActionButton>
+                  </div>
+                </div>
+
+                {actionMsg && (
+                  <div
+                    role="status"
+                    className={`px-3.5 py-2.5 rounded-lg border text-xs font-mono ${
+                      actionError
+                        ? 'bg-[var(--j-danger)]/10 border-[var(--j-danger)]/35 text-[var(--j-danger)]'
+                        : 'bg-[var(--j-rail)] border-[var(--j-border-strong)] text-[var(--j-cyan)]'
+                    }`}
+                  >
+                    {actionMsg}
+                  </div>
+                )}
+              </div>
+            </SurfacePanel>
+          </div>
+        )}
+
+        {tab === 'pointer' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <SurfacePanel
+              className="lg:col-span-6"
+              title="Native C++ Cursor, Click & Drag-Select"
+              subtitle="Smooth ease-in-out Win32 SendInput pointer choreography across monitors"
+              action={<MousePointer2 size={15} className="text-[var(--j-cyan)]" />}
+            >
+              <div className="space-y-4">
+                <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs">
+                  <span className="text-[var(--j-slate)]">Live Cursor Position</span>
+                  <span className="font-mono text-[var(--j-cyan)] tabular-nums">
+                    X: {status?.cursor?.x ?? 0} · Y: {status?.cursor?.y ?? 0}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label htmlFor="ptr-x" className="text-[11px] text-[var(--j-slate)]">Target / Start X</label>
+                    <input
+                      id="ptr-x"
+                      type="number"
+                      value={ptrX}
+                      onChange={(e) => setPtrX(e.target.value)}
+                      className="w-full mt-1 px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono text-[var(--j-ice)]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="ptr-y" className="text-[11px] text-[var(--j-slate)]">Target / Start Y</label>
+                    <input
+                      id="ptr-y"
+                      type="number"
+                      value={ptrY}
+                      onChange={(e) => setPtrY(e.target.value)}
+                      className="w-full mt-1 px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono text-[var(--j-ice)]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="ptr-btn" className="text-[11px] text-[var(--j-slate)]">Button</label>
+                    <select
+                      id="ptr-btn"
+                      value={ptrButton}
+                      onChange={(e) => setPtrButton(e.target.value as 'left' | 'right' | 'middle')}
+                      className="w-full mt-1 px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs text-[var(--j-ice)]"
+                    >
+                      <option value="left">Left</option>
+                      <option value="right">Right</option>
+                      <option value="middle">Middle</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <ActionButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void handleMouseAction({ action: 'smooth_move', x: Number(ptrX), y: Number(ptrY), duration: 0.25 })}
+                  >
+                    <Crosshair size={12} /> Smooth Move
+                  </ActionButton>
+                  <ActionButton
+                    variant="primary"
+                    size="sm"
+                    onClick={() => void handleMouseAction({ action: 'click', x: Number(ptrX), y: Number(ptrY), button: ptrButton, clicks: 1 })}
+                  >
+                    Click
+                  </ActionButton>
+                  <ActionButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void handleMouseAction({ action: 'click', x: Number(ptrX), y: Number(ptrY), button: ptrButton, clicks: 2 })}
+                  >
+                    Double-Click
+                  </ActionButton>
+                  <ActionButton
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void handleMouseAction({ action: 'scroll', clicks: 5 })}
+                  >
+                    Scroll Up
+                  </ActionButton>
+                  <ActionButton
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void handleMouseAction({ action: 'scroll', clicks: -5 })}
+                  >
+                    Scroll Down
+                  </ActionButton>
+                </div>
+
+                <div className="pt-3 border-t border-[var(--j-border)] space-y-2.5">
+                  <div className="text-xs text-[var(--j-slate)]">Drag & Select Region</div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label htmlFor="drag-end-x" className="text-[11px] text-[var(--j-slate)]">End X</label>
+                      <input
+                        id="drag-end-x"
+                        type="number"
+                        value={dragEndX}
+                        onChange={(e) => setDragEndX(e.target.value)}
+                        className="w-full mt-1 px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono text-[var(--j-ice)]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="drag-end-y" className="text-[11px] text-[var(--j-slate)]">End Y</label>
+                      <input
+                        id="drag-end-y"
+                        type="number"
+                        value={dragEndY}
+                        onChange={(e) => setDragEndY(e.target.value)}
+                        className="w-full mt-1 px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono text-[var(--j-ice)]"
+                      />
+                    </div>
+                  </div>
+                  <ActionButton
+                    variant="success"
+                    size="sm"
+                    onClick={() =>
+                      void handleMouseAction({
+                        action: 'drag_select',
+                        start_x: Number(ptrX),
+                        start_y: Number(ptrY),
+                        end_x: Number(dragEndX),
+                        end_y: Number(dragEndY),
+                        button: ptrButton,
+                        duration: 0.3,
+                      })
+                    }
+                  >
+                    Drag-Select ({ptrX},{ptrY}) → ({dragEndX},{dragEndY})
+                  </ActionButton>
+                </div>
+              </div>
+            </SurfacePanel>
+
+            <SurfacePanel
+              className="lg:col-span-6"
+              title="UIA Semantic Click & Hotkey Chords"
+              subtitle="Click controls by accessibility name or trigger Win32 key combinations"
+              action={<Command size={15} className="text-[var(--j-cyan)]" />}
+            >
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <label htmlFor="uia-target" className="text-xs text-[var(--j-slate)]">
+                    Click UI Automation element by Name or AutomationId
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      id="uia-target"
+                      value={uiaTargetName}
+                      onChange={(e) => setUiaTargetName(e.target.value)}
+                      placeholder="e.g. Save, File, Send, Search..."
+                      className="flex-1 px-3 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs text-[var(--j-ice)]"
+                    />
+                    <ActionButton
+                      variant="primary"
+                      size="sm"
+                      disabled={!uiaTargetName.trim()}
+                      onClick={() =>
+                        void handleMouseAction({
+                          action: 'uia_click',
+                          element_name: uiaTargetName.trim(),
+                          button: ptrButton,
+                          clicks: 1,
+                        })
+                      }
+                    >
+                      Click Element
+                    </ActionButton>
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-[var(--j-border)] space-y-2.5">
+                  <div className="text-xs text-[var(--j-slate)]">Quick Win32 Hotkey Chords</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { label: 'Select All (Ctrl+A)', keys: ['ctrl', 'a'] },
+                      { label: 'Copy (Ctrl+C)', keys: ['ctrl', 'c'] },
+                      { label: 'Paste (Ctrl+V)', keys: ['ctrl', 'v'] },
+                      { label: 'Undo (Ctrl+Z)', keys: ['ctrl', 'z'] },
+                      { label: 'Save (Ctrl+S)', keys: ['ctrl', 's'] },
+                      { label: 'Switch App (Alt+Tab)', keys: ['alt', 'tab'] },
+                    ].map((hk) => (
+                      <ActionButton
+                        key={hk.label}
+                        variant="secondary"
+                        size="xs"
+                        onClick={() => void handleHotkey(hk.keys)}
+                      >
+                        {hk.label}
+                      </ActionButton>
+                    ))}
+                  </div>
+                  <div className="flex gap-2 pt-1">
+                    <input
+                      value={hotkeyInput}
+                      onChange={(e) => setHotkeyInput(e.target.value)}
+                      placeholder="Comma-separated keys: ctrl, shift, p"
+                      aria-label="Custom hotkey chord"
+                      className="flex-1 px-3 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono text-[var(--j-ice)]"
+                    />
+                    <ActionButton
+                      variant="primary"
+                      size="sm"
+                      disabled={!hotkeyInput.trim()}
+                      onClick={() =>
+                        void handleHotkey(
+                          hotkeyInput
+                            .split(',')
+                            .map((k) => k.trim())
+                            .filter(Boolean)
+                        )
+                      }
+                    >
+                      Send Hotkey
+                    </ActionButton>
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-lg bg-[var(--j-rail)] border border-[var(--j-border)] text-[11px] text-[var(--j-slate)] space-y-1">
+                  <div className="font-medium text-[var(--j-ice)]">Agent Autonomous Laptop Control Tools</div>
+                  <p>
+                    Registered in PolicyEngine for autonomous agents when you ask Jarvis to type, move the cursor,
+                    select text, click UI buttons, or monitor your screen:
+                  </p>
+                  <div className="font-mono text-[10px] text-[var(--j-cyan)] leading-relaxed">
+                    desktop_keyboard_type · desktop_mouse_move · desktop_mouse_click · desktop_mouse_drag ·
+                    desktop_get_cursor · desktop_scroll · desktop_keyboard_hotkey · desktop_uia_inspect ·
+                    desktop_uia_click · desktop_read_clipboard · desktop_window_manager · desktop_screen_capture
                   </div>
                 </div>
 

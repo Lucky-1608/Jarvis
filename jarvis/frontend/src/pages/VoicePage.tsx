@@ -269,7 +269,7 @@ export function VoicePage() {
               </div>
 
               <div className="w-56 h-52">
-                <LivingCoreViewport scale={0.98} cameraZ={4.6} showBadge={false} />
+                <LivingCoreViewport mode="voice" scale={1.04} cameraZ={4.5} showBadge={false} />
               </div>
 
               <div className="flex items-center gap-2.5">
@@ -392,7 +392,13 @@ export function VoicePage() {
                 >
                   <Download size={12} /> Copy
                 </ActionButton>
-                <ActionButton size="xs" variant="ghost" onClick={() => setTranscripts([])}>
+                <ActionButton
+                  size="xs"
+                  variant="ghost"
+                  aria-label="Clear voice transcript"
+                  title="Clear voice transcript"
+                  onClick={() => setTranscripts([])}
+                >
                   <Trash2 size={12} />
                 </ActionButton>
               </div>

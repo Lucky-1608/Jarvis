@@ -416,7 +416,13 @@ export function MemoryPage() {
               title="Scoped Hybrid Memory Explorer"
               subtitle="Semantic + keyword retrieval with provenance, inline editing, and deletion"
               action={
-                <ActionButton size="xs" variant="ghost" onClick={() => void loadAll()}>
+                <ActionButton
+                  size="xs"
+                  variant="ghost"
+                  aria-label="Refresh memory entries"
+                  title="Refresh memory entries"
+                  onClick={() => void loadAll()}
+                >
                   <RefreshCw size={12} />
                 </ActionButton>
               }

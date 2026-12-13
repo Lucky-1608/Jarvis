@@ -38,6 +38,7 @@ import {
 import { api, apiFetch, clearAuthSession, getCurrentUser } from '../../lib/api';
 import { useJarvisStore } from '../../store/jarvisStore';
 import { AI_CORE_STATE_SPECS } from '../core/coreStates';
+import { LivingCoreViewport } from '../core/LivingCoreViewport';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { ActionButton, OfflineBanner, StatusPill } from '../ui/WorkspacePrimitives';
 
@@ -237,6 +238,15 @@ export function AppShell({
   useEffect(() => {
     connectWebSocket();
     void refreshApprovals();
+    void apiFetch('/api/health').then((res) => {
+      if (!res.ok) setBackendConnected(false);
+    });
+    const onOffline = () => setBackendConnected(false);
+    const onOnline = () => {
+      void apiFetch('/api/health').then((res) => setBackendConnected(res.ok));
+    };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
     void apiFetch<{ notifications?: Array<{ id: string | number; title: string; content: string; status?: string }> }>(
       '/api/personal/notifications'
     ).then((res) => {
@@ -244,7 +254,11 @@ export function AppShell({
         setServerNotifications(res.data.notifications);
       }
     });
-  }, [connectWebSocket, refreshApprovals, setServerNotifications]);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [connectWebSocket, refreshApprovals, setBackendConnected, setServerNotifications]);
 
   // Close popovers on outside click
   useEffect(() => {
@@ -952,6 +966,13 @@ export function AppShell({
               </div>
 
               <div className="flex-1 overflow-y-auto p-3.5 space-y-4 text-xs">
+                {/* Compact Workspace AI Core Mode (avoid duplicate WebGL canvas on Home/Voice) */}
+                {location !== '/' && location !== '/voice' && (
+                  <div className="h-28 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] overflow-hidden">
+                    <LivingCoreViewport mode="compact" showBadge={false} />
+                  </div>
+                )}
+
                 {/* Core Status */}
                 <div className="rounded-lg bg-[var(--j-surface)] border border-[var(--j-border)] p-3 space-y-2">
                   <div className="flex justify-between items-center">

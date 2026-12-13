@@ -119,6 +119,7 @@ export function useVoiceRecorder(
     }
     setAudioLevel(0);
     useJarvisStore.getState().setAudioAmplitude(0);
+    useJarvisStore.getState().setAudioFrequencies({ bass: 0, mid: 0, high: 0 });
 
     if (recognitionRef.current) {
       const rec = recognitionRef.current;
@@ -472,10 +473,20 @@ export function useVoiceRecorder(
 
           analyser.getByteFrequencyData(freqData);
           let freqSum = 0;
+          const third = Math.max(1, Math.floor(freqData.length / 3));
+          let bassSum = 0;
+          let midSum = 0;
+          let highSum = 0;
           for (let i = 0; i < freqData.length; i++) {
             freqSum += freqData[i];
+            if (i < third) bassSum += freqData[i];
+            else if (i < third * 2) midSum += freqData[i];
+            else highSum += freqData[i];
           }
           const freqNorm = Math.min(1, freqSum / freqData.length / 128);
+          const bassNorm = Math.min(1, bassSum / (third * 255));
+          const midNorm = Math.min(1, midSum / (third * 255));
+          const highNorm = Math.min(1, highSum / (Math.max(1, freqData.length - third * 2) * 255));
 
           analyser.getByteTimeDomainData(timeData);
           let sumSquares = 0;
@@ -488,6 +499,7 @@ export function useVoiceRecorder(
 
           setAudioLevel(visualLevel);
           useJarvisStore.getState().setAudioAmplitude(visualLevel);
+          useJarvisStore.getState().setAudioFrequencies({ bass: bassNorm, mid: midNorm, high: highNorm });
 
           const threshold = optionsRef.current.silenceThreshold ?? 0.018;
 

@@ -100,7 +100,7 @@ export function Home() {
       title="Command Center"
       subtitle="Unified multi-agent operating surface"
       actions={
-        <div className="hidden sm:flex items-center gap-1.5">
+        <div className="hidden xl:flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => setLowPowerMode(!lowPowerMode)}
@@ -134,7 +134,7 @@ export function Home() {
             </div>
 
             <div className="w-full h-[250px] my-1">
-              <LivingCoreViewport scale={1.06} cameraZ={4.6} />
+              <LivingCoreViewport mode="command" scale={1.06} cameraZ={4.6} showFps />
             </div>
 
             <div className="w-full flex items-center justify-center gap-2 z-10 pt-2 border-t border-[var(--j-border)]/70">
