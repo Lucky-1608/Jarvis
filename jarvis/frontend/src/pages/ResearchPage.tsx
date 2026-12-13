@@ -27,6 +27,7 @@ export function ResearchPage() {
   const [query, setQuery] = useState('');
   const [docTitle, setDocTitle] = useState('');
   const [docContent, setDocContent] = useState('');
+  const [synthesize, setSynthesize] = useState(false);
   const [useWeb, setUseWeb] = useState(false);
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState<any>(null);
@@ -69,6 +70,7 @@ export function ResearchPage() {
         query: query.trim(),
         documents,
         enable_web: useWeb,
+        enable_synthesis: synthesize,
       });
       if (res.ok) {
         setReport(res.data);
@@ -175,7 +177,11 @@ export function ResearchPage() {
                     />
                     <label className="flex items-center gap-2 text-xs text-[var(--j-slate)] px-2 cursor-pointer">
                       <input type="checkbox" checked={useWeb} onChange={(e) => setUseWeb(e.target.checked)} />
-                      Include live web search (SSRF-guarded)
+                      Include live web search
+                    </label>
+                    <label className="flex items-center gap-2 text-xs">
+                      <input type="checkbox" checked={synthesize} onChange={(e) => setSynthesize(e.target.checked)} />
+                      Send excerpts to the configured model for a summary
                     </label>
                   </div>
                   <textarea

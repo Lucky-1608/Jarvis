@@ -7,7 +7,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from jarvis.research.engine import ResearchEngine
-from jarvis.server.auth import AuthPrincipal, get_current_principal
+from jarvis.server.auth import AuthPrincipal, get_current_principal, workspace_owner
 from jarvis.server.dependencies import get_brain
 
 router = APIRouter(prefix="/research", tags=["Research Lab"])
@@ -23,6 +23,9 @@ class ResearchQueryRequest(BaseModel):
     query: str = Field(..., min_length=3, max_length=2000)
     documents: list[DocumentInput] = Field(default_factory=list)
     enable_web: bool = Field(default=True)
+    enable_synthesis: bool = False
+    project_id: str | None = Field(default=None, min_length=1, max_length=80)
+    include_graph: bool = False
     follow_up_session_id: str | None = None
 
 
@@ -40,10 +43,22 @@ async def run_research(
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     engine = _get_engine()
+    graph = None
+    if body.include_graph:
+        await workspace_owner(principal)
+        registry = getattr(get_brain(), "_graph_registry", None)
+        if not body.project_id or not registry or not (graph := registry.get_graph(body.project_id)):
+            raise HTTPException(404, "Graph project not found")
+    if body.follow_up_session_id and not await engine.get_session(
+        body.follow_up_session_id, user_id=principal.user_id, organization_id=principal.organization_id,
+    ):
+        raise HTTPException(404, "Research session not found")
     return await engine.deep_research(
         body.query,
         documents=[d.model_dump() for d in body.documents],
         enable_web=body.enable_web,
+        enable_synthesis=body.enable_synthesis,
+        project_id=body.project_id, graph=graph,
         user_id=principal.user_id,
         organization_id=principal.organization_id,
         follow_up_session_id=body.follow_up_session_id,
@@ -56,7 +71,7 @@ async def list_research_sessions(
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     engine = _get_engine()
-    sessions = await engine.list_sessions(user_id=principal.user_id, is_admin=principal.is_admin, limit=limit)
+    sessions = await engine.list_sessions(user_id=principal.user_id, organization_id=principal.organization_id, limit=limit)
     return {"count": len(sessions), "sessions": sessions}
 
 
@@ -66,7 +81,9 @@ async def get_research_session(
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     engine = _get_engine()
-    data = await engine.get_session(session_id)
+    data = await engine.get_session(
+        session_id, user_id=principal.user_id, organization_id=principal.organization_id,
+    )
     if data is None:
         raise HTTPException(status_code=404, detail="Research session not found")
     return data
@@ -78,7 +95,9 @@ async def export_research_markdown(
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     engine = _get_engine()
-    data = await engine.get_session(session_id)
+    data = await engine.get_session(
+        session_id, user_id=principal.user_id, organization_id=principal.organization_id,
+    )
     if data is None:
         raise HTTPException(status_code=404, detail="Research session not found")
     return PlainTextResponse(data["report_markdown"], media_type="text/markdown")
@@ -109,7 +128,7 @@ async def list_bookmarks(
         category="semantic",
         user_id=principal.user_id,
         organization_id=principal.organization_id,
-        is_admin=principal.is_admin,
+        strict_scope=True,
     )
     bookmarks = [
         {
@@ -156,7 +175,8 @@ async def universal_personal_search(
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     """Search authorized personal memory, past research sessions, and workspace code."""
-    from jarvis.config.settings import PROJECT_ROOT
+    from jarvis.config.settings import get_settings
+    from jarvis.security.files import allowed_file_path
     from jarvis.engineering.coding_engine import CodingEngine
 
     engine = _get_engine()
@@ -172,11 +192,19 @@ async def universal_personal_search(
         )
         mem_hits = [{"id": r.entry.id, "content": r.entry.content[:300], "score": r.score, "category": r.entry.category} for r in res]
 
-    sessions = await engine.list_sessions(user_id=principal.user_id, is_admin=principal.is_admin, limit=30)
+    sessions = await engine.list_sessions(user_id=principal.user_id, organization_id=principal.organization_id, limit=30)
     q_low = body.query.lower()
     session_hits = [s for s in sessions if q_low in str(s.get("query", "")).lower()][:8]
 
-    code_hits = CodingEngine(PROJECT_ROOT).search_code_evidence(body.query, max_hits=10)
+    code_hits = []
+    if (
+        principal.user_id == 1 and principal.is_admin and not principal.device_id
+        and get_settings().server.deployment_profile != "public_demo" and not body.project_id
+    ):
+        code_hits = CodingEngine(allowed_file_path(".")).search_code_evidence(body.query, max_hits=10)
+    if body.project_id:
+        # Historical research sessions have no project column.
+        session_hits = []
     return {
         "query": body.query,
         "memories": mem_hits,

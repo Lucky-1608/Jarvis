@@ -169,6 +169,9 @@ class ResearchEngine:
         user_id: int | None = None,
         organization_id: int | None = None,
         follow_up_session_id: str | None = None,
+        graph: Any | None = None,
+        project_id: str | None = None,
+        enable_synthesis: bool = True,
     ) -> dict[str, Any]:
         """Run multi-source deep research and persist session + sources + cited Markdown report."""
         subquestions = self.decompose_question(topic)
@@ -199,6 +202,8 @@ class ResearchEngine:
                 topic,
                 limit=5,
                 min_relevance=0.15,
+                strict_scope=True,
+                project_id=project_id,
                 user_id=user_id,
                 organization_id=organization_id,
             )
@@ -216,27 +221,17 @@ class ResearchEngine:
         except Exception as exc:
             logger.debug("research.memory_retrieval_skipped", error=str(exc))
 
-        # 3. Source type C: Knowledge Graph (GraphifyRegistry)
-        try:
-            from jarvis.memory.graphify_registry import GraphifyRegistry
-
-            reg = GraphifyRegistry()
-            for proj in reg.list_projects()[:3]:
-                gm = reg.get_project(proj)
-                if gm and gm.is_loaded:
-                    for ent in gm.search_entities(topic, limit=3):
-                        raw_sources.append(
-                            RetrievedEvidence(
-                                source_id="",
-                                source_type="knowledge_graph",
-                                title=f"KG:{proj}/{ent.get('label', 'entity')}",
-                                url_or_ref=f"graphify://{proj}/{ent.get('id', '')}",
-                                excerpt=str(ent)[:600],
-                                relevance_score=float(ent.get("score", 50)) / 100.0,
-                            )
-                        )
-        except Exception as exc:
-            logger.debug("research.graph_retrieval_skipped", error=str(exc))
+        # Graph access is opt-in and requires a project authorized by the caller.
+        if graph is not None and project_id and graph.is_available():
+            for ent in graph.search_entities(topic, limit=3):
+                raw_sources.append(RetrievedEvidence(
+                    source_id="",
+                    source_type="knowledge_graph",
+                    title=f"KG:{project_id}/{ent['label']}",
+                    url_or_ref=f"graphify://{project_id}/{ent['id']}",
+                    excerpt=str(ent)[:600],
+                    relevance_score=float(ent["score"]) / 100.0,
+                ))
 
         # 4. Source type D: Live Web Search (SSRF-guarded)
         if enable_web:
@@ -281,7 +276,9 @@ class ResearchEngine:
 
         contradictions = self.detect_contradictions(ranked)
         claims = self._build_grounded_claims(topic, ranked)
-        report_md = await self._render_report(topic, subquestions, ranked, claims, contradictions)
+        report_md = await self._render_report(
+            topic, subquestions, ranked, claims, contradictions, enable_synthesis=enable_synthesis,
+        )
 
         session_id = f"res_{secrets.token_hex(6)}"
         source_types = sorted({s.source_type for s in ranked})
@@ -362,10 +359,11 @@ class ResearchEngine:
         sources: list[RetrievedEvidence],
         claims: list[dict[str, Any]],
         contradictions: list[dict[str, Any]],
+        *, enable_synthesis: bool = True,
     ) -> str:
         # Optional LLM executive synthesis strictly constrained to provided [S1..Sn] IDs
         synthesis = ""
-        if self._router and sources:
+        if enable_synthesis and self._router and sources:
             try:
                 src_block = "\n".join(
                     f"[{s.source_id}] ({s.source_type}) {s.title} ({s.url_or_ref}): {s.excerpt[:350]}"
@@ -387,9 +385,18 @@ class ResearchEngine:
                     max_tokens=600,
                     capability="reasoning",
                 )
-                synthesis = (resp.content or "").strip()
-            except Exception:
-                synthesis = ""
+                known = {s.source_id for s in sources[:8]}
+                candidate = (resp.content or "").strip()
+                # Discard the entire optional synthesis if any line lacks a resolvable
+                # source. Keep the extractive claims and retrieved excerpts intact.
+                citations = [
+                    re.findall(r"\[([^\]]+)\]", line)
+                    for line in candidate.splitlines() if line.strip()
+                ]
+                if citations and all(ids and set(ids) <= known for ids in citations):
+                    synthesis = candidate
+            except Exception as exc:
+                logger.warning("research.synthesis_unavailable", error_type=type(exc).__name__)
 
         lines = [f"# Research Report: {topic}", ""]
         lines.append("## Sub-Questions")
@@ -430,6 +437,7 @@ class ResearchEngine:
         *,
         user_id: int | None = None,
         is_admin: bool = False,
+        organization_id: int | None = None,
         limit: int = 30,
     ) -> list[dict[str, Any]]:
         async with db_core.AsyncSessionLocal() as db:
@@ -438,8 +446,10 @@ class ResearchEngine:
                 .order_by(desc(ResearchSession.created_at))
                 .limit(min(100, limit))
             )
-            if not is_admin and user_id is not None:
-                stmt = stmt.where(ResearchSession.user_id == user_id)
+            stmt = stmt.where(
+                ResearchSession.user_id == user_id,
+                ResearchSession.organization_id == organization_id,
+            )
             res = await db.execute(stmt)
             rows = res.scalars().all()
             return [
@@ -455,10 +465,12 @@ class ResearchEngine:
                 for r in rows
             ]
 
-    async def get_session(self, session_id: str) -> dict[str, Any] | None:
+    async def get_session(
+        self, session_id: str, *, user_id: int | None = None, organization_id: int | None = None,
+    ) -> dict[str, Any] | None:
         async with db_core.AsyncSessionLocal() as db:
             rec = await db.get(ResearchSession, session_id)
-            if rec is None:
+            if rec is None or rec.user_id != user_id or rec.organization_id != organization_id:
                 return None
             src_res = await db.execute(
                 select(ResearchSource).where(ResearchSource.session_id == session_id)
