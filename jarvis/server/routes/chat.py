@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSo
 from pydantic import BaseModel, Field
 
 from jarvis.providers.base import ContextWindowError
-from jarvis.server.auth import AuthPrincipal, authenticate_websocket, get_current_principal
+from jarvis.server.auth import AuthPrincipal, authenticate_websocket, credential_active, get_current_principal
 from jarvis.server.dependencies import get_brain
 from jarvis.server.routes.reminders import reminder_chat_reply
 
@@ -129,6 +129,9 @@ async def chat_stream(ws: WebSocket):
     try:
         while True:
             data = await ws.receive_text()
+            if not await credential_active(ws.state.principal, ws.url.path):
+                await ws.close(code=1008, reason="Session revoked")
+                return
             payload = json.loads(data)
             message = payload.get("message", "")
 
@@ -139,6 +142,9 @@ async def chat_stream(ws: WebSocket):
                 message, principal=ws.state.principal, channel="web",
                 deterministic_reply=lambda: reminder_chat_reply(ws, message),
             ):
+                if not await credential_active(ws.state.principal, ws.url.path):
+                    await ws.close(code=1008, reason="Session revoked")
+                    return
                 response = {
                     "chunk": chunk.content,
                     "done": chunk.done,

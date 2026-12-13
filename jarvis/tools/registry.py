@@ -8,6 +8,8 @@ health checks, tool allowlists, and redacted execution record persistence.
 from __future__ import annotations
 
 import secrets
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import structlog
@@ -24,15 +26,28 @@ class ToolRegistry:
     def __init__(self) -> None:
         self._tools: dict[str, Tool] = {}
         self._disabled: set[str] = set()
+        self._loading_plugin: str | None = None
+
+    @contextmanager
+    def plugin_setup(self, plugin_id: str) -> Iterator[None]:
+        """Attribute registrations during synchronous package startup."""
+        previous = self._loading_plugin
+        self._loading_plugin = plugin_id
+        try:
+            yield
+        finally:
+            self._loading_plugin = previous
 
     def register(self, tool: Tool, *, allow_override: bool = True) -> None:
         """Register a tool instance with collision visibility."""
         name = tool.metadata.name
         if name in self._tools:
-            if not allow_override:
+            if not allow_override or self._loading_plugin:
                 logger.info("tool_registry.skip_duplicate", name=name)
                 return
             logger.warning("tool_registry.override", name=name, source=tool.metadata.source)
+        if self._loading_plugin:
+            tool.plugin_id = self._loading_plugin
         self._tools[name] = tool
         logger.info(
             "tool_registry.registered",
@@ -57,39 +72,46 @@ class ToolRegistry:
         self._disabled.discard(name)
 
     def is_disabled(self, name: str) -> bool:
-        return name in self._disabled
+        if name in self._disabled:
+            return True
+        tool = self._tools.get(name)
+        if tool and tool.plugin_id:
+            from jarvis.plugins.sdk import plugin_sdk
+
+            return not plugin_sdk.is_enabled(tool.plugin_id)
+        return False
 
     def get(self, name: str) -> Tool | None:
-        if name in self._disabled:
+        if self.is_disabled(name):
             return None
         return self._tools.get(name)
 
     def get_by_category(self, category: ToolCategory) -> list[Tool]:
         return [
             t for name, t in self._tools.items()
-            if name not in self._disabled and t.metadata.category == category
+            if not self.is_disabled(name) and t.metadata.category == category
         ]
 
     def get_by_risk(self, risk_level: RiskLevel) -> list[Tool]:
         return [
             t for name, t in self._tools.items()
-            if name not in self._disabled and t.risk_level == risk_level
+            if not self.is_disabled(name) and t.risk_level == risk_level
         ]
 
     def list_all(self, *, include_disabled: bool = False) -> list[ToolMetadata]:
         return [
             t.metadata
             for name, t in self._tools.items()
-            if include_disabled or name not in self._disabled
+            if include_disabled or not self.is_disabled(name)
         ]
 
     def list_names(self) -> list[str]:
-        return [name for name in self._tools if name not in self._disabled]
+        return [name for name in self._tools if not self.is_disabled(name)]
 
     def get_compact_catalog(self) -> str:
         groups: dict[str, list[str]] = {}
         for name, tool in self._tools.items():
-            if name in self._disabled:
+            if self.is_disabled(name):
                 continue
             cat = tool.metadata.category.value.upper()
             desc = tool.metadata.description
@@ -111,7 +133,7 @@ class ToolRegistry:
         category: ToolCategory | None = None,
         allowlist: set[str] | None = None,
     ) -> list[dict[str, Any]]:
-        tools = [t for name, t in self._tools.items() if name not in self._disabled]
+        tools = [t for name, t in self._tools.items() if not self.is_disabled(name)]
         if category:
             tools = [t for t in tools if t.metadata.category == category]
         if allowlist is not None:
@@ -121,7 +143,7 @@ class ToolRegistry:
     async def health_check_all(self) -> dict[str, dict[str, Any]]:
         report: dict[str, dict[str, Any]] = {}
         for name, tool in self._tools.items():
-            if name in self._disabled:
+            if self.is_disabled(name):
                 report[name] = {"tool": name, "healthy": False, "disabled": True}
                 continue
             try:
@@ -181,10 +203,10 @@ class ToolRegistry:
 
     @property
     def count(self) -> int:
-        return len([n for n in self._tools if n not in self._disabled])
+        return len([n for n in self._tools if not self.is_disabled(n)])
 
     def __contains__(self, name: str) -> bool:
-        return name in self._tools and name not in self._disabled
+        return name in self._tools and not self.is_disabled(name)
 
     def __repr__(self) -> str:
         return f"ToolRegistry({self.count} tools)"

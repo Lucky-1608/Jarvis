@@ -168,10 +168,12 @@ class JarvisBrain:
 
         # 3. Tools
         self._tools = ToolRegistry()
-        self._tools.register_many(get_system_tools())
+        # Prefer packaged implementations while retaining fallbacks for absent packages.
+        fallback_names = {"read_file", "write_file", "youtube_search"}
+        candidates = [*get_system_tools(), *get_social_tools()]
+        self._tools.register_many([t for t in candidates if t.name not in fallback_names])
         self._tools.register_many(get_mobile_tools())
         self._tools.register_many(get_web_tools())
-        self._tools.register_many(get_social_tools())
         self._tools.register_many(get_obsidian_tools())
         self._tools.register_many(get_vision_tools())
         self._tools.register_many(get_browser_tools())
@@ -201,6 +203,9 @@ class JarvisBrain:
         from jarvis.plugins.manager import PluginManager
         self._plugin_manager = PluginManager(self._tools, self._bus)
         self._plugin_manager.load_all()
+        self._tools.register_many(
+            [t for t in candidates if t.name in fallback_names], allow_override=False
+        )
 
         # 3.6 Learned Tools
         self._load_learned_tools()

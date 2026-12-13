@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import json
+import os
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -28,7 +29,9 @@ logger = structlog.get_logger(__name__)
 
 SDK_VERSION = "1.0.0"
 HOST_VERSION = "1.0.0"
-_STATE_FILE = Path(PROJECT_ROOT) / "data" / "plugins_state.json"
+_STATE_FILE = Path(
+    os.getenv("JARVIS_PLUGIN_STATE_FILE") or Path(PROJECT_ROOT) / "data" / "plugins_state.json"
+)
 
 # Capabilities a plugin may declare. Unknown declarations are rejected so the
 # catalog cannot promise functionality the host does not understand.
@@ -271,14 +274,13 @@ class PluginSDKRegistry:
                 pass
 
     def _save_state(self) -> None:
-        try:
-            _STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-            _STATE_FILE.write_text(
-                json.dumps({"disabled_plugins": sorted(self._disabled)}, indent=2),
-                encoding="utf-8",
-            )
-        except Exception:
-            pass
+        _STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        temp = _STATE_FILE.with_suffix(".json.tmp")
+        temp.write_text(
+            json.dumps({"disabled_plugins": sorted(self._disabled)}, indent=2),
+            encoding="utf-8",
+        )
+        temp.replace(_STATE_FILE)
 
     def register_manifest(self, manifest: PluginManifest) -> None:
         issues = manifest.validate()
@@ -290,15 +292,24 @@ class PluginSDKRegistry:
     def list_plugins(self) -> list[dict[str, Any]]:
         return [m.to_dict() for m in self._manifests.values()]
 
+    def is_enabled(self, plugin_id: str) -> bool:
+        manifest = self._manifests.get(plugin_id)
+        return bool(manifest and manifest.enabled and plugin_id not in self._disabled)
+
     def set_enabled(self, plugin_id: str, enabled: bool) -> dict[str, Any]:
         if plugin_id not in self._manifests:
             raise KeyError(f"Plugin '{plugin_id}' not found")
+        previous = self._disabled.copy()
         if enabled:
             self._disabled.discard(plugin_id)
         else:
             self._disabled.add(plugin_id)
+        try:
+            self._save_state()
+        except OSError:
+            self._disabled = previous
+            raise
         self._manifests[plugin_id].enabled = enabled
-        self._save_state()
         return self._manifests[plugin_id].to_dict()
 
     def record_execution(self, plugin_id: str, action: str, status: str, detail: str = "") -> None:
@@ -467,7 +478,7 @@ class PluginSDKRegistry:
         if not manifest.enabled:
             return False, f"Plugin '{plugin_id}' is disabled"
         missing = self.missing_permissions(plugin_id, granted)
-        if missing:
+        if missing and "*" not in granted:
             return False, f"Plugin '{plugin_id}' lacks permissions: {', '.join(missing)}"
         return True, ""
 

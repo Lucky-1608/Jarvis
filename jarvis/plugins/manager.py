@@ -59,7 +59,8 @@ class PluginManager:
             # Look for a setup() function
             if hasattr(module, "setup") and inspect.isfunction(module.setup):
                 # Call the setup function, passing the registry and bus
-                module.setup(self._registry, self._bus)
+                with self._registry.plugin_setup(short_id):
+                    module.setup(self._registry, self._bus)
                 self._loaded_plugins.append(module_name)
                 plugin_sdk.record_execution(short_id, "load", "success")
                 logger.info("plugin_manager.plugin_loaded", plugin=module_name)

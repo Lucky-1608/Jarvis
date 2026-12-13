@@ -235,6 +235,8 @@ class ToolResult:
 class Tool(ABC):
     """Abstract base class for all Jarvis tools."""
 
+    plugin_id: str | None = None
+
     @property
     @abstractmethod
     def metadata(self) -> ToolMetadata:

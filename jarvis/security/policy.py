@@ -409,6 +409,14 @@ class PolicyEngine:
             )
 
         scopes = set(principal.scopes) if principal else set()
+        if tool.plugin_id:
+            from jarvis.plugins.sdk import plugin_sdk
+
+            permitted, reason = plugin_sdk.check_tool_allowed(tool.plugin_id, scopes)
+            if not permitted:
+                return PolicyDecision("deny", RiskLevel.HIGH, reason)
+        if (tool.name.startswith("graph_") or tool.name == "GraphQueryTool") and principal.device_id:
+            return PolicyDecision("deny", RiskLevel.HIGH, "Graphs require an owner session")
         required = set(tool.metadata.required_permissions)
         if ("*" not in scopes and required - scopes) or (
             principal and principal.device_id and "*" not in scopes
@@ -427,6 +435,7 @@ class PolicyEngine:
             or tool.name in {"whatsapp_send_message", "telegram_send_message", "v_nexus_api_call",
                              "VectorSearchTool", "GraphQueryTool"}
             or tool.metadata.source in {"mcp", "rest", "learned"}
+            or tool.metadata.source.startswith("mcp:")
             or tool.metadata.category in {
                 ToolCategory.FILE, ToolCategory.DESKTOP, ToolCategory.CODE, ToolCategory.SYSTEM,
                 ToolCategory.BROWSER, ToolCategory.MEMORY, ToolCategory.DEVOPS,
