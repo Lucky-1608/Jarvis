@@ -115,6 +115,7 @@ class SpeechToText:
 
     def __init__(self, model_size: str = "base") -> None:
         self._model_size = model_size
+        self._offline_engine = None
         self.last_backend: str | None = None
         self.audio_sent_to_cloud = False
         self._bus = get_event_bus()
@@ -216,6 +217,8 @@ class SpeechToText:
         audio_bytes: bytes,
         language: str | None = None,
         filename: str = "audio.webm",
+        *,
+        offline_only: bool = False,
     ) -> str:
         """Transcribe audio bytes using Groq Whisper API (whisper-large-v3-turbo)."""
         url = "https://api.groq.com/openai/v1/audio/transcriptions"
@@ -313,6 +316,8 @@ class SpeechToText:
         audio_bytes: bytes,
         language: str | None = None,
         filename: str = "audio.webm",
+        *,
+        offline_only: bool = False,
     ) -> str:
         """Transcribe audio bytes using configured STT provider with multi-tier fallback."""
         self.last_backend = None
@@ -321,6 +326,12 @@ class SpeechToText:
             return ""
 
         preferred = self._settings.stt_provider or "groq"
+        if offline_only and preferred not in ("openvino", "offline", "faster_whisper"):
+            preferred = "offline"
+        if preferred in {"openvino", "offline", "faster_whisper"}:
+            # The microphone recorder produces 16 kHz mono PCM, unlike MediaRecorder.
+            # Both decoders need a container and an accurate suffix.
+            audio_bytes, filename, _ = _detect_container_and_prepare(audio_bytes, filename)
         providers = [preferred]
         if preferred in {"groq", "azure", "elevenlabs"}:
             for p in ["offline", "groq", "azure", "elevenlabs"]:
@@ -330,11 +341,26 @@ class SpeechToText:
         last_error = None
         for provider in providers:
             try:
+                if provider == "openvino":
+                    import threading
+
+                    from jarvis.voice.intel_speech import transcribe
+
+                    self.last_backend = "openvino"
+                    stop = threading.Event()
+                    try:
+                        async with asyncio.timeout(90):
+                            text = await asyncio.to_thread(transcribe, audio_bytes, language, stop)
+                        return _clean_whisper_output(text)
+                    finally:
+                        stop.set()
                 if provider in ("offline", "faster_whisper"):
                     self.last_backend = "faster_whisper"
                     from jarvis.voice.offline import OfflineSpeechEngine
 
-                    engine = OfflineSpeechEngine()
+                    if self._offline_engine is None:
+                        self._offline_engine = OfflineSpeechEngine()
+                    engine = self._offline_engine
                     suffix = Path(filename or "audio.wav").suffix or ".wav"
                     text = await engine.transcribe_bytes(
                         audio_bytes, language=language, suffix=suffix

@@ -39,7 +39,7 @@ class WakeWordDetector:
     ) -> None:
         self._wake_words = wake_words or self.WAKE_WORDS
         self._cooldown = cooldown_seconds
-        self._last_trigger = 0.0
+        self._last_trigger = float("-inf")
         self._active = False
         self._bus = get_event_bus()
         self._on_wake: Callable[..., Any] | None = None
@@ -108,6 +108,46 @@ class WakeWordDetector:
         except Exception as exc:
             logger.error("wake_word.callback_error", error=str(exc))
 
+    async def accept_transcript(self, text: str, *, show_window: bool = True) -> bool:
+        """Process locally transcribed speech only during an authorized listening session."""
+        if not self._active:
+            return False
+        words = " " + " ".join(re.findall(r"\w+", text.casefold())) + " "
+        for phrase in sorted(self._wake_words, key=len, reverse=True):
+            if not phrase.strip() or f" {phrase.casefold()} " not in words:
+                continue
+            now = time.monotonic()
+            if now - self._last_trigger < self._cooldown:
+                return False
+            self._last_trigger = now
+            await self._bus.publish(
+                Event(
+                    type=EventTypes.WAKE_WORD_DETECTED,
+                    data={"wake_word": phrase},
+                    source="wake_word",
+                )
+            )
+            if not self._active:
+                return False
+            if show_window:
+                self._activate_pc_window()
+            await self._dispatch_wake_callback(text.strip().lower())
+            return True
+        return False
+
+    async def listen_once(self, audio: bytes) -> bool:
+        """Opt into one local wake check on supplied audio without starting a microphone."""
+        from jarvis.voice.stt import SpeechToText
+
+        if self._active:
+            raise RuntimeError("Listener already active")
+        self._active = True
+        try:
+            text = await SpeechToText().transcribe_bytes(audio, offline_only=True)
+            return await self.accept_transcript(text, show_window=False)
+        finally:
+            self._active = False
+
     async def start(self) -> None:
         """
         Start listening for the wake word.
@@ -115,6 +155,8 @@ class WakeWordDetector:
         This runs in a loop, capturing short audio segments and
         checking for the wake word using the configured STT model.
         """
+        if self._active:
+            return
         self._active = True
         logger.info("wake_word.listening", wake_words=list(self._wake_words))
 
@@ -123,7 +165,7 @@ class WakeWordDetector:
         if not self._subscribed_external:
 
             async def _handle_external_wake(event: Event) -> None:
-                if event.source == "wake_word":
+                if not self._active or event.source == "wake_word":
                     return  # Ignore events published by ourselves
                 logger.info("wake_word.external_detected", source=event.source)
                 self._activate_pc_window()
@@ -184,41 +226,10 @@ class WakeWordDetector:
                     await asyncio.sleep(0.05)
                     continue
 
-                # Transcribe speech with configured STT engine (e.g. Azure, Groq)
-                text = await stt.transcribe_bytes(audio)
+                # Ambient wake detection never opts the microphone into cloud upload.
+                text = await stt.transcribe_bytes(audio, offline_only=True)
 
-                text_lower = text.strip().lower()
-
-                if not text_lower:
-                    continue
-
-                # Check for wake word (strip punctuation for robust matching)
-                text_clean = re.sub(r"[^\w\s]", " ", text_lower)
-                for wake_word in self._wake_words:
-                    if wake_word in text_lower or wake_word in text_clean:
-                        now = time.time()
-                        if now - self._last_trigger < self._cooldown:
-                            logger.debug("wake_word.cooldown")
-                            break
-
-                        self._last_trigger = now
-                        logger.info("wake_word.detected")
-
-                        await self._bus.publish(
-                            Event(
-                                type=EventTypes.WAKE_WORD_DETECTED,
-                                data={"text": text_lower, "wake_word": wake_word},
-                                source="wake_word",
-                            )
-                        )
-
-                        # Unminimize/show window on PC
-                        self._activate_pc_window()
-
-                        # Dispatch registered callback
-                        await self._dispatch_wake_callback(text_lower)
-
-                        break
+                await self.accept_transcript(text)
 
             except Exception as exc:
                 consecutive_errors += 1

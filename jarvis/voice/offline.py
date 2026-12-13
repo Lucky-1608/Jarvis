@@ -45,7 +45,10 @@ def _module_available(module_name: str) -> bool:
 def get_offline_speech_capabilities() -> dict[str, Any]:
     """Return honest runtime availability of offline STT, TTS, and wake-word backends."""
     has_faster_whisper = _module_available("faster_whisper")
+    from jarvis.voice.intel_speech import configured_model
+
     has_openvino = _module_available("openvino")
+    intel_ready = configured_model() is not None
     has_kokoro = (
         _module_available("kokoro_onnx")
         and Path(os.getenv("KOKORO_MODEL_PATH", "")).is_file()
@@ -69,9 +72,10 @@ def get_offline_speech_capabilities() -> dict[str, Any]:
             "openvino_available": has_openvino,
         },
         "stt": {
-            "offline_available": has_faster_whisper,
+            "offline_available": has_faster_whisper or intel_ready,
             "backends": {
                 "faster_whisper": has_faster_whisper,
+                "openvino": intel_ready,
                 "groq_cloud": True,
                 "azure_speech": has_azure_speech,
                 "elevenlabs_cloud": True,
@@ -109,7 +113,7 @@ class OfflineSpeechEngine:
         compute_type: str = DEFAULT_OFFLINE_COMPUTE_TYPE,
         cpu_threads: int = DEFAULT_OFFLINE_CPU_THREADS,
     ) -> None:
-        self.whisper_model_name = whisper_model
+        self.whisper_model_name = os.getenv("FASTER_WHISPER_PATH") or whisper_model
         self.compute_type = compute_type
         self.cpu_threads = cpu_threads
         self._whisper_model: Any = None
