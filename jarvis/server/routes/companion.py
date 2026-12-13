@@ -1,14 +1,16 @@
+import asyncio
 import json
 
 import structlog
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from jarvis.server.auth import authenticate_websocket
+from jarvis.server.auth import authenticate_websocket, credential_active
 from jarvis.server.companion_manager import companion_manager
 
 logger = structlog.get_logger(__name__)
 
 router = APIRouter()
+
 
 @router.websocket("/ws/companion")
 async def companion_websocket(websocket: WebSocket):
@@ -19,11 +21,22 @@ async def companion_websocket(websocket: WebSocket):
     connection_id = await companion_manager.connect(websocket, principal)
     try:
         while True:
-            raw = await websocket.receive_text()
+            try:
+                raw = await asyncio.wait_for(websocket.receive_text(), timeout=15)
+            except TimeoutError:
+                raw = None
+            if not await credential_active(principal, websocket.url.path):
+                await websocket.close(code=1008, reason="Session expired")
+                break
+            if raw is None:
+                continue
             try:
                 data = json.loads(raw)
             except json.JSONDecodeError:
                 logger.warning("companion.invalid_json", connection_id=connection_id)
+                continue
+
+            if not isinstance(data, dict):
                 continue
 
             # Respond to heartbeat pings to keep the connection alive
@@ -45,16 +58,21 @@ async def companion_websocket(websocket: WebSocket):
                 if principal.user_id != 1 or not principal.is_admin:
                     continue
                 from jarvis.events.bus import Event, EventTypes, get_event_bus
+
                 device = companion_manager.device_types.get(connection_id, "mobile")
-                logger.info("companion.wake_word_detected", connection_id=connection_id, device=device)
+                logger.info(
+                    "companion.wake_word_detected", connection_id=connection_id, device=device
+                )
                 bus = get_event_bus()
-                await bus.publish(Event(
-                    type=EventTypes.WAKE_WORD_DETECTED,
-                    data={"source": "companion", "device": device},
-                    source="companion",
-                    user_id=principal.user_id,
-                    organization_id=principal.organization_id,
-                ))
+                await bus.publish(
+                    Event(
+                        type=EventTypes.WAKE_WORD_DETECTED,
+                        data={"source": "companion", "device": device},
+                        source="companion",
+                        user_id=principal.user_id,
+                        organization_id=principal.organization_id,
+                    )
+                )
                 continue
 
             # Response payload: {"task_id": "...", "status": "success/error", "output": "..."}
@@ -65,12 +83,11 @@ async def companion_websocket(websocket: WebSocket):
                 logger.debug(
                     "companion.received_unsolicited",
                     connection_id=connection_id,
-                    data=data,
                 )
 
     except WebSocketDisconnect:
-        companion_manager.disconnect(connection_id)
+        logger.info("companion.closed", connection_id=connection_id)
     except Exception as e:
         logger.error("companion.websocket_error", error=str(e), connection_id=connection_id)
+    finally:
         companion_manager.disconnect(connection_id)
-

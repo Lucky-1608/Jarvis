@@ -116,7 +116,7 @@ async def runtime_lifespan():
         logger.info(
             "server.auto_migrate_disabled",
             profile=_srv.deployment_profile,
-            hint="Run `alembic upgrade head` explicitly during controlled cutover, or set JARVIS_AUTO_MIGRATE=true.",
+            hint="Set JARVIS_AUTO_MIGRATE=true for a controlled migration after backup.",
         )
 
     brain = JarvisBrain()
@@ -126,7 +126,8 @@ async def runtime_lifespan():
     from jarvis.notifications.router import setup_notifications
     setup_notifications()
 
-    # Start Node.js bridges automatically
+    # Only start installed bridges. Packaged API deployments may run them separately.
+    import asyncio
     import subprocess
     
     base_dir = Path(__file__).resolve().parent.parent
@@ -136,7 +137,10 @@ async def runtime_lifespan():
     whatsapp_proc = None
     telegram_proc = None
 
-    if (whatsapp_dir / "index.js").exists():
+    start_bridges = os.getenv("JARVIS_START_BRIDGES", "auto").lower() in {
+        "auto", "1", "true", "yes"
+    }
+    if start_bridges and (whatsapp_dir / "index.js").is_file() and (whatsapp_dir / "node_modules").is_dir():
         logger.info("Starting WhatsApp bridge...")
         try:
             whatsapp_proc = subprocess.Popen(
@@ -146,7 +150,7 @@ async def runtime_lifespan():
         except Exception as e:
             logger.error("Failed to start WhatsApp bridge", error=str(e))
 
-    if (telegram_dir / "index.js").exists():
+    if start_bridges and (telegram_dir / "index.js").is_file() and (telegram_dir / "node_modules").is_dir():
         logger.info("Starting Telegram bridge...")
         try:
             telegram_proc = subprocess.Popen(
@@ -165,7 +169,6 @@ async def runtime_lifespan():
     wake_word_task = None
     if os.getenv("JARVIS_ENABLE_WAKE_WORD", "false").lower() in ("true", "1", "yes"):
         try:
-            import asyncio
             from jarvis.voice.wake_word import WakeWordDetector
             wake_word_detector = WakeWordDetector()
             wake_word_task = asyncio.create_task(wake_word_detector.start())
@@ -181,13 +184,16 @@ async def runtime_lifespan():
             wake_word_detector.stop()
         if wake_word_task:
             wake_word_task.cancel()
+            await asyncio.gather(wake_word_task, return_exceptions=True)
         await system_monitor.stop()
-        if whatsapp_proc:
-            logger.info("Stopping WhatsApp bridge...")
-            whatsapp_proc.terminate()
-        if telegram_proc:
-            logger.info("Stopping Telegram bridge...")
-            telegram_proc.terminate()
+        for proc in (whatsapp_proc, telegram_proc):
+            if proc and proc.poll() is None:
+                proc.terminate()
+                try:
+                    await asyncio.to_thread(proc.wait, timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    await asyncio.to_thread(proc.wait)
         await brain.shutdown()
         logger.info("server.stopped")
 
@@ -230,6 +236,7 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["WWW-Authenticate", "X-Correlation-ID"],
     )
 
     # Session Middleware is required for Authlib OAuth
@@ -335,7 +342,10 @@ def create_app() -> FastAPI:
         else:
             principal = await resolve_principal_from_connection(request)
         if principal is None:
-            return JSONResponse(status_code=403, content={"detail": "Invalid or missing credential"})
+            return JSONResponse(
+                status_code=403, content={"detail": "Invalid or missing credential"},
+                headers={"WWW-Authenticate": "Bearer", "X-Correlation-ID": correlation_id},
+            )
         request.state.principal = principal
 
         response = await call_next(request)

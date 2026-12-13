@@ -152,7 +152,9 @@ async def credential_active(principal: AuthPrincipal, path: str) -> bool:
                     return False
             elif path not in {"/api/auth/me", "/api/auth/ws-ticket"} and needed not in scopes:
                 return False
-            return bool(await db.scalar(select(Device.device_id).where(
+            return bool(await db.scalar(select(Device.device_id).join(User, User.id == Device.user_id).where(
+                User.is_active.is_(True), User.organization_id == principal.organization_id,
+                User.role == principal.role,
                 Device.device_id == principal.device_id, Device.user_id == principal.user_id,
                 Device.organization_id == principal.organization_id, Device.is_revoked.is_(False),
             )))
@@ -272,6 +274,8 @@ def issue_websocket_ticket(
 
     if isinstance(principal, str):
         principal = local_owner_principal()
+    if len(_ws_tickets) >= 4096:
+        raise HTTPException(429, "Too many pending stream tickets")
     ticket = secrets.token_urlsafe(32)
     _ws_tickets[ticket] = (principal, audience, now + _WS_TICKET_TTL_SECONDS)
     return {"ticket": ticket, "expires_in": _WS_TICKET_TTL_SECONDS}
@@ -300,6 +304,9 @@ def consume_websocket_ticket_principal(ticket: str, audience: str) -> AuthPrinci
 async def authenticate_websocket(websocket: WebSocket) -> bool:
     """Authenticate a WebSocket handshake via single-use ticket, JWT, device token, or API key."""
     ticket = websocket.query_params.get("ticket")
+    if ticket:
+        # Uvicorn logs the raw ASGI query string on both acceptance and rejection.
+        websocket.scope["query_string"] = b""
     if origin_allowed(websocket):
         if ticket:
             principal = consume_websocket_ticket_principal(ticket, websocket.url.path)

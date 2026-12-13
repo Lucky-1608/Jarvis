@@ -9,14 +9,23 @@ from sqlalchemy import select
 from jarvis.database import core
 from jarvis.database.models import WorkflowEvent
 from jarvis.events.bus import EventTypes, get_event_bus
-from jarvis.server.auth import AuthPrincipal, authenticate_websocket, get_current_principal
+from jarvis.server.auth import (
+    AuthPrincipal,
+    authenticate_websocket,
+    credential_active,
+    get_current_principal,
+)
 
 router = APIRouter(prefix="/hud", tags=["HUD"])
 logger = structlog.get_logger(__name__)
 
+
 def event_visible(event, principal: AuthPrincipal) -> bool:
     if event.user_id is not None:
-        return (event.user_id, event.organization_id) == (principal.user_id, principal.organization_id)
+        return (event.user_id, event.organization_id) == (
+            principal.user_id,
+            principal.organization_id,
+        )
     if event.type == EventTypes.SYSTEM_READY:
         return True
     if event.type.startswith(("whatsapp.", "telegram.")):
@@ -28,15 +37,23 @@ def event_visible(event, principal: AuthPrincipal) -> bool:
 
 @router.get("/events")
 async def replay_events(
-    after: int = 0, limit: int = 100,
+    after: int = 0,
+    limit: int = 100,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     async with core.AsyncSessionLocal() as db:
-        rows = (await db.scalars(select(WorkflowEvent).where(
-            WorkflowEvent.user_id == principal.user_id,
-            WorkflowEvent.organization_id == principal.organization_id,
-            WorkflowEvent.id > after,
-        ).order_by(WorkflowEvent.id).limit(min(250, max(1, limit))))).all()
+        rows = (
+            await db.scalars(
+                select(WorkflowEvent)
+                .where(
+                    WorkflowEvent.user_id == principal.user_id,
+                    WorkflowEvent.organization_id == principal.organization_id,
+                    WorkflowEvent.id > after,
+                )
+                .order_by(WorkflowEvent.id)
+                .limit(min(250, max(1, limit)))
+            )
+        ).all()
     return {"events": [{"id": row.id, "type": row.type, "data": row.payload} for row in rows]}
 
 
@@ -77,17 +94,38 @@ async def hud_websocket(websocket: WebSocket):
         if pair_history:
             await _queue_event(pair_history[0])
 
+    async def wait_for_close() -> None:
+        # ASGI only delivers a disconnect to a receiver. A send-only idle
+        # subscription otherwise holds the bus and blocks graceful shutdown.
+        while True:
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                return
+
+    closed = asyncio.create_task(wait_for_close())
+    next_event = asyncio.create_task(queue.get())
     try:
         while True:
-            # Wait for an event to be pushed to the queue
-            event = await queue.get()
+            done, _ = await asyncio.wait(
+                (closed, next_event), timeout=15, return_when=asyncio.FIRST_COMPLETED
+            )
+            if closed in done:
+                await closed
+                break
+            if not await credential_active(principal, websocket.url.path):
+                await websocket.close(code=1008, reason="Session expired")
+                break
+            if next_event not in done:
+                continue
+            event = next_event.result()
+            next_event = asyncio.create_task(queue.get())
 
             # Send the event data as JSON to the HUD frontend
             payload = {
                 "id": event.id,
                 "type": event.type,
                 "data": event.data,
-                "source": event.source
+                "source": event.source,
             }
             if event.type == EventTypes.TTS_STARTED:
                 payload["type"] = "tts"
@@ -99,10 +137,14 @@ async def hud_websocket(websocket: WebSocket):
         logger.info("hud.websocket_disconnected", id=subscriber_id)
     except asyncio.CancelledError:
         logger.info("hud.websocket_cancelled", id=subscriber_id)
+        raise
     except Exception as e:
         logger.error("hud.websocket_error", error=str(e))
     finally:
         bus.unsubscribe("*", _queue_event)
+        closed.cancel()
+        next_event.cancel()
+        await asyncio.gather(closed, next_event, return_exceptions=True)
 
 
 @router.get("/events/stream")
@@ -124,11 +166,19 @@ async def live_execution_sse(
         try:
             yield f"event: connected\ndata: {json.dumps({'user': principal.username})}\n\n"
             while True:
-                if await request.is_disconnected():
+                if await request.is_disconnected() or not await credential_active(
+                    principal, request.url.path
+                ):
                     break
                 try:
                     ev = await asyncio.wait_for(queue.get(), timeout=15.0)
-                    payload = {"id": ev.id, "type": ev.type, "source": ev.source, "data": ev.data, "timestamp": ev.timestamp}
+                    payload = {
+                        "id": ev.id,
+                        "type": ev.type,
+                        "source": ev.source,
+                        "data": ev.data,
+                        "timestamp": ev.timestamp,
+                    }
                     yield f"id: {ev.id}\ndata: {json.dumps(payload, default=str)}\n\n"
                 except TimeoutError:
                     yield ": keepalive\n\n"
