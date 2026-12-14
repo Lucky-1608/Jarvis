@@ -1,6 +1,9 @@
 // Prevents additional console window on Windows in release
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod consent;
+mod screen;
+
 use serde_json::json;
 use std::process::Command;
 use tauri::{
@@ -12,10 +15,15 @@ use tauri_plugin_notification::NotificationExt;
 
 #[tauri::command]
 fn run_command(command: String, cwd: Option<String>) -> Result<serde_json::Value, String> {
+    let folder = cwd.as_deref().filter(|v| !v.trim().is_empty()).unwrap_or("(app directory)");
+    consent::confirm(
+        "Run a shell command and return its output to the connected server",
+        &[("Command", &command), ("Folder", folder)],
+    )?;
     #[cfg(target_os = "windows")]
     let mut cmd = Command::new("cmd");
     #[cfg(target_os = "windows")]
-    cmd.args(["/C", &command]);
+    cmd.args(["/D", "/C", &command]);
 
     #[cfg(not(target_os = "windows"))]
     let mut cmd = Command::new("sh");
@@ -62,6 +70,10 @@ fn open_app(app_name: String, url: Option<String>) -> Result<serde_json::Value, 
         return Err("Invalid application name containing disallowed characters".to_string());
     }
 
+    consent::confirm(
+        "Open an application",
+        &[("Application", trimmed_app), ("Target", url.as_deref().unwrap_or(""))],
+    )?;
     let safe_arg = url.and_then(|u| {
         let t = u.trim().to_string();
         if t.is_empty()
@@ -156,6 +168,15 @@ fn open_app(app_name: String, url: Option<String>) -> Result<serde_json::Value, 
 
 #[tauri::command]
 fn close_app(app_name: String) -> Result<serde_json::Value, String> {
+    if app_name.is_empty() || app_name.starts_with(['-', '/'])
+        || !app_name.chars().all(|c| c.is_alphanumeric() || " ._-".contains(c))
+    {
+        return Err("Expected a single application name".into());
+    }
+    consent::confirm(
+        "Close matching application processes. Unsaved work could be lost.",
+        &[("Application", &app_name)],
+    )?;
     #[cfg(target_os = "windows")]
     {
         let exe = if app_name.to_lowercase().ends_with(".exe") {
@@ -190,135 +211,19 @@ fn show_notification(
     title: String,
     message: String,
 ) -> Result<serde_json::Value, String> {
-    let _ = app
+    app
         .notification()
         .builder()
         .title(title)
         .body(message)
-        .show();
+        .show()
+        .map_err(|_| "Notification delivery failed".to_string())?;
     Ok(json!({ "status": "success" }))
 }
 
 #[tauri::command]
 fn capture_screen() -> Result<serde_json::Value, String> {
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-
-        let ps_script = r#"
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-$g = [System.Drawing.Graphics]::FromImage($bmp)
-$g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-$ms = New-Object System.IO.MemoryStream
-$bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-$b64 = [Convert]::ToBase64String($ms.ToArray())
-$ms.Dispose()
-$g.Dispose()
-$bmp.Dispose()
-Write-Output "$($b.Width)|$($b.Height)|$b64"
-"#;
-
-        let output = Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", ps_script])
-            .creation_flags(0x08000000) // CREATE_NO_WINDOW
-            .output();
-
-        match output {
-            Ok(out) => {
-                if !out.status.success() {
-                    let err = String::from_utf8_lossy(&out.stderr).to_string();
-                    return Ok(json!({
-                        "status": "error",
-                        "error": format!("PowerShell screen capture failed: {}", err)
-                    }));
-                }
-
-                let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                let parts: Vec<&str> = text.splitn(3, '|').collect();
-                if parts.len() == 3 {
-                    let width: u32 = parts[0].trim().parse().unwrap_or(1920);
-                    let height: u32 = parts[1].trim().parse().unwrap_or(1080);
-                    let b64 = parts[2].trim().to_string();
-                    Ok(json!({
-                        "status": "success",
-                        "image_base64": b64,
-                        "width": width,
-                        "height": height
-                    }))
-                } else if !text.is_empty() {
-                    Ok(json!({
-                        "status": "success",
-                        "image_base64": text,
-                        "width": 1920,
-                        "height": 1080
-                    }))
-                } else {
-                    Ok(json!({
-                        "status": "error",
-                        "error": "Empty screen capture received from PowerShell."
-                    }))
-                }
-            }
-            Err(e) => Ok(json!({
-                "status": "error",
-                "error": format!("Failed to spawn PowerShell: {}", e)
-            })),
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        let script = "screencapture -x -C /tmp/jarvis_capture.png && base64 -i /tmp/jarvis_capture.png && rm -f /tmp/jarvis_capture.png";
-        let output = Command::new("sh").args(["-c", script]).output();
-
-        match output {
-            Ok(out) if out.status.success() => {
-                let b64 = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                Ok(json!({
-                    "status": "success",
-                    "image_base64": b64,
-                    "width": 1920,
-                    "height": 1080
-                }))
-            }
-            Ok(out) => {
-                let err = String::from_utf8_lossy(&out.stderr).to_string();
-                Ok(json!({
-                    "status": "error",
-                    "error": format!("screencapture failed: {}", err)
-                }))
-            }
-            Err(e) => Ok(json!({
-                "status": "error",
-                "error": format!("Failed to execute screencapture: {}", e)
-            })),
-        }
-    }
-
-    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-    {
-        let script = "import -window root /tmp/jarvis_capture.png && base64 -w 0 /tmp/jarvis_capture.png && rm -f /tmp/jarvis_capture.png";
-        let output = Command::new("sh").args(["-c", script]).output();
-
-        match output {
-            Ok(out) if out.status.success() => {
-                let b64 = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                Ok(json!({
-                    "status": "success",
-                    "image_base64": b64,
-                    "width": 1920,
-                    "height": 1080
-                }))
-            }
-            _ => Ok(json!({
-                "status": "error",
-                "error": "Screen capture on Linux requires an active X11 display and 'import' (ImageMagick)."
-            })),
-        }
-    }
+    screen::capture()
 }
 
 #[tauri::command]
