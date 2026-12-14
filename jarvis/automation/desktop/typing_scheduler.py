@@ -208,13 +208,16 @@ class TypingScheduler:
             self._status.state = "emergency_stopped"
             self._status.error = "Halted by emergency stop"
 
-    async def _emit(self, event_type: str, user_id: int | None = None) -> None:
+    async def _emit(
+        self, event_type: str, user_id: int | None, organization_id: int | None
+    ) -> None:
         await self._bus.publish(
             Event(
                 type=event_type,
                 data={k: v for k, v in self._status.to_dict().items() if k != "target_title"},
                 source="desktop_typing",
                 user_id=user_id,
+                organization_id=organization_id,
             )
         )
 
@@ -242,6 +245,7 @@ class TypingScheduler:
         expected_process: str | None = None,
         expected_title_substr: str | None = None,
         user_id: int | None = None,
+        organization_id: int | None = None,
     ) -> dict[str, Any]:
         """Stream text character-by-character into the verified target window with backpressure."""
         cfg = config or TypingConfig()
@@ -261,6 +265,7 @@ class TypingScheduler:
                 expected_process,
                 expected_title_substr,
                 user_id,
+                organization_id,
             )
 
     async def _run_stream(
@@ -272,6 +277,7 @@ class TypingScheduler:
         expected_process: str | None,
         expected_title_substr: str | None,
         user_id: int | None,
+        organization_id: int | None,
     ) -> dict[str, Any]:
         wpm, base_delay, sent_pause, para_pause = cfg.resolved_delays()
         async with self._active_lock:
@@ -320,13 +326,13 @@ class TypingScheduler:
             )
             if not ok:
                 self._status.finished_at = time.perf_counter()
-                await self._emit("desktop.typing_error", user_id=user_id)
+                await self._emit("desktop.typing_error", user_id, organization_id)
                 return self.status
 
             locked_hwnd = self._status.target_hwnd
             locked_pid = self._status.target_pid
             queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=cfg.max_queue_size)
-            await self._emit("desktop.typing_started", user_id=user_id)
+            await self._emit("desktop.typing_started", user_id, organization_id)
 
             async def producer() -> None:
                 async for ch in unicode_characters(text_chunks):
@@ -344,6 +350,7 @@ class TypingScheduler:
                     expected_hwnd=locked_hwnd or expected_hwnd,
                     expected_pid=locked_pid or expected_pid,
                     expected_process=expected_process,
+                    expected_title_substr=expected_title_substr,
                     allow_password_field=False,
                 )
                 if not valid:
@@ -403,7 +410,7 @@ class TypingScheduler:
 
                         self._status.chars_typed += 1
                         if self._status.chars_typed % 25 == 0:
-                            await self._emit("desktop.typing_progress", user_id=user_id)
+                            await self._emit("desktop.typing_progress", user_id, organization_id)
 
                         delay = base_delay
                         if ch == "\n" and prev_ch == "\n":
@@ -459,7 +466,7 @@ class TypingScheduler:
                 if self._status.state == "error"
                 else "desktop.typing_completed"
             )
-            await self._emit(event, user_id=user_id)
+            await self._emit(event, user_id, organization_id)
             return self.status
 
     async def type_text(
@@ -472,6 +479,7 @@ class TypingScheduler:
         expected_process: str | None = None,
         expected_title_substr: str | None = None,
         user_id: int | None = None,
+        organization_id: int | None = None,
     ) -> dict[str, Any]:
         async def _chunks() -> AsyncIterator[str]:
             # Feed incrementally in small slices to exercise bounded queue & cancellation
@@ -487,6 +495,7 @@ class TypingScheduler:
             expected_process=expected_process,
             expected_title_substr=expected_title_substr,
             user_id=user_id,
+            organization_id=organization_id,
         )
 
 

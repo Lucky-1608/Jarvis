@@ -133,7 +133,7 @@ export interface DesktopTypingProgress {
   chars_typed: number;
   progress_pct: number;
   wpm_actual: number;
-  target_title: string;
+  target_title?: string;
   target_process: string;
 }
 
@@ -684,7 +684,8 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
         if (msg.type === 'desktop.typing_started' || msg.type === 'desktop.typing_progress') {
           set({ aiState: 'desktop_typing' });
         } else if (msg.type === 'desktop.typing_completed') {
-          set({ aiState: 'success' });
+          const state = msg.data?.state;
+          set({ aiState: state === 'completed' ? 'success' : state === 'cancelled' ? 'idle' : 'error' });
         } else if (msg.type === 'desktop.typing_error') {
           set({ aiState: 'error' });
         }

@@ -355,10 +355,7 @@ class NativeDesktopEngine:
         if expected_hwnd and hwnd != int(expected_hwnd):
             return (
                 False,
-                (
-                    f"Unexpected focus change: expected HWND {expected_hwnd}, "
-                    f"got {hwnd} ('{fg.get('title', '')}')"
-                ),
+                "Unexpected focus change during input",
                 fg,
             )
         if expected_pid and int(fg.get("pid") or 0) != int(expected_pid):
@@ -376,10 +373,7 @@ class NativeDesktopEngine:
             if expected_title_substr.lower() not in title:
                 return (
                     False,
-                    (
-                        f"Target window title mismatch: expected '{expected_title_substr}', "
-                        f"got '{fg.get('title', '')}'"
-                    ),
+                    "Target window title mismatch",
                     fg,
                 )
 

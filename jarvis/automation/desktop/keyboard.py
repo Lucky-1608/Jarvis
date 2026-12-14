@@ -83,6 +83,7 @@ class KeyboardController:
             expected_hwnd=expected_hwnd,
             expected_pid=expected_pid,
             user_id=actor.user_id if actor else None,
+            organization_id=actor.organization_id if actor else None,
             expected_process=expected_process,
             expected_title_substr=expected_title,
         )

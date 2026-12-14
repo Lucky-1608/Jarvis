@@ -801,6 +801,7 @@ class StreamingTypingTool(Tool):
             expected_pid=params["_binding"]["pid"],
             expected_process="notepad.exe",
             user_id=actor.user_id,
+            organization_id=actor.organization_id,
         )
         return ToolResult(
             success=result["state"] == "completed", output=result, error=result.get("error")

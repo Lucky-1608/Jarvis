@@ -218,6 +218,7 @@ async def desktop_type(
         expected_process=target["process"],
         expected_title_substr=body.expected_title,
         user_id=principal.user_id,
+        organization_id=principal.organization_id,
     )
     try:
         if body.stream_prompt:
