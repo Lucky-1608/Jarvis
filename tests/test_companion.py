@@ -39,3 +39,66 @@ async def test_task_reply_is_bound_to_selected_device():
     with pytest.raises(ConnectionError, match="No pc companion"):
         await manager.send_command_and_wait("fixture", {})
     assert other.messages.empty()
+
+
+async def test_disconnect_releases_only_the_departed_connection():
+    manager = CompanionManager()
+    first, second = FakeDevice(), FakeDevice()
+    pc = await manager.connect(first)
+    phone = await manager.connect(second)
+    manager.register_device(pc, "pc")
+    manager.register_device(phone, "mobile")
+    pending = asyncio.create_task(manager.send_command_and_wait("check", {}, timeout=5))
+    await asyncio.wait_for(first.messages.get(), timeout=1)
+    manager.disconnect(pc)
+    with pytest.raises(ConnectionError):
+        await asyncio.wait_for(pending, timeout=0.5)
+    assert not manager.pending_tasks
+    assert phone in manager.active_connections and second.messages.empty()
+
+
+async def test_timeout_covers_delivery_before_a_reply():
+    class Stalled(FakeDevice):
+        async def send_json(self, payload):
+            await asyncio.Event().wait()
+
+    manager = CompanionManager()
+    cid = await manager.connect(Stalled())
+    manager.register_device(cid, "pc")
+    job = asyncio.create_task(manager.send_command_and_wait("check", {}, timeout=0.05))
+    try:
+        done, _ = await asyncio.wait({job}, timeout=0.6)
+        assert job in done
+        with pytest.raises(TimeoutError):
+            await job
+        assert not manager.pending_tasks
+    finally:
+        job.cancel()
+        await asyncio.gather(job, return_exceptions=True)
+
+
+async def test_broadcast_rechecks_credential_after_registration(monkeypatch):
+    from jarvis.server import auth
+    from jarvis.server.auth import AuthPrincipal
+
+    manager = CompanionManager()
+    listener = FakeDevice()
+    paired = AuthPrincipal(
+        1,
+        "fixture",
+        "admin",
+        1,
+        device_id="paired",
+        device_type="mobile",
+        scopes=("companion:read", "notifications:receive"),
+    )
+    cid = await manager.connect(listener, paired)
+    manager.register_device(cid, "mobile")
+
+    async def revoked(actor, path):
+        return False
+
+    monkeypatch.setattr(auth, "credential_active", revoked)
+    await manager.broadcast_command("show_notification", {}, target_device="mobile")
+    assert listener.messages.empty()
+    assert not manager.has_companions()

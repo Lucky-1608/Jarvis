@@ -43,6 +43,23 @@ def verify() -> None:
     ][2:]
     assert len(trace) == len({row[0] for row in trace})
     assert all(len(row) == 7 for row in trace)
+    # The manual scenario log and matrix must agree on both outcome and evidence.
+    scenarios = [
+        [cell.strip() for cell in line.split("|")[1:-1]]
+        for line in text.split('id="c21"', 1)[0].splitlines()
+        if re.match(r"^\| E\d\d \|", line)
+    ]
+    matrix = {row[0]: row for row in trace}
+    assert len(scenarios) == len({row[0] for row in scenarios}) == 40
+    outcomes = {
+        "PASS": {"VERIFIED_WORKING"},
+        "FAIL": {"PARTIALLY_IMPLEMENTED", "BROKEN", "NOT_IMPLEMENTED"},
+        "BLOCKED": {"BLOCKED_EXTERNAL_DEPENDENCY"},
+    }
+    for case in scenarios:
+        row = matrix[case[0]]
+        assert row[4] in outcomes[case[5]], case[0]
+        assert row[6] == case[4], case[0]
     summary = Counter(row[4] for row in trace)
     for status, count in summary.items():
         assert f"| {status} | {count} | {100 * count / len(trace):.2f}% |" in text
