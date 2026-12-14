@@ -216,7 +216,7 @@ class Executor:
             await emit(EventTypes.TOOL_FAILED, error=step.error)
             return
 
-        from jarvis.automation.desktop.tools import INPUT_TOOLS, snapshot_target
+        from jarvis.automation.desktop.tools import INPUT_TOOLS, snapshot_target_async
 
         if tool.name in INPUT_TOOLS:
             try:
@@ -226,7 +226,9 @@ class Executor:
                     raise PermissionError("Demo environment")
                 if not principal or principal.user_id != 1 or not principal.is_admin or principal.device_id:
                     raise PermissionError("Interactive owner required")
-                validated_args["_binding"] = await asyncio.to_thread(snapshot_target, tool.name, validated_args)
+                validated_args["_binding"] = await snapshot_target_async(
+                    tool.name, validated_args, principal
+                )
             except (RuntimeError, ValueError, OSError, KeyError) as exc:
                 step.status = StepStatus.FAILED
                 step.error = "Desktop target unavailable or unauthorized"
@@ -282,8 +284,8 @@ class Executor:
                 await emit("executor.tool_dispatched", attempt=step.attempts)
             actor_token = tool_actor.set(principal)
             try:
-                if tool.name in INPUT_TOOLS and validated_args["_binding"] != await asyncio.to_thread(
-                    snapshot_target, tool.name, validated_args
+                if tool.name in INPUT_TOOLS and validated_args["_binding"] != (
+                    await snapshot_target_async(tool.name, validated_args, principal)
                 ):
                     raise RuntimeError("Desktop target changed after approval")
                 result = await asyncio.wait_for(

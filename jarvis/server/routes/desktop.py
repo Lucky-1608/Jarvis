@@ -2,7 +2,9 @@
 Jarvis OS — Desktop Control Center & Live Screen Viewer API Routes.
 
 All mutating desktop actions execute strictly through PolicyEngine / Executor
-and wire directly into NativeDesktopEngine + TypingScheduler.
+and wire directly into NativeDesktopEngine + TypingScheduler (or relay over
+the authenticated `/api/ws/companion` WebSocket to a connected Windows PC
+companion when the server runs on Linux/cloud).
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from jarvis.automation.desktop.companion_relay import has_pc_companion, relay_desktop_command
 from jarvis.automation.desktop.keyboard import generated_text
 from jarvis.automation.desktop.native_engine import native_desktop_engine
 from jarvis.automation.desktop.typing_scheduler import (
@@ -42,6 +45,10 @@ async def desktop_owner(principal: AuthPrincipal = Depends(get_current_principal
 router = APIRouter(
     prefix="/desktop", tags=["Desktop Control"], dependencies=[Depends(desktop_owner)]
 )
+
+
+def _use_companion(principal: AuthPrincipal) -> bool:
+    return not native_desktop_engine.is_available and has_pc_companion(principal)
 
 
 class DesktopTypeRequest(BaseModel):
@@ -99,6 +106,42 @@ class DesktopHotkeyRequest(BaseModel):
 @router.get("/status")
 async def desktop_status(principal: AuthPrincipal = Depends(get_current_principal)):
     """Return target window, UIA focus, cursor, typing, monitors, and emergency state."""
+    if _use_companion(principal):
+        try:
+            remote = await relay_desktop_command("desktop_status", principal=principal, timeout=15)
+            return {
+                "native_engine_available": bool(remote.get("native_engine_available", False)),
+                "platform": remote.get("platform", "win32"),
+                "transport": "pc_companion",
+                "companion_connected": True,
+                "emergency_stopped": bool(remote.get("emergency_stopped"))
+                or policy_engine.is_paused,
+                "global_paused": policy_engine.is_paused,
+                "foreground_window": remote.get("foreground_window", {}),
+                "focused_element": remote.get("focused_element", {}),
+                "cursor": remote.get("cursor", {"x": 0, "y": 0}),
+                "mouse_status": remote.get("mouse_status", {}),
+                "monitors": remote.get("monitors", []),
+                "typing": remote.get("typing", typing_scheduler.status),
+                "profiles": TYPING_PROFILES,
+            }
+        except Exception as exc:
+            return {
+                "native_engine_available": False,
+                "platform": sys.platform,
+                "transport": "pc_companion",
+                "companion_connected": True,
+                "emergency_stopped": policy_engine.is_paused,
+                "global_paused": policy_engine.is_paused,
+                "foreground_window": {"error": str(exc)},
+                "focused_element": {},
+                "cursor": {"x": 0, "y": 0},
+                "mouse_status": {},
+                "monitors": [],
+                "typing": typing_scheduler.status,
+                "profiles": TYPING_PROFILES,
+            }
+
     available = native_desktop_engine.is_available
     foreground: dict[str, Any] = {}
     focused: dict[str, Any] = {}
@@ -116,6 +159,8 @@ async def desktop_status(principal: AuthPrincipal = Depends(get_current_principa
     return {
         "native_engine_available": available,
         "platform": sys.platform,
+        "transport": "local_dll" if available else "none",
+        "companion_connected": has_pc_companion(principal),
         "emergency_stopped": native_desktop_engine.is_emergency_stopped,
         "global_paused": policy_engine.is_paused,
         "foreground_window": foreground,
@@ -130,6 +175,13 @@ async def desktop_status(principal: AuthPrincipal = Depends(get_current_principa
 
 @router.get("/windows")
 async def list_desktop_windows(principal: AuthPrincipal = Depends(get_current_principal)):
+    if _use_companion(principal):
+        try:
+            remote = await relay_desktop_command("desktop_windows", principal=principal, timeout=15)
+            windows = remote.get("windows", [])
+            return {"available": True, "count": len(windows), "windows": windows}
+        except Exception:
+            return {"available": False, "windows": []}
     if not native_desktop_engine.is_available:
         return {"available": False, "windows": []}
     windows = await asyncio.to_thread(native_desktop_engine.enumerate_windows)
@@ -142,12 +194,26 @@ async def inspect_uia(
     max_depth: int = 3,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
+    clamped = max(1, min(6, max_depth))
+    if _use_companion(principal):
+        try:
+            remote = await relay_desktop_command(
+                "desktop_uia",
+                {"hwnd": hwnd, "max_depth": clamped},
+                principal=principal,
+                timeout=20,
+            )
+            return {
+                "available": True,
+                "focused": remote.get("focused", {}),
+                "elements": remote.get("elements", []),
+            }
+        except Exception:
+            return {"available": False, "focused": {}, "elements": []}
     if not native_desktop_engine.is_available:
         return {"available": False, "focused": {}, "elements": []}
     focused = await asyncio.to_thread(native_desktop_engine.get_focused_element)
-    elements = await asyncio.to_thread(
-        native_desktop_engine.inspect_uia_tree, hwnd, max(1, min(6, max_depth))
-    )
+    elements = await asyncio.to_thread(native_desktop_engine.inspect_uia_tree, hwnd, clamped)
     return {"available": True, "focused": focused, "elements": elements}
 
 
@@ -162,19 +228,42 @@ async def desktop_type(
         raise HTTPException(422, "Specify exactly one input mode. Password fields are prohibited.")
     if not (body.expected_hwnd or body.expected_process or body.expected_title):
         raise HTTPException(422, "Specify an intended target window or process")
-    if not native_desktop_engine.is_available:
+
+    use_remote = _use_companion(principal)
+    if not native_desktop_engine.is_available and not use_remote:
         raise HTTPException(503, "Windows desktop unavailable")
-    valid, reason, target = await asyncio.to_thread(
-        native_desktop_engine.verify_target,
-        expected_hwnd=body.expected_hwnd,
-        expected_pid=body.expected_pid,
-        expected_process=body.expected_process,
-        expected_title_substr=body.expected_title,
-    )
+
+    if use_remote:
+        try:
+            v = await relay_desktop_command(
+                "desktop_verify_target",
+                {
+                    "expected_hwnd": body.expected_hwnd,
+                    "expected_pid": body.expected_pid,
+                    "expected_process": body.expected_process,
+                    "expected_title": body.expected_title,
+                },
+                principal=principal,
+                timeout=15,
+            )
+            valid = bool(v.get("valid"))
+            reason = str(v.get("reason") or "Target verification failed")
+            target = dict(v.get("target") or {})
+        except Exception as exc:
+            raise HTTPException(503, f"Desktop companion unreachable: {exc}") from exc
+    else:
+        valid, reason, target = await asyncio.to_thread(
+            native_desktop_engine.verify_target,
+            expected_hwnd=body.expected_hwnd,
+            expected_pid=body.expected_pid,
+            expected_process=body.expected_process,
+            expected_title_substr=body.expected_title,
+        )
     if not valid:
         raise HTTPException(409, reason)
-    if body.stream_prompt and target["process"].casefold() != "notepad.exe":
+    if body.stream_prompt and str(target.get("process", "")).casefold() != "notepad.exe":
         raise HTTPException(422, "Stream into Notepad or review a generated draft before typing")
+
     brain = get_brain()
     tool = brain.tools.get("desktop_type_stream" if body.stream_prompt else "desktop_keyboard_type")
     if tool is None:
@@ -204,6 +293,34 @@ async def desktop_type(
             "reason": decision.reason,
         }
 
+    if use_remote:
+        text_to_send = body.text or ""
+        if body.stream_prompt:
+            parts: list[str] = []
+            async for chunk in generated_text(body.stream_prompt, principal.user_id):
+                parts.append(chunk)
+            text_to_send = "".join(parts)
+        try:
+            return await relay_desktop_command(
+                "desktop_type",
+                {
+                    "text": text_to_send,
+                    "profile": body.profile,
+                    "wpm": body.wpm,
+                    "sentence_pause_ms": body.sentence_pause_ms,
+                    "paragraph_pause_ms": body.paragraph_pause_ms,
+                    "expected_hwnd": target["hwnd"],
+                    "expected_pid": target["pid"],
+                    "expected_process": target["process"],
+                    "expected_title": body.expected_title,
+                    "expected_focus_id": target["focus_id"],
+                },
+                principal=principal,
+                timeout=300,
+            )
+        except Exception as exc:
+            raise HTTPException(409, f"Desktop companion typing failed: {exc}") from exc
+
     cfg = TypingConfig(
         profile=body.profile,
         wpm=body.wpm,
@@ -232,16 +349,22 @@ async def desktop_type(
 
 @router.post("/pause")
 async def pause_typing(principal: AuthPrincipal = Depends(get_current_principal)):
+    if _use_companion(principal):
+        return await relay_desktop_command("desktop_pause", principal=principal, timeout=10)
     return typing_scheduler.pause()
 
 
 @router.post("/resume")
 async def resume_typing(principal: AuthPrincipal = Depends(get_current_principal)):
+    if _use_companion(principal):
+        return await relay_desktop_command("desktop_resume", principal=principal, timeout=10)
     return typing_scheduler.resume()
 
 
 @router.post("/cancel")
 async def cancel_typing(principal: AuthPrincipal = Depends(get_current_principal)):
+    if _use_companion(principal):
+        return await relay_desktop_command("desktop_cancel", principal=principal, timeout=10)
     return typing_scheduler.cancel()
 
 
@@ -250,10 +373,20 @@ async def desktop_emergency_stop(principal: AuthPrincipal = Depends(get_current_
     policy_engine.pause_autonomous_execution()
     native_desktop_engine.emergency_stop()
     typing_scheduler.emergency_stop()
+    typing_status = typing_scheduler.status
+    if has_pc_companion(principal):
+        try:
+            remote = await relay_desktop_command(
+                "desktop_emergency_stop", principal=principal, timeout=10
+            )
+            if isinstance(remote.get("typing"), dict):
+                typing_status = remote["typing"]
+        except Exception:
+            pass
     return {
         "emergency_stopped": True,
         "global_paused": policy_engine.is_paused,
-        "typing": typing_scheduler.status,
+        "typing": typing_status,
     }
 
 
@@ -263,6 +396,11 @@ async def desktop_emergency_reset(principal: AuthPrincipal = Depends(get_current
         raise HTTPException(status_code=403, detail="Admin role required to reset emergency stop")
     policy_engine.resume_autonomous_execution()
     native_desktop_engine.reset_emergency_stop()
+    if has_pc_companion(principal):
+        try:
+            await relay_desktop_command("desktop_emergency_reset", principal=principal, timeout=10)
+        except Exception:
+            pass
     return {"emergency_stopped": False, "global_paused": policy_engine.is_paused}
 
 
@@ -272,6 +410,7 @@ async def activate_window_route(
     request: Request,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
+    from jarvis.automation.desktop.tools import snapshot_target_async
     from jarvis.automation.desktop.window import WindowManager
 
     brain = get_brain()
@@ -280,11 +419,10 @@ async def activate_window_route(
         raise HTTPException(422, "Select the target window handle")
     if tool is None:
         raise HTTPException(503, "Desktop window tool unavailable")
-    from jarvis.automation.desktop.tools import snapshot_target
 
     args = {"action": "activate", "title": body.title or "", "hwnd": body.hwnd}
     try:
-        binding = await asyncio.to_thread(snapshot_target, tool.name, args)
+        binding = await snapshot_target_async(tool.name, args, principal)
         decision = await policy_engine.evaluate_tool_call(
             principal=principal,
             tool=tool,
@@ -297,10 +435,18 @@ async def activate_window_route(
         if decision.decision == "require_approval":
             return {"status": "awaiting_approval", "approval_id": decision.approval_id}
 
-        if binding != await asyncio.to_thread(snapshot_target, tool.name, args):
+        if binding != await snapshot_target_async(tool.name, args, principal):
             raise ValueError("Window identity changed")
     except (ValueError, RuntimeError, OSError) as exc:
         raise HTTPException(409, "Window unavailable or changed") from exc
+
+    if _use_companion(principal):
+        return await relay_desktop_command(
+            "desktop_window_activate",
+            {"hwnd": body.hwnd, "title": body.title or ""},
+            principal=principal,
+            timeout=15,
+        )
     return await asyncio.to_thread(WindowManager.activate_window, body.title, hwnd=body.hwnd)
 
 
@@ -310,7 +456,8 @@ async def desktop_screenshot(
     body: ScreenCaptureRequest | None = None,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
-    if not native_desktop_engine.is_available:
+    use_remote = _use_companion(principal)
+    if not native_desktop_engine.is_available and not use_remote:
         raise HTTPException(
             status_code=503, detail="Native desktop capture unavailable on this host"
         )
@@ -340,6 +487,27 @@ async def desktop_screenshot(
         raise HTTPException(403, decision.reason)
     if decision.decision == "require_approval":
         return {"status": "awaiting_approval", "approval_id": decision.approval_id}
+
+    if use_remote:
+        try:
+            remote = await relay_desktop_command(
+                "desktop_screenshot",
+                {
+                    "monitor_index": req.monitor_index,
+                    "region": list(req.region) if req.region else None,
+                    "backend": req.backend,
+                },
+                principal=principal,
+                timeout=30,
+            )
+            return {
+                "bounds": remote.get("bounds", {}),
+                "size_bytes": int(remote.get("size_bytes", 0)),
+                "image_b64": str(remote.get("image_b64") or remote.get("image_base64") or ""),
+            }
+        except Exception as exc:
+            raise HTTPException(503, f"Desktop companion capture unavailable: {exc}") from exc
+
     try:
         png_bytes, bounds = await asyncio.to_thread(
             native_desktop_engine.capture_screen_png,
@@ -365,7 +533,8 @@ async def desktop_mouse_action(
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     """Policy-gated native Win32 mouse move, click, drag-select, scroll, or UIA click."""
-    if not native_desktop_engine.is_available:
+    use_remote = _use_companion(principal)
+    if not native_desktop_engine.is_available and not use_remote:
         raise HTTPException(
             status_code=503, detail="Native Win32 desktop engine unavailable on this host"
         )
@@ -407,12 +576,30 @@ async def desktop_mouse_action(
             "reason": decision.reason,
         }
 
+    if body.action in ("move", "smooth_move") and (body.x is None or body.y is None):
+        raise HTTPException(status_code=422, detail="x and y are required for move")
+    if body.action == "drag_select" and (body.end_x is None or body.end_y is None):
+        raise HTTPException(
+            status_code=422, detail="end_x and end_y are required for drag_select"
+        )
+    if body.action == "uia_click" and not body.element_name:
+        raise HTTPException(status_code=422, detail="element_name is required for uia_click")
+
+    if use_remote:
+        try:
+            return await relay_desktop_command(
+                "desktop_mouse",
+                body.model_dump(exclude={"approval_id"}, exclude_none=True),
+                principal=principal,
+                timeout=30,
+            )
+        except Exception as exc:
+            raise HTTPException(409, f"Desktop companion mouse action failed: {exc}") from exc
+
     if body.action in ("move", "smooth_move"):
-        if body.x is None or body.y is None:
-            raise HTTPException(status_code=422, detail="x and y are required for move")
         return await MouseController.move_to(
-            body.x,
-            body.y,
+            int(body.x),  # type: ignore[arg-type]
+            int(body.y),  # type: ignore[arg-type]
             duration=body.duration if body.action == "smooth_move" else 0.0,
             smooth=(body.action == "smooth_move"),
         )
@@ -423,23 +610,17 @@ async def desktop_mouse_action(
     if body.action == "scroll":
         return await MouseController.scroll(body.clicks)
     if body.action == "drag_select":
-        if body.end_x is None or body.end_y is None:
-            raise HTTPException(
-                status_code=422, detail="end_x and end_y are required for drag_select"
-            )
         return await MouseController.drag_to(
-            x=body.end_x,
-            y=body.end_y,
+            x=int(body.end_x),  # type: ignore[arg-type]
+            y=int(body.end_y),  # type: ignore[arg-type]
             start_x=body.start_x,
             start_y=body.start_y,
             button=body.button,
             duration=body.duration,
         )
     if body.action == "uia_click":
-        if not body.element_name:
-            raise HTTPException(status_code=422, detail="element_name is required for uia_click")
         return await MouseController.click_element(
-            name=body.element_name,
+            name=str(body.element_name),
             hwnd=body.hwnd,
             button=body.button,
             clicks=max(1, min(3, body.clicks)),
@@ -454,7 +635,8 @@ async def desktop_hotkey_action(
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     """Policy-gated native C++ Win32 hotkey chord (e.g. ['ctrl', 'a'], ['ctrl', 'c'])."""
-    if not native_desktop_engine.is_available:
+    use_remote = _use_companion(principal)
+    if not native_desktop_engine.is_available and not use_remote:
         raise HTTPException(
             status_code=503, detail="Native Win32 desktop engine unavailable on this host"
         )
@@ -487,5 +669,16 @@ async def desktop_hotkey_action(
             "risk_level": decision.risk_level.value,
             "reason": decision.reason,
         }
+
+    if use_remote:
+        try:
+            return await relay_desktop_command(
+                "desktop_hotkey",
+                {"keys": body.keys, "expected_hwnd": body.expected_hwnd},
+                principal=principal,
+                timeout=15,
+            )
+        except Exception as exc:
+            raise HTTPException(409, f"Desktop companion hotkey failed: {exc}") from exc
 
     return await KeyboardController.hotkey(*body.keys)

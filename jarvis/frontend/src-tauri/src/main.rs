@@ -1,6 +1,9 @@
 // Prevents additional console window on Windows in release
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod desktop_native;
+
+use desktop_native::desktop_native_action;
 use serde_json::json;
 use std::process::Command;
 use tauri::{
@@ -429,7 +432,8 @@ fn main() {
             get_app_version,
             exit_app,
             install_update_and_restart,
-            sync_latest_frontend
+            sync_latest_frontend,
+            desktop_native_action
         ])
         .setup(|app| {
             // System Tray Menu Setup

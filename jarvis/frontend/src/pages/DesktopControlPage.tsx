@@ -32,6 +32,8 @@ import { apiFetch, getBaseUrl } from '../lib/api';
 interface DesktopStatus {
   native_engine_available: boolean;
   platform?: string;
+  transport?: 'local_dll' | 'pc_companion' | 'none';
+  companion_connected?: boolean;
   emergency_stopped: boolean;
   global_paused: boolean;
   cursor?: { x: number; y: number };
@@ -195,17 +197,31 @@ export function DesktopControlPage() {
 
   const handleCaptureScreen = async () => {
     setCapturing(true);
-    const res = await apiFetch<{ image_b64: string; bounds: { width: number; height: number } }>(
-      '/api/desktop/screenshot',
-      {
-        method: 'POST',
-        body: JSON.stringify({ monitor_index: monitorIdx }),
-      }
-    );
+    setActionMsg('');
+    setActionError(false);
+    const res = await apiFetch<{
+      status?: string;
+      approval_id?: string;
+      image_b64?: string;
+      bounds?: { width: number; height: number };
+    }>('/api/desktop/screenshot', {
+      method: 'POST',
+      body: JSON.stringify({
+        monitor_index: monitorIdx,
+        approval_id: approvalId || undefined,
+      }),
+    });
     setCapturing(false);
     if (res.ok) {
-      setScreenshotB64(res.data.image_b64);
-      setCaptureBounds(res.data.bounds);
+      if (res.data.status === 'awaiting_approval' && res.data.approval_id) {
+        setApprovalId(res.data.approval_id);
+        setActionMsg(
+          `Approval required (${res.data.approval_id}) for screen capture. Approve via the Approval Center, then click Capture again.`
+        );
+      } else if (res.data.image_b64 && res.data.bounds) {
+        setScreenshotB64(res.data.image_b64);
+        setCaptureBounds(res.data.bounds);
+      }
     } else {
       setActionError(true);
       setActionMsg(`Capture failed: ${res.detail}`);
@@ -326,12 +342,12 @@ export function DesktopControlPage() {
               capability="Native Win32 Desktop Engine"
               reason={
                 isRemoteHost
-                  ? `Connected to remote backend (${activeBackendUrl || 'cloud'}, OS: ${status.platform || 'linux'}). Native Win32 keyboard, mouse, selection, UIA, and GDI screen capture require a local Windows backend running jarvis_desktop.dll.`
+                  ? `Connected to remote backend (${activeBackendUrl || 'cloud'}, OS: ${status.platform || 'linux'}), and no Windows PC Desktop Companion is connected yet.`
                   : 'jarvis_desktop.dll is not loaded on this host. Keyboard injection, mouse/drag control, UIA inspection, and GDI capture require Windows with the compiled native DLL.'
               }
               remediation={
                 isRemoteHost
-                  ? 'Start Jarvis locally on Windows with `jarvis serve` (port 8000) and click "Connect Local Windows Engine" below.'
+                  ? 'Keep the Jarvis Windows Desktop App running (it connects automatically to Azure via Companion WebSocket with jarvis_desktop.dll), or start `jarvis serve` locally on port 8000.'
                   : 'Run jarvis/automation/desktop/native/build.bat with MSVC Build Tools on Windows, then restart `jarvis serve`.'
               }
             />
@@ -354,7 +370,11 @@ export function DesktopControlPage() {
                 title="Live Engine Telemetry"
                 action={
                   <StatusPill tone={status?.native_engine_available ? 'success' : 'danger'} dot>
-                    {status?.native_engine_available ? 'Win32 DLL Active' : 'Unavailable'}
+                    {status?.native_engine_available
+                      ? status.transport === 'pc_companion'
+                        ? 'Win32 Companion Relay Active'
+                        : 'Win32 DLL Active'
+                      : 'Unavailable'}
                   </StatusPill>
                 }
               >

@@ -54,6 +54,17 @@ class CompanionManager:
         """Returns True if there is at least one active companion connected."""
         return len(self.active_connections) > 0
 
+    def has_device(
+        self, target_device: str = "pc", principal: AuthPrincipal | None = None
+    ) -> bool:
+        """Return True when an authorized companion of target_device is connected."""
+        actor = principal or tool_actor.get() or local_owner_principal()
+        return any(
+            self.device_types.get(cid) == target_device
+            and self._allows(cid, actor, "companion:control")
+            for cid in list(self.active_connections)
+        )
+
     async def broadcast_command(
         self,
         action: str,
@@ -86,9 +97,10 @@ class CompanionManager:
         params: dict[str, Any],
         timeout: int = 15,
         target_device: str = "pc",
+        principal: AuthPrincipal | None = None,
     ) -> dict[str, Any]:
         """Send to the newest connection of the intended device type and wait for its reply."""
-        actor = tool_actor.get() or local_owner_principal()
+        actor = principal or tool_actor.get() or local_owner_principal()
         matching = [
             cid for cid in self.active_connections
             if self.device_types.get(cid) == target_device and self._allows(cid, actor, "companion:control")
