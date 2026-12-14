@@ -1,0 +1,74 @@
+{
+  "whisper-small.en-fp16-ov/added_tokens.json": [
+    34604,
+    "560be47bea388757f8d4cc185c5d82067426cbb6361e38016dd90ddc01ab203a"
+  ],
+  "whisper-small.en-fp16-ov/config.json": [
+    1277,
+    "99bab42bf2040dc12c4f905fa98d8891ad783db26e7b2221a8fcc730c5fe5c90"
+  ],
+  "whisper-small.en-fp16-ov/generation_config.json": [
+    1926,
+    "18ac89af389de6a5d999b412bcd25dbae257a896269fbd27053800a507f1ec5b"
+  ],
+  "whisper-small.en-fp16-ov/merges.txt": [
+    456318,
+    "1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5"
+  ],
+  "whisper-small.en-fp16-ov/normalizer.json": [
+    52666,
+    "bf1c507dc8724ca9cf9903640dacfb69dae2f00edee4f21ceba106a7392f26dd"
+  ],
+  "whisper-small.en-fp16-ov/openvino_decoder_model.bin": [
+    307160220,
+    "53ffbc34e326a8c96eb4ded26f3967995be4edf8b88e442a98165fa5cadfac72"
+  ],
+  "whisper-small.en-fp16-ov/openvino_decoder_model.xml": [
+    960207,
+    "cc21b473a1a92fe85afa154c04de993c3dbb8f59b87a2468e25f948a39d17c48"
+  ],
+  "whisper-small.en-fp16-ov/openvino_detokenizer.bin": [
+    749930,
+    "7045e2ab69c216fa4ef1d129fcce4d36bcf5583f01b823279278b52626238e0c"
+  ],
+  "whisper-small.en-fp16-ov/openvino_detokenizer.xml": [
+    9699,
+    "b76ab568f8ec170dafe00836cbda0dbcff075a05ab6696877c276efb1e2113f4"
+  ],
+  "whisper-small.en-fp16-ov/openvino_encoder_model.bin": [
+    176308330,
+    "dd8dad5b32a8b7e1fee1ff9fbc84b2ed2418fb351a9637983e0921f4b37fca8a"
+  ],
+  "whisper-small.en-fp16-ov/openvino_encoder_model.xml": [
+    469182,
+    "6be017fe6d700dbcac71dbc888068afa9dcfaf0aaac17382314f96d87f965a02"
+  ],
+  "whisper-small.en-fp16-ov/openvino_tokenizer.bin": [
+    1926439,
+    "8c9def49b61ff1cdd929b1c4b035e6714f69157587ada9cbb61cb15d6248ea2b"
+  ],
+  "whisper-small.en-fp16-ov/openvino_tokenizer.xml": [
+    27011,
+    "391ee3920ae8cd1b3fdff6821b4607207dd4e04ee6827ce02b9a72580d54fdea"
+  ],
+  "whisper-small.en-fp16-ov/preprocessor_config.json": [
+    356,
+    "994838f1fa6462c8b9b3c90edada831f11f3dd8b4664634e18f4694d005c9dbf"
+  ],
+  "whisper-small.en-fp16-ov/special_tokens_map.json": [
+    2173,
+    "98bdf3ec5b32e31575b02f64b0a32bde7c0449075d34484a7df9bdd3cdeb9fb9"
+  ],
+  "whisper-small.en-fp16-ov/tokenizer.json": [
+    3855707,
+    "287537d5be89a39bd18e7e3875ad9900faa668493fb759392b8f52a492eca5db"
+  ],
+  "whisper-small.en-fp16-ov/tokenizer_config.json": [
+    282692,
+    "7498445adabf4fd836db90b0f0d979ca9dc0b543528e5d9f1912430a5879e212"
+  ],
+  "whisper-small.en-fp16-ov/vocab.json": [
+    798156,
+    "3ba3c3109ff33976c4bd966589c11ee14fcaa1f4c9e5e154c2ed7f99d80709e7"
+  ]
+}

@@ -12,6 +12,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEST = ROOT / "build" / "models"
 SOURCES = {
+    "whisper-small.en-fp16-ov": (
+        "https://huggingface.co/OpenVINO/whisper-small.en-fp16-ov/"
+        "resolve/12c7b47492597de0a3b5b552cdb0e62c81d3679a/"
+    ),
     "Qwen2.5-Coder-0.5B-Instruct-int4-ov": (
         "https://huggingface.co/OpenVINO/Qwen2.5-Coder-0.5B-Instruct-int4-ov/"
         "resolve/339876973306da551969e2d88991b7053be2029c/"
@@ -65,8 +69,13 @@ def download(url: str, target: Path, size: int, digest: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--download", action="store_true", help="Fetch missing public models")
+    parser.add_argument("--speech-small", action="store_true", help="Include Whisper Small English")
     args = parser.parse_args()
     manifest = json.loads(Path(__file__).with_suffix(".json").read_text("utf8"))
+    if args.speech_small:
+        manifest.update(
+            json.loads(Path(__file__).with_name("audit_speech_small.json").read_text("utf8"))
+        )
     missing = 0
     total = 0
     for relative, (size, digest) in manifest.items():
