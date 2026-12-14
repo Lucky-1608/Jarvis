@@ -308,10 +308,25 @@ def serve(host: str, port: int, reload: bool, wake_word: bool):
             "*node_modules*",
         ]
 
-    uvicorn.run(
-        "jarvis.server.app:app",
-        **run_kwargs,
+    # Uvicorn replays the captured signal after lifespan shutdown. On Windows
+    # SIGBREAK defaults to a CRT abort. Let Uvicorn handle it like Ctrl+C,
+    # preserving installed handlers and real startup errors.
+    import signal
+    import threading
+
+    install_break = (
+        os.name == "nt"
+        and not reload
+        and threading.current_thread() is threading.main_thread()
+        and signal.getsignal(signal.SIGBREAK) == signal.SIG_DFL
     )
+    if install_break:
+        signal.signal(signal.SIGBREAK, signal.default_int_handler)
+    try:
+        uvicorn.run("jarvis.server.app:app", **run_kwargs)
+    finally:
+        if install_break:
+            signal.signal(signal.SIGBREAK, signal.SIG_DFL)
 
 
 # ---------------------------------------------------------------------------
