@@ -300,7 +300,9 @@ async def activate_window_route(
             raise ValueError("Window identity changed")
     except (ValueError, RuntimeError, OSError) as exc:
         raise HTTPException(409, "Window unavailable or changed") from exc
-    return await asyncio.to_thread(WindowManager.activate_window, body.title, hwnd=body.hwnd)
+    return await asyncio.to_thread(
+        WindowManager.activate_window, body.title, hwnd=body.hwnd, binding=binding
+    )
 
 
 @router.post("/screenshot")

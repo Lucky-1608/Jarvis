@@ -422,7 +422,12 @@ class WindowManagerTool(Tool):
                 if not isinstance(hwnd, int) or not 0 < hwnd <= 2**63 - 1:
                     return ToolResult(success=False, error="Select a single target HWND")
                 if action == "activate":
-                    outcome = await asyncio.to_thread(WindowManager.activate_window, hwnd=hwnd)
+                    outcome = await asyncio.to_thread(
+                        WindowManager.activate_window,
+                        params.get("title"),
+                        hwnd=hwnd,
+                        binding=params["_binding"],
+                    )
                 elif action == "close":
                     outcome = await asyncio.to_thread(WindowManager.close_window, hwnd)
                 else:

@@ -37,13 +37,36 @@ class WindowManager:
 
     @classmethod
     def activate_window(
-        cls, title: str | None = None, *, hwnd: int | None = None
+        cls,
+        title: str | None = None,
+        *,
+        hwnd: int | None = None,
+        binding: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         if sys.platform != "win32":
             return {"error": "Window management is currently only supported on Windows."}
         if hwnd:
-            ok = native_desktop_engine.activate_window(hwnd)
-            return {"action": "activate", "hwnd": hwnd, "status": "success" if ok else "failed"}
+            from jarvis.automation.desktop.tools import snapshot_target
+
+            failed = {"action": "activate", "hwnd": hwnd, "status": "failed"}
+            try:
+                expected = snapshot_target(
+                    "desktop_window_manager", {"action": "activate", "hwnd": hwnd, "title": title}
+                )
+                if binding is not None and binding != expected:
+                    return failed
+                if not native_desktop_engine.activate_window(hwnd):
+                    return failed
+                current = native_desktop_engine.get_foreground_info()
+            except (OSError, RuntimeError, ValueError):
+                return failed
+            if current.get("elevated") is not False or any(
+                current.get(key) != value for key, value in expected.items()
+            ):
+                return failed
+            if title and title.casefold() not in current.get("title", "").casefold():
+                return failed
+            return {"action": "activate", **expected, "status": "success"}
         if not title:
             return {"error": "Provide window title or hwnd"}
         needle = title.strip().casefold()
@@ -58,7 +81,10 @@ class WindowManager:
         ]
         if len(matches) != 1:
             return {"error": "Select an unambiguous window handle", "status": "failed"}
-        return cls.activate_window(hwnd=int(matches[0]["hwnd"]))
+        return cls.activate_window(
+            hwnd=int(matches[0]["hwnd"]),
+            binding={key: matches[0][key] for key in ("hwnd", "pid", "process")},
+        )
 
     @classmethod
     def position_window(cls, hwnd: int, x: int, y: int, width: int, height: int) -> dict[str, Any]:
