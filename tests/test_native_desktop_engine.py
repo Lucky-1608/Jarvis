@@ -201,6 +201,85 @@ async def test_document_scope_is_rechecked_during_typing():
     assert engine.typed_chars == ["A"]
 
 
+def test_activation_fails_when_foreground_owner_changes(monkeypatch):
+    from jarvis.automation.desktop.window import WindowManager
+
+    if sys.platform != "win32":
+        pytest.skip("Windows window manager")
+    before = dict(hwnd=7, pid=11, process="demo.exe", title="draft", elevated=False)
+    monkeypatch.setattr(native_desktop_engine, "enumerate_windows", lambda: [before])
+    monkeypatch.setattr(native_desktop_engine, "activate_window", lambda hwnd: True)
+    monkeypatch.setattr(native_desktop_engine, "get_foreground_info", lambda: dict(before, pid=12))
+    result = WindowManager.activate_window("draft", hwnd=7)
+    assert result["status"] == "failed"
+
+
+def _approved_chrome_turn(tmp_path: Path, marker: str, target: dict[str, Any], text: str) -> None:
+    """Require real HTTP approvals, single-use binding, UIA and a matching HUD event."""
+    from urllib.parse import urlsplit
+
+    from audit_acceptance import ROOT, running
+    from websockets.sync.client import connect
+
+    if (ROOT / ".env").exists():
+        raise RuntimeError("Use an isolated checkout without .env")
+    area = tmp_path / "api"
+    (area / "files").mkdir(parents=True)
+    engine = native_desktop_engine
+    key = secrets.token_urlsafe(32)
+
+    def verified_editor() -> bool:
+        return (
+            engine.verify_target(**target)[0]
+            and engine.get_focused_element().get("automation_id") == "target"
+        )
+
+    with running(area, key) as (api, _):
+
+        def approved(path: str, payload: dict[str, Any]) -> dict[str, Any]:
+            assert verified_editor()
+            pending = api.post(path, json=payload).raise_for_status().json()
+            assert pending.get("status") == "awaiting_approval"
+            token = pending["approval_id"]
+            assert verified_editor()
+            api.post(f"/api/trust/approvals/{token}/approve").raise_for_status()
+            assert verified_editor()
+            signed = dict(payload, approval_id=token)
+            result = api.post(path, json=signed).raise_for_status().json()
+            assert verified_editor()
+            assert api.post(path, json=signed).status_code == 403
+            return result
+
+        hwnd = target["expected_hwnd"]
+        activation = approved("/api/desktop/window/activate", {"hwnd": hwnd, "title": marker})
+        assert activation["status"] == "success" and activation["hwnd"] == hwnd
+        assert verified_editor()
+        assert activation["pid"] == target["expected_pid"]
+        host = urlsplit(str(api.base_url)).netloc
+        with connect(
+            f"ws://{host}/api/hud/ws", additional_headers={"X-API-Key": key}, proxy=None
+        ) as ws:
+            args = dict(target)
+            args["expected_title"] = args.pop("expected_title_substr")
+            result = approved("/api/desktop/type", {**args, "text": text, "wpm": 240})
+            assert result["state"] == "completed" and result["chars_typed"] == len(text)
+            seen = []
+            for _ in range(40):
+                frame = json.loads(ws.recv(timeout=5))
+                if not frame["type"].startswith("desktop.typing_"):
+                    continue
+                assert frame["data"]["session_id"] == result["session_id"]
+                assert "target_title" not in frame["data"]
+                seen.append(frame["type"])
+                if frame["type"] == "desktop.typing_completed":
+                    assert frame["data"]["chars_typed"] == len(text)
+                    break
+            assert seen == ["desktop.typing_started", "desktop.typing_completed"]
+        # The common readback loop below waits for the Chrome renderer and window
+        # manager to publish the verified title. SendInput alone is insufficient.
+        assert verified_editor()
+
+
 async def _exercise_chrome_safety(
     scheduler: TypingScheduler,
     marker: str,
@@ -325,7 +404,9 @@ async def test_native_win32_dll_and_live_notepad_typing(
         document.write_text(
             f"<title>{marker}</title><textarea id='target' autofocus></textarea>"
             f"<script>const box=document.getElementById('target');"
-            f"box.oninput=()=>{{if(box.value==={json.dumps(text)})document.title='{marker}-verified'}};"
+            f"const sample={json.dumps(text)};"
+            f"box.oninput=()=>{{document.title='{marker}-'+(box.value===sample?'verified':"
+            "(sample.startsWith(box.value)?'prefix':'mismatch')+box.value.length)};"
             f"{probe}box.focus()</script>",
             encoding="utf8",
         )
@@ -464,16 +545,19 @@ async def test_native_win32_dll_and_live_notepad_typing(
                     await asyncio.sleep(0.01)
             yield text[3:]
 
-        result = await asyncio.wait_for(
-            scheduler.type_stream(
-                stream(),
-                config=TypingConfig(profile="turbo", wpm=480, expected_focus_id=fg["focus_id"]),
-                **target,
-            ),
-            20,
-        )
-        assert result["state"] == "completed", result["error"]
-        assert result["chars_typed"] == len(text)
+        if application == "chrome" and os.getenv("JARVIS_DESKTOP_API_ACCEPTANCE") == "1":
+            await asyncio.to_thread(_approved_chrome_turn, tmp_path, marker, target, text)
+        else:
+            result = await asyncio.wait_for(
+                scheduler.type_stream(
+                    stream(),
+                    config=TypingConfig(profile="turbo", wpm=480, expected_focus_id=fg["focus_id"]),
+                    **target,
+                ),
+                20,
+            )
+            assert result["state"] == "completed", result["error"]
+            assert result["chars_typed"] == len(text)
         if application != "chrome":
             ok, _, current = engine.verify_target(**target)
             assert ok and current["focus_id"] == fg["focus_id"]
@@ -492,6 +576,12 @@ async def test_native_win32_dll_and_live_notepad_typing(
                     return
             elif document.read_text(encoding="utf-8-sig") == text:
                 return
+        if application == "chrome":
+            title = engine.get_foreground_info().get("title", "")
+            if title.startswith(marker + "-prefix"):
+                pytest.fail("Chrome received only a prefix of the sample")
+            if title.startswith(marker + "-mismatch"):
+                pytest.fail("Chrome received a different sample")
         pytest.fail("Exact application readback did not match the test document")
     finally:
         if owned and any(
