@@ -140,6 +140,37 @@ def check_browser(api, key: str, area: Path) -> None:
         assert page.evaluate("window.__readings.length") == count
         print("speech playback, measured audio frames and stop", count, flush=True)
 
+        # Exercise the actual offline wake path without accessing the microphone.
+        before = len(sent)
+        question = api.post(
+            "/api/voice/speak", json={"text": "Hey Jarvis. What is the capital of France?"}
+        )
+        clip = base64.b64decode(question.raise_for_status().json()["audio_base64"], validate=True)
+        note = area / "wake.wav"
+        note.write_bytes(clip)
+        picker = page.get_by_label("Choose voice note")
+        draft = page.get_by_label("Review voice command")
+        picker.set_input_files(note)
+        draft.wait_for(timeout=45000)
+        assert "france" in draft.input_value().lower() and len(sent) == before
+        page.get_by_role("button", name="Discard note").click()
+        assert not draft.count() and len(sent) == before
+        picker.set_input_files(note)
+        draft.wait_for(timeout=45000)
+        assert "france" in draft.input_value().lower() and len(sent) == before
+        page.screenshot(path=area / "review.png")
+        page.evaluate("window.__readings = []")
+        with page.expect_response(
+            lambda r: urlsplit(r.url).path == "/api/chat", timeout=60000
+        ) as received:
+            page.get_by_role("button", name="Send command").click()
+        answer = received.value.json()
+        assert answer["provider"] == "openvino_local" and "paris" in answer["content"].lower()
+        page.wait_for_function("window.__readings.some(x => x > 0)", timeout=25000)
+        assert sent[before:] == ["post"]
+        page.locator("[data-core-mode=voice][data-core-state=idle]").wait_for(timeout=20000)
+        print("Chrome WAV wake, discard, explicit send, local answer and audio passed", flush=True)
+
         from PIL import Image
 
         page.evaluate("location.hash='/vision'")

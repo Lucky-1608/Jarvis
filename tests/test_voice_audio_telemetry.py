@@ -44,7 +44,7 @@ async def test_selected_devices_are_applied_and_unavailable_devices_rejected(mon
         "list_audio_devices",
         lambda: {
             "available": True,
-            "inputs": [{"index": 2}],
+            "inputs": [{"index": 2}, {"index": 3}],
             "outputs": [{"index": 4}],
         },
     )
@@ -63,6 +63,13 @@ async def test_selected_devices_are_applied_and_unavailable_devices_rejected(mon
             local_owner_principal(),
         )
     assert error.value.status_code == 422
+
+    with pytest.raises(HTTPException):
+        await voice_routes.select_voice_device(
+            voice_routes.SelectAudioDeviceRequest(input_device=3, output_device=99),
+            local_owner_principal(),
+        )
+    assert recorder.device == 2 and tts.output_device == 4
 
 
 @pytest.mark.asyncio
@@ -317,3 +324,141 @@ async def test_offline_tts_failure_does_not_send_text_to_cloud(monkeypatch) -> N
     completed = bus.get_history(EventTypes.TTS_COMPLETED)[0]
     assert completed.data["status"] == "failed"
     assert completed.data["text_sent_to_cloud"] is False
+
+
+@pytest.mark.parametrize("phase", ["listening", "transcribing", "processing", "speaking"])
+async def test_voice_interrupt_releases_session_and_preserves_identity(phase):
+    from unittest.mock import AsyncMock, Mock
+
+    from jarvis.events.bus import EventBus
+    from jarvis.server.auth import AuthPrincipal
+    from jarvis.voice.assistant import VoiceAssistant, VoiceState
+
+    voice = VoiceAssistant()
+    voice._bus = EventBus()
+    actor = AuthPrincipal(27, "member", "user", 42)
+    entered = asyncio.Event()
+
+    async def hold(*args, **kwargs):
+        entered.set()
+        await asyncio.Event().wait()
+
+    answer = SimpleNamespace(
+        content="reply", plan=None, provider="local", model="unit", latency_ms=5
+    )
+    voice._brain = SimpleNamespace(process=AsyncMock(return_value=answer))
+    voice._stt = SimpleNamespace(transcribe_bytes=AsyncMock(return_value="Question"))
+    voice._recorder = SimpleNamespace(
+        record_until_silence=AsyncMock(return_value=b"0" * 32000), stop=Mock()
+    )
+    voice._tts = SimpleNamespace(speak=AsyncMock(), stop=Mock())
+    operations = {
+        "listening": voice._recorder.record_until_silence,
+        "transcribing": voice._stt.transcribe_bytes,
+        "processing": voice._brain.process,
+        "speaking": voice._tts.speak,
+    }
+    operations[phase].side_effect = hold
+    session = asyncio.create_task(voice.listen_and_respond(actor))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        if phase in ("processing", "speaking"):
+            voice._brain.process.assert_awaited_once_with(
+                "Question", channel="voice", principal=actor
+            )
+        voice.interrupt()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(session, 1)
+        assert voice.state_machine.state == VoiceState.IDLE
+        assert voice._recorder.stop.called and voice._tts.stop.called
+        events = voice._bus.get_history("voice.state_changed")
+        assert events and all((e.user_id, e.organization_id) == (27, 42) for e in events)
+        assert events[-1].data["state"] == "idle"
+        operations[phase].side_effect = None
+        assert (await voice.listen_and_respond(actor))["response"] == "reply"
+    finally:
+        if not session.done():
+            session.cancel()
+            await asyncio.gather(session, return_exceptions=True)
+
+
+def test_voice_host_routes_refuse_foreign_and_device_sessions():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from jarvis.server.auth import AuthPrincipal, get_current_principal
+
+    app = FastAPI()
+    app.include_router(voice_routes.router)
+    with TestClient(app) as client:
+        for actor in [
+            AuthPrincipal(2, "other", "admin", 2),
+            AuthPrincipal(1, "paired", "admin", 1, device_id="phone"),
+            AuthPrincipal(1, "member", "user", 1),
+        ]:
+            app.dependency_overrides[get_current_principal] = lambda: actor
+            assert client.get("/voice/state").status_code == 403
+            assert client.get("/voice/devices").status_code == 403
+            assert client.post("/voice/devices/select", json={"input_device": 1}).status_code == 403
+            assert client.post("/voice/interrupt").status_code == 403
+            assert (
+                client.post("/voice/wake", files={"file": ("bad.wav", b"not audio")}).status_code
+                == 403
+            )
+
+
+def test_wake_clip_rejects_invalid_and_truncated_wav_without_stt():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from jarvis.server.auth import get_current_principal
+
+    app = FastAPI()
+    app.include_router(voice_routes.router)
+    app.dependency_overrides[get_current_principal] = local_owner_principal
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", ""))
+        wav.writeframes(bytes(16000))
+    with TestClient(app) as client:
+        for data in (b"", b"RIFF", buf.getvalue()[:-2]):
+            res = client.post("/voice/wake", files={"file": ("invalid.wav", data)})
+            assert res.status_code == 422
+
+
+async def test_companion_cannot_inject_commands_into_local_wake(monkeypatch):
+    from unittest.mock import Mock
+
+    from jarvis.events.bus import Event, EventBus, EventTypes
+    from jarvis.server.auth import AuthPrincipal
+    from jarvis.server.routes.hud import event_visible
+    from jarvis.voice.wake_word import WakeWordDetector
+
+    detector = WakeWordDetector()
+    detector._bus = EventBus()
+    show = Mock()
+    handler = Mock()
+    detector.on_wake(handler)
+    monkeypatch.setattr(detector, "_activate_pc_window", show)
+    event = Event(
+        type=EventTypes.WAKE_WORD_DETECTED,
+        source="companion",
+        data={"text": "Jarvis, open notes"},
+        user_id=1,
+        organization_id=1,
+    )
+
+    async def emit():
+        await detector._bus.publish(event)
+
+    monkeypatch.setattr(detector, "_listen", emit)
+    await detector.start()
+    assert not detector.is_active
+    await emit()
+    show.assert_called_once()
+    handler.assert_not_called()
+    assert not event_visible(event, AuthPrincipal(1, "device", "admin", 1, device_id="phone"))
+    assert event_visible(event, local_owner_principal())
+    assert detector.command_after_wake("Hey, Jarvis. Open notes") == "Open notes"
+    assert not detector.command_after_wake("I told Jarvis to open notes")
+    assert not detector.command_after_wake("Jarvisson opens notes")
