@@ -58,6 +58,8 @@ jobs:
           rm -rf .git .github tests docs jarvis/frontend/android jarvis/frontend/src-tauri jarvis/frontend/src jarvis/frontend/public
 
       - name: 'Deploy to Azure Web App'
+        # Skip only deployment for the integration push from the previous main tip.
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before && github.event.before != '00f9d139f0d52291cae7298b88d5775e691569b5')
         uses: azure/webapps-deploy@v3
         id: deploy-to-webapp
         with:
