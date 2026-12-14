@@ -290,6 +290,77 @@ def browser_walk(api: httpx.Client, area: Path, key: str) -> None:
                 print("Denied microphone recovered without opening a voice turn", flush=True)
             if route == "/desktop":
                 assert page.locator("#typing-profile option").count() == 5
+            if route == "/developer?tab=workspace":
+                # Projects and files share one route. Exercise a different task on each visit.
+                page.get_by_role("button", name="Index Project", exact=True).first.click()
+                files = page.get_by_label("Filter project files")
+                files.wait_for()
+                if i == 10:
+                    page.get_by_text("class Planet", exact=True).first.wait_for()
+                    print("project index and Python symbols passed", flush=True)
+                else:
+                    files.fill("not-an-indexed-file-876")
+                    page.get_by_text("Files (0)", exact=True).wait_for()
+                    files.fill("orbit.py")
+                    page.get_by_role("button", name="sample/orbit.py", exact=True).click()
+                    assert page.get_by_label("Target file path").input_value() == "sample/orbit.py"
+                    print("file filter, no results and open in patch editor passed", flush=True)
+            if route == "/developer":
+                path = area / "files" / "sample" / "orbit.py"
+                before = path.read_bytes()
+                search = page.get_by_label("Search codebase")
+                search.fill("class Planet")
+                search.press("Enter")
+                page.get_by_text("sample/orbit.py:1", exact=True).first.click()
+                assert page.get_by_label("Target file path").input_value() == "sample/orbit.py"
+                assert b"        pass" in before
+                page.get_by_label("Original code snippet").fill("pass")
+                replacement = page.get_by_label("Proposed replacement code")
+                replacement.fill("return 2")
+                with page.expect_response(
+                    lambda r: urlsplit(r.url).path == "/api/developer/patch/propose"
+                ) as diff:
+                    page.get_by_role("button", name="Generate Unified Diff").click()
+                assert diff.value.ok and "+        return 2" in diff.value.json()["unified_diff"]
+                request = page.get_by_role("button", name="Request patch approval")
+                request.wait_for()
+                assert path.read_bytes() == before
+                replacement.fill("return 3")
+                assert not request.count()
+                replacement.fill("return 2")
+                request.click()
+                apply = page.get_by_role("button", name="Apply approved patch")
+                apply.wait_for()
+                assert path.read_bytes() == before
+                page.get_by_role("button", name="Approval center (").click()
+                patch = (
+                    page.get_by_role("dialog", name="Pending approvals")
+                    .get_by_text("coding_apply_patch", exact=True)
+                    .locator("../..")
+                )
+                assert "sample/orbit.py" in patch.inner_text()
+                with page.expect_response(
+                    lambda r: urlsplit(r.url).path.endswith("/approve")
+                ) as approved:
+                    patch.get_by_role("button", name="Approve", exact=True).click()
+                assert approved.value.ok and path.read_bytes() == before
+                page.get_by_role("button", name="Approval center (").click()
+                apply.click()
+                page.get_by_text("Applied to sample/orbit.py", exact=True).wait_for()
+                assert path.read_bytes() == before.replace(b"pass", b"return 2")
+                page.screenshot(path=str(area / "patch.png"))
+                print(
+                    "browser search, preview, changed input, approval menu and exact edit passed",
+                    flush=True,
+                )
+            if route == "/developer?tab=terminal":
+                page.get_by_label("Pytest target path").fill(
+                    "fixture/data/worktrees/edit/test_sum.py"
+                )
+                page.get_by_role("button", name="Run Pytest", exact=True).click()
+                page.get_by_text("Exit code 0", exact=True).wait_for(timeout=60000)
+                page.get_by_text("1 passed", exact=False).first.wait_for()
+                print("browser pytest against repaired Git worktree passed", flush=True)
             if route == "/memory?tab=graph":
                 page.get_by_text("Index an authorized code folder").click()
                 page.get_by_label("Graph project name").fill("orbit")
