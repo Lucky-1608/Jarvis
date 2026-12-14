@@ -10,7 +10,9 @@ import secrets
 import subprocess
 import sys
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from pathlib import Path
+from typing import Any
 
 import psutil
 import pytest
@@ -121,7 +123,10 @@ async def test_typing_scheduler_unicode_profiles_pause_cancel_and_guards():
 
 
 @pytest.mark.asyncio
-async def test_policy_emergency_stop_halts_native_engine():
+async def test_policy_emergency_stop_halts_native_engine(tmp_path, monkeypatch):
+    monkeypatch.setattr(policy_engine, "_state_file", lambda: tmp_path / "policy.json")
+    if policy_engine.is_paused or native_desktop_engine.is_emergency_stopped:
+        pytest.skip("Operator stop already active")
     fake = _FakeDesktopEngine()
     sched = TypingScheduler(engine=fake)  # type: ignore[arg-type]
     policy_engine.pause_autonomous_execution()
@@ -166,12 +171,131 @@ def _is_restricted_sandbox_token() -> bool:
         return False
 
 
+async def test_desktop_progress_is_scoped_to_the_invoking_workspace():
+    from jarvis.events.bus import EventBus
+    from jarvis.server.auth import AuthPrincipal
+    from jarvis.server.routes.hud import event_visible
+
+    scheduler = TypingScheduler(_FakeDesktopEngine())  # type: ignore[arg-type]
+    scheduler._bus = EventBus()
+    await scheduler.type_text("A", user_id=1, organization_id=8)
+    event = scheduler._bus.get_history("desktop.typing_completed")[0]
+    assert event_visible(event, AuthPrincipal(1, "owner", "admin", 8))
+    assert not event_visible(event, AuthPrincipal(1, "owner", "admin", 9))
+    assert not event_visible(event, AuthPrincipal(2, "viewer", "user", 8))
+    assert "target_title" not in event.data
+    assert event.data["chars_typed"] == 1
+
+
+async def test_document_scope_is_rechecked_during_typing():
+    class ChangedDocument(_FakeDesktopEngine):
+        def verify_target(self, **kwargs):
+            if self.typed_chars and kwargs.get("expected_title_substr") == "Untitled":
+                return False, "Target window title mismatch", {}
+            return super().verify_target(**kwargs)
+
+    engine = ChangedDocument()
+    scheduler = TypingScheduler(engine)  # type: ignore[arg-type]
+    result = await scheduler.type_text("AB", expected_title_substr="Untitled")
+    assert result["state"] == "error"
+    assert engine.typed_chars == ["A"]
+
+
+async def _exercise_chrome_safety(
+    scheduler: TypingScheduler,
+    marker: str,
+    target: dict[str, Any],
+    focus_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Read back real keyboard events only on the inert, isolated test page."""
+    from jarvis.providers.base import Message
+    from jarvis.providers.openvino_local import OpenVINOLocalProvider
+
+    engine = native_desktop_engine
+    provider = OpenVINOLocalProvider()
+    sample: list[str] = []
+
+    async def readback(expected: str) -> None:
+        async with asyncio.timeout(4):
+            while True:
+                current = engine.get_foreground_info()
+                assert current["hwnd"] == target["expected_hwnd"]
+                assert current["pid"] == target["expected_pid"]
+                if marker + "-" + expected + "-end" in current["title"]:
+                    return
+                await asyncio.sleep(0.03)
+
+    async def generated() -> AsyncIterator[str]:
+        prompt = Message(role="user", content="List the English names of numbers one to fifty.")
+        async with aclosing(provider.chat_stream([prompt], temperature=0, max_tokens=180)) as parts:
+            async for part in parts:
+                for char in part.content:
+                    if char.isascii() and char.isalnum():
+                        sample.append(char)
+                        yield char
+                        if len(sample) == 1:
+                            await readback(char)
+                            assert provider.busy, "No generation overlap with native readback"
+                        if len(sample) == 12:
+                            return
+
+    async with asyncio.timeout(60):
+        result = await scheduler.type_stream(
+            generated(),
+            config=TypingConfig(expected_focus_id=focus_id, max_queue_size=2, wpm=240),
+            **target,
+        )
+        assert result["state"] == "completed", result["error"]
+        assert len(sample) == result["chars_typed"] == 12
+        assert not provider.busy
+        await readback("".join(sample))
+        # A '!' on this page moves focus to a second inert input in the SAME window.
+        lost = await scheduler.type_text(
+            "!X", config=TypingConfig(expected_focus_id=focus_id, wpm=30), **target
+        )
+        assert lost["state"] == "error" and "focus" in lost["error"].casefold()
+        assert lost["chars_typed"] == 1
+        await readback("moved")
+        ok, _, fg = engine.verify_target(**target)
+        assert ok and fg["focus_id"] != focus_id
+        assert engine.get_focused_element().get("automation_id") == "sink"
+        # Use the real stop hooks and persist only to this disposable session.
+        monkeypatch.setattr(policy_engine, "_state_file", lambda: tmp_path / "policy.json")
+        assert not engine.is_emergency_stopped
+        try:
+            job = asyncio.create_task(
+                scheduler.type_text(
+                    "ABCD", config=TypingConfig(expected_focus_id=fg["focus_id"], wpm=10), **target
+                )
+            )
+            try:
+                await readback("sinkA")
+                policy_engine.pause_autonomous_execution()
+                stopped = await job
+                assert engine.is_emergency_stopped and stopped["state"] == "emergency_stopped"
+                assert stopped["chars_typed"] == 1
+                await asyncio.sleep(1.3)
+                await readback("sinkA")
+            finally:
+                if not job.done():
+                    scheduler.cancel()
+                    await job
+        finally:
+            if (tmp_path / "policy.json").exists():
+                policy_engine.resume_autonomous_execution()
+                engine.reset_emergency_stop()
+
+
 @pytest.mark.skipif(
     sys.platform != "win32" or os.environ.get("JARVIS_DESKTOP_ACCEPTANCE") != "1",
     reason="Requires explicit interactive Windows acceptance session",
 )
 @pytest.mark.parametrize("application", ["notepad", "chrome", "vscode"])
-async def test_native_win32_dll_and_live_notepad_typing(application: str, tmp_path: Path) -> None:
+async def test_native_win32_dll_and_live_notepad_typing(
+    application: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Use a unique temporary document. Never select an existing application by class."""
     engine = native_desktop_engine
     assert engine.is_available
@@ -185,12 +309,24 @@ async def test_native_win32_dll_and_live_notepad_typing(application: str, tmp_pa
     programs = Path(os.environ["ProgramFiles"])
     text = "Jarvis \u03b1\u03b2\u03b3 \U0001f680"
     if application == "chrome":
+        extended = os.getenv("JARVIS_DESKTOP_SAFETY_ACCEPTANCE") == "1"
+        probe = ""
+        if extended:
+            probe = (
+                "const sink=document.createElement('textarea');sink.id='sink';"
+                "document.body.appendChild(sink);"
+                f"const report=v=>document.title='{marker}-'+v+'-end';"
+                "sink.oninput=()=>report('sink'+sink.value);"
+                "box.addEventListener('input',()=>{"
+                f"const v=box.value.slice({json.dumps(text)}.length);"
+                "if(v.endsWith('!')){sink.focus();report('moved')}else if(v)report(v)});"
+            )
         document = document.with_suffix(".html")
         document.write_text(
             f"<title>{marker}</title><textarea id='target' autofocus></textarea>"
             f"<script>const box=document.getElementById('target');"
             f"box.oninput=()=>{{if(box.value==={json.dumps(text)})document.title='{marker}-verified'}};"
-            "box.focus()</script>",
+            f"{probe}box.focus()</script>",
             encoding="utf8",
         )
         executable = programs / "Google/Chrome/Application/chrome.exe"
@@ -349,6 +485,10 @@ async def test_native_win32_dll_and_live_notepad_typing(application: str, tmp_pa
                     w["hwnd"] == hwnd and marker + "-verified" in w["title"]
                     for w in engine.enumerate_windows()
                 ):
+                    if extended:
+                        await _exercise_chrome_safety(
+                            scheduler, marker, target, fg["focus_id"], monkeypatch, tmp_path
+                        )
                     return
             elif document.read_text(encoding="utf-8-sig") == text:
                 return
@@ -408,6 +548,8 @@ def test_desktop_tools_registry_and_native_cursor_exports():
         ):
             assert hasattr(dll, sym), f"Missing C++ export {sym}"
         # Verify emergency stop cleanly refuses drag & UIA click
+        if native_desktop_engine.is_emergency_stopped:
+            pytest.skip("Operator stop already active")
         native_desktop_engine.emergency_stop()
         try:
             assert native_desktop_engine.drag_mouse(20, 20, start_x=10, start_y=10) is False
