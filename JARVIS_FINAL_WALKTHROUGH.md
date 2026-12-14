@@ -34,23 +34,23 @@ Start with [installation](#c2), [manual verification](#c14) or [open gates](#c23
 
 ## 1. Executive summary
 
-Of 40 scenarios, 36 passed in their stated scope (90%), three are blocked (7.5%) and one remains incomplete (2.5%). This includes local inference, authentication, policy approvals, memory, cited local research, scheduling, MCP, project edits, and live Windows input in isolated Notepad and Chrome. The browser visited 30 workspace entries, including the shared project and file view. Physical audio and VS Code are deferred at the owner’s request. Prior-client compatibility, live accounts and production deployment remain unqualified.
+Of 40 scenarios, 39 passed in their stated scope (97.5%). E40 remains incomplete (2.5%). No scenario is currently classed as externally blocked. One physical voice run passed with the laptop microphone and USB headphones. Headset microphone wake attempts failed. The browser visited 30 workspace entries. Notepad and Chrome passed scoped native input checks. VS Code lost foreground and received no input. Signed clients, live accounts and production deployment remain unqualified.
 
-Python package 0.1.0, web package 1.0.0. Started from main `00f9d139f0d52291cae7298b88d5775e691569b5`. The staged integration was captured separately at `d632812d48eed006a125fd6f18d1750232d55fcc`. Latest audited application `acaf4b6`, acceptance checks `f845d72` and the C01 browser follow-up, previous baseline `ccaa248`. Cleanup commit `9499bb4`. Screenshots include `13f8c19`, `fc8e7b1`, `ccaa248` and `35deff1`. No changes merged or pushed. See chapter 20 for exclusions. The audit worktree is `build/audit` relative to the original main checkout. Run the commands from inside that worktree.
+Python package 0.1.0, web package 1.0.0. Started from main `00f9d139f0d52291cae7298b88d5775e691569b5`. The staged integration was captured separately at `d632812d48eed006a125fd6f18d1750232d55fcc`. Latest audited application `d932265`, acceptance checks `45c181f` and earlier C01 browser follow-up `612fcc2`, previous baseline `ccaa248`. Cleanup commit `9499bb4`. Screenshots include `13f8c19`, `fc8e7b1`, `ccaa248` and `35deff1`. No changes merged or pushed. See chapter 20 for exclusions. The audit worktree is `build/audit` relative to the original main checkout. Run the commands from inside that worktree.
 
 None of the five original prompts or the DesktopAgentTest C reference was located. Counts describe the reconstructed acceptance register only. It counts distinct checks, including 40 scenario gates separately from subsystem checks. A partial row can include untested or missing pieces. Zero confirmed missing rows would not establish completeness. Historical rows retain their own IDs below the current matrix and are excluded from the denominator to avoid combining duplicate, differently scoped requests.
 
 | Current evidence | Checks | Share |
 | --- | --- | --- |
-| VERIFIED_WORKING | 131 | 15.07% |
+| VERIFIED_WORKING | 144 | 16.57% |
 | IMPLEMENTED_NOT_VERIFIED | 0 | 0.00% |
-| PARTIALLY_IMPLEMENTED | 638 | 73.42% |
+| PARTIALLY_IMPLEMENTED | 641 | 73.76% |
 | BROKEN | 0 | 0.00% |
 | NOT_IMPLEMENTED | 0 | 0.00% |
-| BLOCKED_EXTERNAL_DEPENDENCY | 100 | 11.51% |
+| BLOCKED_EXTERNAL_DEPENDENCY | 84 | 9.67% |
 | Total | 869 | 100% |
 
-Changes are independent of status. Preserved 688, new 16, repaired 165. A preserved scope can still need repairs.
+Changes are independent of status. Preserved 686, new 16, repaired 167. A preserved scope can still need repairs.
 
 <a id="c2"></a>
 
@@ -153,18 +153,18 @@ The group key joins the owner and phase here to the per-feature rows in chapter 
 
 | Assignment | Verified | Unverified | Partial | Broken | Missing | Blocked |
 | --- | --- | --- | --- | --- | --- | --- |
-| Codex | 31 | 0 | 114 | 0 | 0 | 30 |
+| Codex | 35 | 0 | 120 | 0 | 0 | 20 |
 | OpenCode | 16 | 0 | 113 | 0 | 0 | 36 |
 | Copilot | 7 | 0 | 61 | 0 | 0 | 2 |
-| Cursor | 13 | 0 | 94 | 0 | 0 | 21 |
-| Antigravity | 14 | 0 | 154 | 0 | 0 | 3 |
+| Cursor | 17 | 0 | 92 | 0 | 0 | 19 |
+| Antigravity | 16 | 0 | 153 | 0 | 0 | 2 |
 | Integration | 1 | 0 | 22 | 0 | 0 | 0 |
 | Database | 3 | 0 | 8 | 0 | 0 | 2 |
 | QA | 3 | 0 | 30 | 0 | 0 | 1 |
 | Security | 3 | 0 | 18 | 0 | 0 | 0 |
 | Performance | 1 | 0 | 10 | 0 | 0 | 2 |
 | Operations | 3 | 0 | 13 | 0 | 0 | 0 |
-| Acceptance | 36 | 0 | 1 | 0 | 0 | 3 |
+| Acceptance | 39 | 0 | 1 | 0 | 0 | 0 |
 
 | Group | Assignment and section | Entry and dependency | UI hash or access | Related test | Acceptance exercise |
 | --- | --- | --- | --- | --- | --- |
@@ -524,7 +524,7 @@ Jarvis uses an independent hash shell. The local VAS.AI reference at cd15c6633d1
 | --- | --- | --- | --- |
 | W01 Command Center | #/ | Open search with Ctrl+K | Ctrl+K focus and Escape passed |
 | W02 AI Chat | #/chat | Select a provider or specialist, send a draft then stop | Local Qwen, Finance, identity and Stop passed |
-| W03 Immersive Voice | #/voice | Review a WAV before sending | Chrome discard, one confirmed send, local answer, playback and Stop passed in earlier checks. New microphone mode remains unverified |
+| W03 Immersive Voice | #/voice | Select the mic and output, record one wake phrase, review and send | Live Intel microphone, AB13X output, spoken question, answer and Stop passed. See chapter 10 for the headset microphone limitation |
 | W04 Agent Studio | #/agents | Match 39 definitions | Navigation smoke only |
 | W05 Execution Inspector | #/agents?tab=inspector | Open an execution trace | Navigation smoke only |
 | W06 Desktop Control | #/desktop | Select a window and profile | Five choices rendered. Approved HTTP activation, literal input and HUD receipts passed separately. Full browser control sequence pending |
@@ -553,7 +553,7 @@ Jarvis uses an independent hash shell. The local VAS.AI reference at cd15c6633d1
 | W29 Notifications | #/monitor?tab=notifications | Find the reminder | Navigation smoke only |
 | W30 Settings | #/settings | Inspect preferences | Navigation smoke only |
 
-The WebGL core uses shader deformation, translucent layers and particles. The viewport selects a 2D fallback, reacts to visibility and lowers quality on slow frame samples. Audio hardware and the remaining transitions need verification. The following are actual Chrome captures from run `audit-24181e1f`.
+The WebGL core uses shader deformation, translucent layers and particles. The viewport selects a 2D fallback, reacts to visibility and lowers quality on slow frame samples. Chapter 10 covers measured shader activity in Voice Mode. Other transitions and sustained performance need separate checks. The following are actual Chrome captures from run `audit-24181e1f`.
 
 ![Jarvis command](docs/images/jarvis-command.png)
 
@@ -585,7 +585,7 @@ Actual Chrome captures from `inference-f2e88143` and `inference-bd36e9fa`. The s
 
 ![Voice playing local speech](docs/images/jarvis-speaking.png)
 
-The voice workspace uses the browser's input devices. Browser speech recognition requires a separate session opt-in and can send audio to the browser vendor. Leave it off for local recognition and also check the configured backend. Preview and manual speech never initiate a microphone session. The analyzer releases its output connection on Stop or completion. The voice engine defaults to its own installed voice for local synthesis.
+The voice workspace lists browser input devices and supports named Web Audio outputs where available. A specific selection applies to the current tab. A new tab starts with system routing. Confirm the output before enabling speech. Browser speech recognition requires a separate session opt-in and can send audio to the browser vendor. Leave it off for local recognition and also check the configured backend. Preview and manual speech never initiate a microphone session. The analyzer releases its output connection on Stop or completion. The voice engine defaults to its own installed voice for local synthesis.
 
 <a id="c9"></a>
 
@@ -601,7 +601,7 @@ python -m pytest -q -rs tests/test_native_desktop_engine.py -k "not vscode" --ba
 Remove-Item Env:JARVIS_DESKTOP_ACCEPTANCE
 ```
 
-Choose a new, unused `--basetemp` value on every run. Pytest clears a reused directory. Use a dedicated Windows desktop at the same integrity level. Only marked temporary Notepad documents and isolated Chrome pages are in the selected run. Close only those disposable windows. The earlier VS Code trial lost foreground or could not identify the editor. No input was sent there. That target is deferred. Never use a production form or terminal. No foreground or UIPI override is required.
+Choose a new, unused `--basetemp` value on every run. Pytest clears a reused directory. Use a dedicated Windows desktop at the same integrity level. Only marked temporary Notepad documents and isolated Chrome pages are in the selected run. Close only those disposable windows. In `live-e80b7699` VS Code lost foreground. The guard sent no input to that target. Close competing windows and verify focus manually before trying again. Never use a production form or terminal. No foreground or UIPI override is required.
 
 1. In Desktop Control list windows, confirm title, process ID and window handle. Activate only your scratch editor. Inspect the focused UI Automation element. Check permissions and approve only that target. Test one still capture in a non-sensitive session.
 2. Select slow 35, natural 65, fast 115, turbo 240 or custom 10–600 WPM. Choose sentence and paragraph delays. First type `Alpha αβγ 🚀` in a disposable document. Use indented multiline code only in an editor where Enter has no external effect.
@@ -625,7 +625,23 @@ python -m pytest -q -rs tests/test_native_desktop_engine.py --basetemp=build/liv
 
 3. Inspect the JUnit file and the temporary API log. Activation and literal typing each require a distinct approval. Both replay attempts must return 403. The Chrome page signals an exact text match through its own title. The HUD must report the same user-scoped typing session, with no target title. Live9 passed after allowing the existing browser readback loop to wait for the renderer.
 4. The controlled test feeds only 12 ASCII letters or digits from the local model through a two-character queue into this inert test page. The first character must appear while generation remains active. The page deliberately shifts focus on the next test. A second character must be rejected. The final test confirms a policy stop after A prevents BCD beyond the next scheduled keystroke. It writes stop state only under the test directory. Close the disposable shell after testing.
-5. The product stream route `POST /api/desktop/type` permits model-generated input only in verified Notepad. The fixture tests the scheduler in Chrome and separately approves literal Chrome input. End-to-end Notepad generation via that route, full profile calibration, other application controls, higher-privilege denial, mouse ownership and capture remain open. Stop on any unexpected target or incorrect readback.
+5. The product stream route `POST /api/desktop/type` permits model-generated input only in verified Notepad. The fixture tests the scheduler in Chrome and separately approves literal Chrome input. A partial live stream via the Notepad route passed below. Full profile calibration, other application controls, higher-privilege denial, physical mouse ownership and capture remain open. Stop on any unexpected target or incorrect readback.
+
+### N10 | Approved pause, resume and cancellation
+
+On a private Windows desktop with the chapter 2 model environment, close existing Notepad windows yourself after saving your work. Use a fresh terminal and a unique output directory. This is a real keyboard test. Do not switch apps during input.
+
+```powershell
+$env:JARVIS_DESKTOP_ACCEPTANCE = "1"
+$env:JARVIS_NOTEPAD_STREAM_TEST = "1"
+$run = "live-" + [guid]::NewGuid().ToString("N").Substring(0,8)
+python -m pytest tests/test_native_desktop_engine.py -q -s -rs --tb=short -k "and_live_notepad_typing and notepad and not chrome and not vscode" --basetemp="build/$run" --junitxml="build/$run.xml" -o cache_dir="build/$run-cache"
+Remove-Item Env:JARVIS_DESKTOP_ACCEPTANCE, Env:JARVIS_NOTEPAD_STREAM_TEST
+```
+
+1. The fixture starts the local API first. It opens a fresh document, checks the window, PID, document marker and focused control, types a Unicode sample, saves and checks the file.
+2. It requests approval for a prompt about seasons, invokes `POST /api/desktop/type`, polls the live character count, pauses and verifies stability, resumes, cancels and rejects approval reuse. Only the authorized temporary editor may receive anything.
+3. Require exact prefix preservation and the saved length increase to equal the delivered count. Inspect `build/live-1cfe6b96.xml` and the run's `notepad-api/api.log`. The final run passed after nine generated characters in 13.89 s total. This verifies intentional partial output, not completion of a whole paragraph. Stop on focus loss. Close only the disposable document if it remains open. Keep the run folder for evidence.
 
 <a id="c10"></a>
 
@@ -641,7 +657,36 @@ At `#/vision`, Capture Frame requests a display-only approval. Analyze Screen, C
 
 Compare Scenes accepts two individual PNG or JPEG files of up to 3 MiB and eight megapixels each. Compare faces locally additionally requires a loopback host, an owner session, both ONNX files and fresh consent. The endpoint returns only a cosine similarity and backend metadata. It does not enroll subjects, store templates or participate in login. A number is insufficient to identify someone. No consenting photo pair was available. Verified cases cover access, explicit consent, input bounds, unavailable configuration and rejection of blank images.
 
-The optional Record wake phrase control requests a browser microphone, stops after silence or eight seconds, and discards capture when the page is hidden. This path is unverified on hardware. The browser recognition option and streaming STT channel are excluded from this review path. Configuration of a local speech engine and a trusted server is required. The live Windows microphone and speaker test is deferred. It is excluded from default regression runs. `tests/audit_voice_device.py` requires both the explicit audio environment opt-in and the audible playback flag. Running it with neither returns 1 before opening any device.
+### A10 | Local spoken command and output routing
+
+In Chrome open **Voice Mode**. Under **Voice & Audio Configuration**, choose **Microphone Array (Intel...)** under Microphone and **Speakers (AB13X USB Audio)** under Play speech through for the verified setup. Windows labels these particular earphones as speakers. Check your actual devices before pressing Preview. Keep browser speech recognition off. The screenshot shows both controls during the earlier muted headset routing check.
+
+![Named microphone and output selectors during the muted check](docs/images/jarvis-audio-routing.png)
+
+1. Use a private Windows session with a trusted loopback backend and a local speech model. Start with low earphone volume. Choose **Record wake phrase** and say `Hey Jarvis, what is the capital of France?` once. The microphone stops on silence or at the eight-second timer. Hiding the tab cancels wake recording.
+2. Inspect the draft. Reject unexpected words with **Discard note**. A missed phrase, cancellation or a rejected draft must never dispatch a chat request. **Send command** is the explicit action. This is a single authorized recording. There is no claim of always-on wake detection.
+3. Expect one reply containing Paris, speaking motion and an immediate return to idle on **Barge-In / Stop**. Mute or select another device before removing headphones. A missing pinned device must prevent speech. The system-default option follows the operating system and can change when headphones are disconnected.
+4. For the exact automated reproduction use the chapter 2 exports with the following additions. The optional model fetch downloads about 493 MB into `build/models` from a pinned OpenVINO revision. The script verifies file sizes and hashes. The live test uses one deliberate button click in a disposable Chrome window and sends only the exact fixed command to the local model after recognition. It interrupts the reply after a short sample. Use an isolated checkout without `.env`.
+
+```powershell
+python tests/audit_models.py --speech-small --download
+python tests/audit_models.py --speech-small
+$env:OPENVINO_WHISPER_PATH = (Resolve-Path build/models/whisper-small.en-fp16-ov).Path
+$env:JARVIS_AUDIO_ACCEPTANCE = "1"
+$env:JARVIS_AUDIO_DEVICE = "AB13X USB Audio"
+$env:JARVIS_AUDIO_INPUT = "Microphone Array (Intel"
+python tests/audit_voice_device.py --preflight
+python tests/audit_voice_device.py --speak-live
+Remove-Item Env:JARVIS_AUDIO_ACCEPTANCE, Env:JARVIS_AUDIO_DEVICE, Env:JARVIS_AUDIO_INPUT
+```
+
+The preflight mutes Chrome and checks the named destination, interruption and refusal of an unavailable sink. It enumerates devices without capturing audio. The separate `--wav-regression` mode substitutes a generated WAV for the mic and is browser regression evidence only. The opt-in `--play-aloud` mode sends a synthesized challenge to the named WASAPI output. Do not use that mode in a shared space. No test changes system sound settings.
+
+**Observed** in `acoustic-c0a3560f` using the Intel array, Whisper Small English on CPU, local OpenVINO text inference and pyttsx3. One microphone track ended before the recorder stop event. A single offline wake produced the exact question. Only one chat request was sent. The answer included Paris. The selected AB13X sink carried the response and the playback analyser stopped after interruption. Measured 1,101 nonzero capture frames and 77 nonzero playback frames. The WebGL observer counted 4,416 nonzero `uAmplitude` writes while listening and 492 while speaking. These are shader updates, not FPS. The script verified the output route and signal. It cannot independently measure perceived loudness.
+
+The headset mic produced sound but failed to trigger wake in `acoustic-e72e348e`, `acoustic-8780fcc7` and `acoustic-867f867a`. The latter two used Tiny and Small respectively. `acoustic-aea96d84` timed out before the browser confirmed track release. The updated recorder stops tracks synchronously when stopping capture. `acoustic-93387c60` verified this using generated input. Retain the failed runs as evidence of setup sensitivity. If no draft appears, check the mic in Windows and the browser, speak toward the selected mic and review model availability. Do not relax wake matching or enable cloud recognition to obtain a pass.
+
+**Source and cleanup.** See `tests/audit_voice_device.py`, `jarvis/frontend/src/pages/VoicePage.tsx`, `hooks/useVoiceRecorder.ts`, `hooks/useAudioAnalyzer.ts`, `lib/speechOutput.ts` under the frontend source root and `jarvis/server/routes/voice.py`. The harness closes its browser and server. Review `build/acoustic-*/api.log` locally. No live recording is intentionally saved by the harness. Keep run data private and revoke browser mic permission when no longer needed.
 
 <a id="c11"></a>
 
@@ -758,8 +803,8 @@ For E01–E40 use this Windows environment, the corresponding subsystem exercise
 | ID | Scenario | Step and prerequisites | Expected | Observed or blocking reason | Gate | Test family |
 | --- | --- | --- | --- | --- | --- | --- |
 | E01 | Text stream | Chat, ask for a two-paragraph explanation and observe successive frames | Several deltas and one completion with model | OpenVINO Qwen streamed 72 deltas and a terminal frame in inference-bd36e9fa | PASS | Conversation |
-| E02 | Speech loop | Voice, say a harmless question then interrupt playback | Recognized text and audible reply, then silence | Local WAV, STT, reviewed Chrome submission, local model answer and playback passed. Physical microphone and speaker trial deferred by owner | BLOCKED | Voice |
-| E03 | Wake word | Enable wake word in an authorized session, say Hey Jarvis | Exactly one listening session | One local wake callback from PCM. In Chrome a WAV opened one review draft, discard sent nothing. Physical wake session deferred | BLOCKED | Voice |
+| E02 | Speech loop | Voice, say a harmless question then interrupt playback | Recognized text and audible reply, then silence | acoustic-c0a3560f. Intel array to reviewed question, local answer with Paris, 77 nonzero AB13X playback frames, Stop and idle | PASS | Voice |
+| E03 | Wake word | Enable wake word in an authorized session, say Hey Jarvis | Exactly one listening session | acoustic-c0a3560f. One authorized wake capture, one track ended, one offline draft, no chat until Send and one request after approval | PASS | Voice |
 | E04 | Native typing | Run the live Windows procedure in chapter 9 | Unique editor receives each character | live7 launched isolated Notepad, sent individual characters and checked the saved UTF-8 document | PASS | Win32 |
 | E05 | Live generation | Use a slow profile and a long generated draft | First character before final token | live9 Chrome fixture read back the first filtered character while OpenVINO was busy. Exactly 12 alphanumeric characters verified. Scheduler path only | PASS | Win32 |
 | E06 | Focus protection | Switch away to a second disposable document during typing | No input after change | live9 JavaScript moved UIA focus after the first character. Scheduler rejected the next character and the new field stayed empty | PASS | Win32 |
@@ -783,7 +828,7 @@ For E01–E40 use this Windows environment, the corresponding subsystem exercise
 | E24 | Checkpoint | Stop after clock result and pending write, start second process and approve | Only incomplete work resumes | Same clock output and single attempt. Approved file written once. Further resume left mtime unchanged. Mid-write crash untested | PASS | Core |
 | E25 | Execution events | Open System and Logs, filter Execution Logs with the API trace ID | Real tool and trace displayed, unknown filter empty | Matched approved write_file trace and empty filter in Chrome. Live multi-step timeline still open | PASS | Studio |
 | E26 | Identity | Compare final provider/model to actual responding endpoint | Served identity matches | Chrome matched provider and model against real WebSocket frames. Unknown REST selection rejected | PASS | Models |
-| E27 | Audio response | Speak and play speech through Voice | Measured amplitude tracks motion | Chrome captured 93 analyser frames with nonzero activity and showed Speaking in inference-9a114ccd. Physical input to mesh deferred | BLOCKED | Core3D |
+| E27 | Audio response | Speak and play speech through Voice | Measured amplitude tracks motion | acoustic-c0a3560f. Live input and speech drove 4,416 and 492 nonzero WebGL amplitude writes respectively | PASS | Core3D |
 | E28 | Core states | Submit two dependent tools, pause and cancel before approving | Core follows approval, pause and cancel events | Awaiting approval, paused and idle matched real workflow. Other transitions remain open | PASS | Core3D |
 | E29 | Memory restart | Persist before closing first server and open identical SQLite URL | Same ID after restart | Matched | PASS | Memory |
 | E30 | Project separation | Search audit and other with the same keyword | Only audit returns the canary | Matched for this memory API | PASS | Memory |
@@ -796,7 +841,7 @@ For E01–E40 use this Windows environment, the corresponding subsystem exercise
 | E37 | Disconnect | Disconnect Chrome networking and restore | Offline status then online status | Banner appeared and cleared on reconnect. Server process crash replay untested | PASS | Shell |
 | E38 | Cancellation | Stop a long response while inspecting the active run | Provider and every child stop | Direct stream only. Stop after output, no HTTP replay. Router cancellation ended the local worker. Nested workflows remain open | PASS | Core |
 | E39 | Installation | Run chapter 2 in a clean checkout and check health | Installed CLI boots and shuts down | Clean locked install, installed CLI and HTML response passed | PASS | Operations |
-| E40 | Compatibility | Exercise previous desktop, mobile, web and bridge flows | No lost functionality | audit-a8b2e048 passed web and project checks. companion-ab1c4516 passed loopback handshakes and revocation. Older packaged clients and live bridges still unproven | FAIL | Quality |
+| E40 | Compatibility | Exercise previous desktop, mobile, web and bridge flows | No lost functionality | audit-8480be7b and companion-56d9b979 passed. APK assets matched. VS Code lost focus. Physical paired clients, existing installations and external bridges unproven | FAIL | Quality |
 
 ### Local feature checks added after the first review
 
@@ -812,10 +857,10 @@ Use the offline setup in chapter 2, a fresh disposable profile, a loopback owner
 | L02 · Results from tools | In Chat choose Finance and enter “Total expenses 1.25 and 7.50”. Choose Analytics for “Change from 100 to 125”, then Data Science for “Median of 1, 4, 90” | Verify 8.75, 25 and 4 with the named specialist. Live browser confirmed Finance. The API verified the three tool paths and evidence. Mixed currencies must not be interpreted as a plain total | `jarvis/team/numeric_requests.py`, `tests/test_offline_acceptance.py`, `selection` |
 | L03 · Live collaboration | Run `collaboration`. Inspect both steps and their dependency. Give the verifier a subtraction draft | Linked IDs, typed critique and held-out examples pass. Conflicting code is rejected. Passed within this contract | `jarvis/team/runtime.py`, `jarvis/engineering/arithmetic.py`, `build/inference-*/collaboration.json` |
 | L04 · Model failure | Run `router` on a loopback host with the local export | One primary connection failure followed by a real answer, one cancelled stream, no third dispatch at 2 RPM and no replay after the slow-reader timeout. Passed | `jarvis/router/ai_router.py`, `jarvis/providers/openvino_local.py`, terminal output |
-| L05 · Voice | Run `speech`. Compare the question and reply WAVs with the transcripts. In `/voice`, enter a long phrase, choose Speak Text and press Barge-In / Stop | Both recognizers returned the question. One local wake callback fired. Paris appeared in the answer. PCM was nonzero. Chrome returned to idle. Hardware checks remain open | `jarvis/voice/intel_speech.py`, `wake_word.py`, `VoicePage.tsx`, `question.wav`, `reply.wav`, `speaking.png` |
+| L05 · Voice | Run `speech`. Compare the question and reply WAVs with the transcripts. In `/voice`, enter a long phrase, choose Speak Text and press Barge-In / Stop | Both recognizers returned the question. One local wake callback fired. Paris appeared in the answer. PCM was nonzero. Chrome returned to idle. Physical checks and input limitations are in A10 | `jarvis/voice/intel_speech.py`, `wake_word.py`, `VoicePage.tsx`, `question.wav`, `reply.wav`, `speaking.png` |
 | L06 · Consented comparison | In `/vision`, choose black and white PNG frames. Choose Compare Scenes. Reselect the frames, check that face comparison is initially disabled and explicitly opt in for those blank frames | Difference 100%. Blank frames must be rejected and consent cleared. Passed. A positive test needs two separately authorized photos with exactly one face in each. No positive identification was tested | `jarvis/vision/local_compare.py`, `jarvis/server/routes/vision.py`, `tests/audit_local_inference.py browser` |
 | L07 · Worktree | Run `tests/audit_acceptance.py --browser`. Inspect the original assertion, generated diff, modified request rejection and replay rejection | Only the approved scratch source changes. Pytest fails then passes. Passed | `jarvis/server/routes/developer.py`, `tests/audit_acceptance.py`, `build/audit-*/api.log` |
-| L08 · Desktop ownership | Run chapter 9 in a private Windows session | Live7 and live9 passed in Notepad and Chrome. Previously refused VS Code target remains deferred | `tests/test_native_desktop_engine.py`, local JUnit and temporary API logs |
+| L08 · Desktop ownership | Run chapter 9 in a private Windows session | Live7 and live9 passed in Notepad and Chrome. VS Code refused after foreground loss. N10 passed in Notepad | `tests/test_native_desktop_engine.py`, local JUnit and temporary API logs |
 
 ### D01 · Review and apply a project edit
 
@@ -951,8 +996,8 @@ Pop-Location
 The latest wheel repeat used the existing, dedicated locked test environment created above. These commands replace the test copy of Jarvis only. Build the native DLL and web UI first.
 
 ```powershell
-uv build --offline --wheel --out-dir build/release-companion
-uv pip install --offline --no-deps --reinstall --python build/release-env1/Scripts/python.exe build/release-companion/jarvis_os-0.1.0-py3-none-any.whl
+uv build --offline --wheel --out-dir build/release-audio-final
+uv pip install --offline --no-deps --reinstall --python build/release-env1/Scripts/python.exe build/release-audio-final/jarvis_os-0.1.0-py3-none-any.whl
 build/release-env1/Scripts/python.exe tests/audit_wheel.py
 ```
 
@@ -994,18 +1039,32 @@ python tests/audit_walkthrough.py
 | Run | Exit | Evidence |
 | --- | --- | --- |
 | Coverage 12, before Developer Studio changes | 0 | 221 passed, 3 interactive skips, 95.14 s, 57% of 22,986 statements. `build/regression12.xml`, `regression12.log` |
-| `build/live4.xml` | 0 | Six passed and one skipped on VS Code focus, 24.05 s. No subsequent VS Code run after deferral |
+| `build/live4.xml` | 0 | Six passed and one skipped on VS Code focus, 24.05 s. A later attempt is recorded below |
 | `build/live7.xml` | 0 | Seven passed, one deselected, 13.39 s. Notepad and Chrome safety checks with local OpenVINO |
 | `build/live9.xml` | 0 | Two passed, seven deselected, 12.90 s. Live8 failed on premature readback. Chapter 9 gives the final command |
-| Earlier `inference-9a114ccd` | 0 | Chrome WAV discard, one explicit request, local answer, speech analysis, playback stop, blank-face rejection and both recognizers passed before the physical trial was deferred |
+| Earlier `inference-9a114ccd` | 0 | Chrome WAV discard, one explicit request, local answer, speech analysis, playback stop, blank-face rejection and both recognizers passed before the physical trials |
 | `tests/test_developer_workspace.py` with demo workflows | 0 | Three focused failures reproduced initially. Eight passed in 128.87 s after repairs. Later expanded with atomic file and invalid input tests |
 | `build/developer-final.xml` | 0 | 45 passed, zero failed or skipped, 51.27 s. A targeted run after the developer changes. No updated whole-suite coverage claimed |
 | `python tests/audit_acceptance.py --browser` | 0 | `audit-a8b2e048` passed all 30 navigation entries and scripted interactions with no reported browser issues. Audio checks omitted. First attempt `audit-87f7cd4a` requested an absent fixture snippet and failed. Corrected to assert the real snippet and returned diff |
 | `npm.cmd run build`, CMake Release, Ruff | 0 each | TypeScript, Vite, x64 DLL and `ruff check jarvis tests` passed. Vite reported large chunks |
 | Installed wheel `wheel-93d30c5f60` | 0 | 440 RECORD entries. Unsafe bind refused with exit 1. Loopback CLI ready, HTML served, Ctrl+Break exit 0. Used the prior release-workspace directory. |
-| Physical audio | Deferred | No device run. Unconfigured acoustic command exited 1 before recording or playback |
+| `python tests/audit_local_inference.py selection browser speech collaboration router` | 0 | `inference-8d88a030` passed two offline recognizers, local response, 70 muted analyser reads to Stop, specialist selection, collaboration, fallback, cancellation and RPM limit |
+| `python tests/audit_models.py --speech-small` | 0 | 56 hashes and lengths verified, 1,043,099,785 bytes. Default set passes separately with 38 files |
+| A10 `--preflight` and `--wav-regression` | 0 each | `acoustic-31da7907` muted output refusal and shader check. `acoustic-93387c60` generated input only, 5,567 ms to observed track release, 97 playback frames |
+| A10 earlier attempts | 1 each | Unconfigured guard, first acoustic challenge, initial spoken timeout and two missed headset wake attempts. See chapter 10 |
+| A10 `--speak-live` | 0 | `acoustic-c0a3560f` live laptop mic, one reviewed question and local spoken answer on AB13X followed by interruption. No other mic configuration qualified |
+| `node --test tests/speech_output.test.mjs` | 0 | 3 passed. Test doubles for removal, refused routes and mute during selection. Node 24 |
+| `npm.cmd run build` | 0 | 2,792 modules. Two chunks larger than 500 kB, including the lazy WebGL canvas |
+| Android `:app:assembleDebug` | 0 | 69 Gradle tasks in 62 s. 48 packaged web files matched dist byte for byte. Gradle deprecation warnings. ADB found no attached test device |
+| `cargo check --offline -j 2` and `cargo test --locked --offline -j 2` in `jarvis/frontend/src-tauri` | 0 each | 3 tests passed. Uncached base64 0.21.7 failed offline initially. The final build uses cached 0.23.1. Deprecated fixed release-page opener warning remains |
+| `live-482b2275`, `live-8c4480de`, `live-e80b7699` | 1, 0, 1 | Notepad focus failures, one Notepad skip and a VS Code skip. No foreground override. Server startup moved before opening the editor |
+| `live-1cfe6b96` | 0 | N10 passed, 15 deselected. Readback verified after live pause, resume, cancellation and replay denial |
+| Coverage `audit-1ad0c78f` | 0 | 242 passed, 0 failed, 3 interactive skips in 122.27 s. 57% of 23,105 statements. `build/audit-1ad0c78f.xml`. Earlier `audit-95fa9be1` passed 231, skipped 3 |
+| `python tests/audit_companion.py --browser` | 0 | `companion-56d9b979` tested one browser reconnect with a fresh ticket, registration, access denial and revocation |
+| `python tests/audit_acceptance.py --browser` | 0 | `audit-8480be7b` reached 30 entries, no reported browser issues. Approved worktree repair, JWT logout, MCP loss, approval expiry, mobile navigation, scheduling, restart, backup and restored database passed |
+| Installed wheel `wheel-b3d4e45449` | 0 | `build/release-audio-final` had 443 RECORD entries. Unsafe bind refused with exit 1. Installed CLI ready, HTML served, graceful exit 0 |
 
-The last regression command intentionally focuses on affected code. Keep using unique temporary directories.
+The following historical regression command focused on affected code before voice testing resumed. Keep using unique temporary directories.
 
 ```powershell
 $env:HF_HUB_OFFLINE = "1"
@@ -1053,13 +1112,23 @@ The following checks are defensive regressions on synthetic local data. Live cro
 | P0 | Screen analysis had a separate path to capture. Host inspection now requires workspace ownership and analysis shares the single-use display authorization, including the intended query and model | `cae4198`. Non-owner denial and pending analysis tests pass. No live desktop pixels captured by this check |
 | P0 | An explicitly named remote model could escape a local-only request. The router now enforces the privacy flag in streaming and non-streaming calls | `4831d3d` and the subsequent streaming regression in `7a1959c`. Both denial assertions pass |
 | P1 | WebSocket interruption could cause duplicate HTTP dispatch. In-flight chat now keeps partial output and suppresses a second send | `0b7b099`. Live Chrome Stop and slow-reader deadline both passed |
-| P1 | Browser recognition could use another vendor and voice selection could advertise an unrelated cloud voice | `d331e6b`. Opt-in control and actual local engine shown. Microphone path remains open |
+| P1 | Browser recognition could use another vendor and voice selection could advertise an unrelated cloud voice | `d331e6b`. Opt-in control and actual local engine shown. A10 verified one microphone configuration |
 | P1 | A reviewer approved incorrect arithmetic. A second model could also rewrite computed results | `4fea7fd` and `dc6b041`. Examples and gateway receipts checked. Open-ended responses still require review |
+
+### Local companion approvals
+
+In the bundled desktop client a new shell request, app launch, process close or screen capture needs a separate OS decision, even when the server authorized the request. The dialog defaults to denial on Windows. An answer after 30 seconds is rejected, though the dialog may stay open until dismissed. Inspect the command and directory or target. Deny unfamiliar requests. Command output and captured images can be returned to the connected server. This confirmation is not a sandbox.
+
+1. In an isolated paired client request an innocuous app launch such as Calculator. Decline the native prompt and verify no process starts. Repeat with a fresh request and deliberately approve the exact target.
+2. Decline screen capture. No screenshot should be returned. On an empty test desktop authorize a separate one-shot capture. Verify actual PNG dimensions against the primary screen. Never show private data.
+3. Check the client reply and server receipt. The Rust checks cover field display, concurrency refusal, PNG dimensions and invalid data. Live dialogs, capture, permission denial at OS level and cross-platform behavior still require separate acceptance. Close the test app and disconnect the client.
 
 ### Additional regression findings
 
 | Priority | Observed failure | Resolution and remaining scope |
 | --- | --- | --- |
+| P0 | A desktop webview could request a shell action, app change or screenshot without a native decision | `d932265` adds per-request approval in `src-tauri/src/consent.rs`. `screen.rs` rejects invalid data and obtains dimensions from the PNG. No physical screen captured |
+| P1 | Speech could follow the system output after a routing failure. Capture could wait for the recorder callback to release the mic | `433055f` uses the chosen route, stops on mute or a missing endpoint and releases the track on stop. See A10 and the Node safety tests |
 | P0 | A document title could change after the first character and an activation could report success after a PID change | `native_engine.py`, `typing_scheduler.py` and `window.py` recheck the requested identity. Invalid field, title and PID tests and live9 passed |
 | P0 | Host voice control could be reached by another session and caller identity could be lost in voice routing | `server/routes/voice.py`, `voice/assistant.py` and `voice/wake_word.py` enforce ownership, preserve actor scope and cancel active capture, transcription, processing or speech. Five regressions reproduced and corrected |
 | P0 | A reviewed patch could apply to another revision. Git and pytest could use a different project than the index | `f9b0999` binds source and workspace and routes project work consistently. Changed bytes, parent repository and path denial tests passed |
@@ -1074,13 +1143,17 @@ The following checks are defensive regressions on synthetic local data. Live cro
 
 Measured on Windows build 26320 using the isolated SQLite configuration and no active model. Run `audit-24181e1f` reached readiness in 6,870 and 3,336 ms. Server RSS was 128 and 126 MiB at readiness and 130 MiB after the first write. One project keyword search took 6.61 ms. One approved write including HTTP and verification took 28.53 ms. The monitoring screenshot later showed 42.4% system CPU, 89.6% system memory and 164.02 MB process RSS. In repeat `audit-74292b95` the three startups took 5,168, 3,847 and 3,818 ms, server RSS 128, 127 and 126 MiB, first active RSS 130 MiB, keyword lookup 8.03 ms and approved file operation 29.34 ms. In final run `audit-f129c356` the three startups took 4,434, 3,861 and 3,807 ms. Active RSS was 131 MiB, keyword lookup 7.29 ms and approved write 26.95 ms. Samples differ in load and cannot establish an improvement. The core reported one 144 FPS sample in headless Chrome at 1360×820. It measures a render-loop interval, without sustained GPU evidence. These are samples, not service-level guarantees.
 
-A previous run stalled on implicit embedding initialization. Explicit keyword-only startup completed without downloading a model. This changes the retrieval mode, so no like-for-like acceleration is claimed. Keep reduced motion or low power enabled when memory or graphics are constrained. Disable unused bridges. Production concurrency, background costs, GPU utilization, physical voice round trips, real typing throughput and long frame distributions remain unmeasured.
+A previous run stalled on implicit embedding initialization. Explicit keyword-only startup completed without downloading a model. This changes the retrieval mode, so no like-for-like acceleration is claimed. Keep reduced motion or low power enabled when memory or graphics are constrained. Disable unused bridges. Production concurrency, background costs, GPU utilization, voice latency distributions, real typing throughput and long frame distributions remain unmeasured.
 
 Run `audit-2b1281c3` measured 4,692 ms to first readiness with 128 MiB server RSS and 131 MiB after the initial operation. Subsequent starts took 2,292 and 2,818 ms. Search took 4.13 ms and an approved write 34.62 ms. One sampled system CPU reading was 8.5%. The headless page reported 144 FPS in one sample. No sustained target hardware claim follows.
 
 Run `inference-bd36e9fa` measured a first delta at 3,985 ms and stream completion at 5,157 ms for 72 deltas. Windows synthesis and OpenVINO transcription together took 1,922 ms for the short question. The answer WAV had RMS 0.080818 and peak 0.951054. Run `inference-4cb9a5f0` measured 1,315 MiB active server RSS with local inference and 59 browser audio samples before interruption. These figures describe individual runs on this Windows host. CPU inference used four threads. They exclude physical audio and GPU qualification.
 
-The final muted browser run `audit-a8b2e048` measured 3,351 ms to readiness, 129 MiB ready RSS, 131 MiB after the initial operation, 5.03 ms for memory search and 19.72 ms for the approved write. Subsequent starts took 2,804 and 4,419 ms. Sampled system CPU was 21.4%. One animation sample reported 144 FPS. These are single observations. They do not establish sustained frame rate, causal improvements or physical GPU utilization.
+The earlier muted browser run `audit-a8b2e048` measured 3,351 ms to readiness, 129 MiB ready RSS, 131 MiB after the initial operation, 5.03 ms for memory search and 19.72 ms for the approved write. Subsequent starts took 2,804 and 4,419 ms. Sampled system CPU was 21.4%. One animation sample reported 144 FPS. These are single observations. They do not establish sustained frame rate, causal improvements or physical GPU utilization.
+
+Muted `audit-8480be7b` measured 3,408, 2,803 and 2,883 ms to readiness, 129 MiB first ready RSS and 131 MiB active RSS. Project search took 10.76 ms and the approved write took 33.38 ms.
+
+Single live observation `acoustic-c0a3560f` started in 3,350 ms at 129 MiB RSS. The browser observed the ended track after 8,090 ms including polling. From that observation to measured speech and shader activity took 9,406 ms. This includes recognition, review automation, model response, synthesis and rendering. No latency percentile can be inferred.
 
 <a id="c19"></a>
 
@@ -1122,9 +1195,11 @@ The original worktree had 142 staged files plus separate Tauri edits and untrack
 | `b92b5d6`, `7a1959c`, `767044a` | Live tests, model manifest, regression tests and real screenshots |
 | `8609460`, `45389cd` | Windows CLI stop and installed-process failure checks |
 | `8fae226`, `c998f43`, `1bc4693`, `c7b9d2b` | Per-character identity, scoped receipts, live desktop approval, activation and emergency stop |
-| `f1c8e8d`, `360bc6a`, `3b12114`, `8e78a0a` | Voice identity and cancellation, explicit review, separate opt-in microphone path. Hardware tests deferred |
+| `f1c8e8d`, `360bc6a`, `3b12114`, `8e78a0a` | Voice identity and cancellation, explicit review, separate opt-in microphone path. Live results in A10 |
 | `f9b0999`, `35deff1` | Configured project, revision-bound atomic edits, approval UI, isolated regression tests and screenshot |
 | `acaf4b6`, `f845d72` | Companion revocation, connection ownership, enrollment type and bounded delivery. Cross-check all 40 scenario results against chapter 21 |
+| `433055f`, `609131c` | Named audio devices, microphone release, muted playback guards, optional pinned speech model and live shader evidence |
+| `d932265`, `45c181f` | Native consent and screenshot validation, scheduler failures and real Notepad model pause, resume and cancellation |
 
 No database reset, production deployment, push or merge was performed. The audit tracker remains because interactive and external evidence is missing and the original prompt inventory cannot be reconstructed from the available Git objects.
 
@@ -1184,7 +1259,7 @@ The current assignment was supplied twice and counted once. The original phase i
 | Authority-016 | Authority | Sandbox | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Authority-017 | Authority | Filesystem | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | Open · see group exercise |
 | Authority-018 | Authority | Network | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Authority-019 | Authority | IPC | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | Open · see group exercise |
+| Authority-019 | Authority | IPC | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | d932265. Native review, rejection and PNG parser tests. End-to-end packaged approval and denial still open |
 | Authority-020 | Authority | Secret redaction | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | Open · see group exercise |
 | Authority-021 | Authority | Audit trail and receipt display | BROKEN | VERIFIED_WORKING | repaired | audit_acceptance.py · approval.consumed and write_file visible |
 | Authority-022 | Authority | Dependency security | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1201,34 +1276,34 @@ The current assignment was supplied twice and counted once. The original phase i
 | Win32-009 | Win32 | UTF-16 pairs | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | preserved | live7 • exact Notepad save with Ctrl+S after Greek, surrogate pair, newline and indentation |
 | Win32-010 | Win32 | Per-character input | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | preserved | live7 • exact Notepad save with Ctrl+S after Greek, surrogate pair, newline and indentation |
 | Win32-011 | Win32 | WPM | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | Five choices in browser, turbo and WPM overrides exercised on Windows. No timing calibration for all profiles |
-| Win32-012 | Win32 | Punctuation | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
-| Win32-013 | Win32 | Paragraph pauses | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
+| Win32-012 | Win32 | Punctuation | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | test_profile_delays_preserve_punctuation_and_blank_lines checked scheduled delays for all five profiles. Hardware timing calibration open |
+| Win32-013 | Win32 | Paragraph pauses | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | test_profile_delays_preserve_punctuation_and_blank_lines checked scheduled delays for all five profiles. Hardware timing calibration open |
 | Win32-014 | Win32 | Multiline | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | preserved | live7 • exact Notepad save with Ctrl+S after Greek, surrogate pair, newline and indentation |
 | Win32-015 | Win32 | Whitespace | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | preserved | live7 • exact Notepad save with Ctrl+S after Greek, surrogate pair, newline and indentation |
 | Win32-016 | Win32 | Indentation | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | preserved | live7 • exact Notepad save with Ctrl+S after Greek, surrogate pair, newline and indentation |
 | Win32-017 | Win32 | Progress | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | live9 • authenticated HUD received start, final count and matching session. Longer progress series untested |
-| Win32-018 | Win32 | Pause | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
-| Win32-019 | Win32 | Resume | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
-| Win32-020 | Win32 | Cancel | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
+| Win32-018 | Win32 | Pause | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | preserved | N10 live-1cfe6b96. Approved Notepad stream paused at a stable count, resumed, cancelled after nine characters and matched saved text |
+| Win32-019 | Win32 | Resume | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | preserved | N10 live-1cfe6b96. Approved Notepad stream paused at a stable count, resumed, cancelled after nine characters and matched saved text |
+| Win32-020 | Win32 | Cancel | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | preserved | N10 live-1cfe6b96. Approved Notepad stream paused at a stable count, resumed, cancelled after nine characters and matched saved text |
 | Win32-021 | Win32 | Emergency stop | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | preserved | live9 • global stop hooks interrupted input after A with real Windows readback |
 | Win32-022 | Win32 | Process | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | repaired | live9 • checked process, window, document marker and focused field. Same-HWND field change stopped the second character |
 | Win32-023 | Win32 | Window | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | repaired | live9 • checked process, window, document marker and focused field. Same-HWND field change stopped the second character |
 | Win32-024 | Win32 | Focused element | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | repaired | live9 • checked process, window, document marker and focused field. Same-HWND field change stopped the second character |
-| Win32-025 | Win32 | Slow | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | Five choices in browser, turbo and WPM overrides exercised on Windows. No timing calibration for all profiles |
-| Win32-026 | Win32 | Natural | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | Five choices in browser, turbo and WPM overrides exercised on Windows. No timing calibration for all profiles |
-| Win32-027 | Win32 | Fast | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | Five choices in browser, turbo and WPM overrides exercised on Windows. No timing calibration for all profiles |
-| Win32-028 | Win32 | Turbo | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | Five choices in browser, turbo and WPM overrides exercised on Windows. No timing calibration for all profiles |
-| Win32-029 | Win32 | Custom | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | Five choices in browser, turbo and WPM overrides exercised on Windows. No timing calibration for all profiles |
+| Win32-025 | Win32 | Slow | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | test_profile_delays_preserve_punctuation_and_blank_lines checked scheduled delays for all five profiles. Hardware timing calibration open |
+| Win32-026 | Win32 | Natural | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | test_profile_delays_preserve_punctuation_and_blank_lines checked scheduled delays for all five profiles. Hardware timing calibration open |
+| Win32-027 | Win32 | Fast | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | test_profile_delays_preserve_punctuation_and_blank_lines checked scheduled delays for all five profiles. Hardware timing calibration open |
+| Win32-028 | Win32 | Turbo | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | test_profile_delays_preserve_punctuation_and_blank_lines checked scheduled delays for all five profiles. Hardware timing calibration open |
+| Win32-029 | Win32 | Custom | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | test_profile_delays_preserve_punctuation_and_blank_lines checked scheduled delays for all five profiles. Hardware timing calibration open |
 | Win32-030 | Win32 | Model stream before completion | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | repaired | live9 • Chrome showed the first alphanumeric character before the OpenVINO worker finished |
-| Win32-031 | Win32 | Interruption | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
-| Win32-032 | Win32 | Provider failure | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
+| Win32-031 | Win32 | Interruption | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | test_stream_error_stops_after_delivered_prefix verified one delivered character, typed once, on provider error. Physical provider outage remains open |
+| Win32-032 | Win32 | Provider failure | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | test_stream_error_stops_after_delivered_prefix verified one delivered character, typed once, on provider error. Physical provider outage remains open |
 | Win32-033 | Win32 | Backpressure | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | live9 • two-character scheduler queue with 12 exact filtered characters. Full upstream failure and resumption matrix open |
-| Win32-034 | Win32 | Queue exhaustion | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
-| Win32-035 | Win32 | Duplicate prevention | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | live9 • two-character scheduler queue with 12 exact filtered characters. Full upstream failure and resumption matrix open |
-| Win32-036 | Win32 | Partial output | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | live9 • two-character scheduler queue with 12 exact filtered characters. Full upstream failure and resumption matrix open |
+| Win32-034 | Win32 | Queue exhaustion | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | test_queue_saturation_and_cancel_release_owner saturated a one-character queue, rejected a second writer, cancelled and released ownership. Physical contention remains open |
+| Win32-035 | Win32 | Duplicate prevention | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | test_stream_error_stops_after_delivered_prefix verified one delivered character, typed once, on provider error. Physical provider outage remains open |
+| Win32-036 | Win32 | Partial output | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | preserved | N10 verified the saved nine-character partial output after cancellation. No automatic replay |
 | Win32-037 | Win32 | Focus loss | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | repaired | live9 • checked process, window, document marker and focused field. Same-HWND field change stopped the second character |
 | Win32-038 | Win32 | Target exit | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
-| Win32-039 | Win32 | Concurrent input | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
+| Win32-039 | Win32 | Concurrent input | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | test_queue_saturation_and_cancel_release_owner saturated a one-character queue, rejected a second writer, cancelled and released ownership. Physical contention remains open |
 | Win32-040 | Win32 | Clipboard avoidance | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | Real SendInput path with exact text and simulated failed call refusal. Independent native event count and clipboard instrumentation remain open |
 | Win32-041 | Win32 | Submission prevention | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
 | Win32-042 | Win32 | Keyboard | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | preserved | live7 • exact Notepad save with Ctrl+S after Greek, surrogate pair, newline and indentation |
@@ -1251,7 +1326,7 @@ The current assignment was supplied twice and counted once. The original phase i
 | Win32-059 | Win32 | Inspect UI | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | preserved | live7 and live9 • x64 DLL enumerated unique windows and inspected actual UIA identities. Checks limited to called exports |
 | Win32-060 | Win32 | Accessibility tree | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
 | Win32-061 | Win32 | Action verification | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | repaired | live9 • rechecked native activation and PID after approval, confirmed exact Chrome readback |
-| Win32-062 | Win32 | IPC validation | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
+| Win32-062 | Win32 | IPC validation | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | d932265. Native review, rejection and PNG parser tests. End-to-end packaged approval and denial still open |
 | Win32-063 | Win32 | Buffer truncation | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
 | Win32-064 | Win32 | UIPI | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
 | Models-001 | Models | Local Ollama | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
@@ -1489,16 +1564,16 @@ The current assignment was supplied twice and counted once. The original phase i
 | Documents-009 | Documents | Developer guide | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Documents-010 | Documents | Release notes | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Documents-011 | Documents | Research report | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Voice-001 | Voice | Wake word | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | inference-9a114ccd • WAV review, discard, explicit send and local answer. Hardware trials deferred |
+| Voice-001 | Voice | Wake word | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | repaired | A10. One authorized spoken wake with Intel mic and Whisper Small. No continual listening verified. AB13X microphone failed |
 | Voice-002 | Voice | Offline STT | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | repaired | inference-bd36e9fa transcribed the same supplied English WAV with both offline engines |
 | Voice-003 | Voice | Streaming STT | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | WebSocket returned interim text for one WAV. Long overlapping sessions pending |
 | Voice-004 | Voice | Faster Whisper | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | repaired | inference-bd36e9fa transcribed the same supplied English WAV with both offline engines |
 | Voice-005 | Voice | OpenVINO speech acceleration | NOT_IMPLEMENTED | VERIFIED_WORKING | new | OpenVINO Whisper CPU decoded generated English WAV and raw PCM. GPU speedup unmeasured |
-| Voice-006 | Voice | VAD | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
-| Voice-007 | Voice | Silence | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
+| Voice-006 | Voice | VAD | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | Generated WAV stopped at 5.57 s. Live input reached the cap. Silence and speech detection across noise levels remain open |
+| Voice-007 | Voice | Silence | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | preserved | Generated WAV stopped at 5.57 s. Live input reached the cap. Silence and speech detection across noise levels remain open |
 | Voice-008 | Voice | Noise | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
 | Voice-009 | Voice | Interrupt | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | repaired | Interrupt cancellation and return to idle in four phases with tests/test_voice_audio_telemetry.py. Chrome playback Stop verified |
-| Voice-010 | Voice | Barge-in | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | File wake, separate recognition consent and playback interruption. Live microphone required |
+| Voice-010 | Voice | Barge-in | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | A10 verified manual interruption and idle. Automatic speech-over-playback detection remains open |
 | Voice-011 | Voice | Streaming TTS | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
 | Voice-012 | Voice | Kokoro ONNX | NOT_IMPLEMENTED | BLOCKED_EXTERNAL_DEPENDENCY | new | Requires external acceptance |
 | Voice-013 | Voice | Piper | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | repaired | Requires external acceptance |
@@ -1506,12 +1581,12 @@ The current assignment was supplied twice and counted once. The original phase i
 | Voice-015 | Voice | Offline STT failure privacy | BROKEN | VERIFIED_WORKING | repaired | test_voice_privacy.py · cloud dispatch blocked |
 | Voice-016 | Voice | Offline TTS failure privacy | BROKEN | VERIFIED_WORKING | repaired | test_voice_privacy.py · cloud dispatch blocked |
 | Voice-017 | Voice | Edge TTS | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
-| Voice-018 | Voice | Devices | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | Foreign, paired and non-admin sessions refused. Invalid device pair left settings unchanged. Physical tests deferred |
-| Voice-019 | Voice | Permissions | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | Foreign, paired and non-admin sessions refused. Invalid device pair left settings unchanged. Physical tests deferred |
-| Voice-020 | Voice | Sessions | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | inference-9a114ccd • WAV review, discard, explicit send and local answer. Hardware trials deferred |
-| Voice-021 | Voice | Routing | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | inference-9a114ccd • WAV review, discard, explicit send and local answer. Hardware trials deferred |
-| Voice-022 | Voice | Amplitude | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | Voice channel returned Paris. Measured PCM and browser frequency samples, no live input |
-| Voice-023 | Voice | Frequency | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | Voice channel returned Paris. Measured PCM and browser frequency samples, no live input |
+| Voice-018 | Voice | Devices | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | repaired | A10 verified distinct physical endpoints and the selected Web Audio sink. Muted preflight rejected a missing output. No physical unplug test |
+| Voice-019 | Voice | Permissions | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | A10 one-shot Chrome grant and release. Unauthorized API tests passed. OS permission withdrawal mid-session untested |
+| Voice-020 | Voice | Sessions | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | A10 one live session and release passed. Simultaneous sessions and long hands-free mode still open |
+| Voice-021 | Voice | Routing | PARTIALLY_IMPLEMENTED | VERIFIED_WORKING | repaired | A10 explicit draft submission sent once to local OpenVINO on voice channel and returned Paris |
+| Voice-022 | Voice | Amplitude | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | repaired | A10 peak 91/128 and nonzero live capture, playback and WebGL writes |
+| Voice-023 | Voice | Frequency | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | A10 nonzero frequency data during both phases. Band accuracy on calibrated live input remains open |
 | Vision-001 | Vision | Screenshot | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
 | Vision-002 | Vision | Screen analysis | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
 | Vision-003 | Vision | OCR | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
@@ -1725,7 +1800,7 @@ The current assignment was supplied twice and counted once. The original phase i
 | Core3D-012 | Core3D | Illumination | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core3D-013 | Core3D | Depth | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core3D-014 | Core3D | Transitions | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
-| Core3D-015 | Core3D | Listening | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
+| Core3D-015 | Core3D | Listening | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | preserved | A10 listening state and 4,416 nonzero WebGL amplitude writes during live capture |
 | Core3D-016 | Core3D | Transcribing | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
 | Core3D-017 | Core3D | Thinking | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core3D-018 | Core3D | Planning | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1739,12 +1814,12 @@ The current assignment was supplied twice and counted once. The original phase i
 | Core3D-026 | Core3D | Success | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core3D-027 | Core3D | Error | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core3D-028 | Core3D | Offline state | VERIFIED_WORKING | VERIFIED_WORKING | preserved | audit_acceptance.py · browser_walk |
-| Core3D-029 | Core3D | Audio deformation | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | Measured playback frames and renderer state. Individual shader effects and microphone remain unqualified |
-| Core3D-030 | Core3D | Scale | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | Measured playback frames and renderer state. Individual shader effects and microphone remain unqualified |
-| Core3D-031 | Core3D | Intensity | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | Measured playback frames and renderer state. Individual shader effects and microphone remain unqualified |
-| Core3D-032 | Core3D | Particle movement | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | Measured playback frames and renderer state. Individual shader effects and microphone remain unqualified |
-| Core3D-033 | Core3D | Pulse | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | Measured playback frames and renderer state. Individual shader effects and microphone remain unqualified |
-| Core3D-034 | Core3D | Internal illumination | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | Measured playback frames and renderer state. Individual shader effects and microphone remain unqualified |
+| Core3D-029 | Core3D | Audio deformation | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | repaired | A10 shader uAmplitude changed during live microphone and playback. This verifies shader input, without optical calibration |
+| Core3D-030 | Core3D | Scale | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | A10 measured live audio reaching the shader. Individual visual effect still needs independent comparison |
+| Core3D-031 | Core3D | Intensity | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | A10 measured live audio reaching the shader. Individual visual effect still needs independent comparison |
+| Core3D-032 | Core3D | Particle movement | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | A10 measured live audio reaching the shader. Individual visual effect still needs independent comparison |
+| Core3D-033 | Core3D | Pulse | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | A10 measured live audio reaching the shader. Individual visual effect still needs independent comparison |
+| Core3D-034 | Core3D | Internal illumination | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | A10 measured live audio reaching the shader. Individual visual effect still needs independent comparison |
 | Core3D-035 | Core3D | Immersive | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core3D-036 | Core3D | Compact | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Core3D-037 | Core3D | Command | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1825,7 +1900,7 @@ The current assignment was supplied twice and counted once. The original phase i
 | Security-015 | Security | Path traversal | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Security-016 | Security | Network | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Security-017 | Security | Focus | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | live9 • secondary-field focus refused. UIA coverage of other hosts remains incomplete |
-| Security-018 | Security | IPC | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
+| Security-018 | Security | IPC | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | d932265. Native review, rejection and PNG parser tests. End-to-end packaged approval and denial still open |
 | Security-019 | Security | Exhaustion | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Security-020 | Security | Loops | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Security-021 | Security | Logging | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1857,7 +1932,7 @@ The current assignment was supplied twice and counted once. The original phase i
 | Performance-006 | Performance | Tool | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Performance-007 | Performance | Retrieval | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Performance-008 | Performance | Typing | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | preserved | Requires external acceptance |
-| Performance-009 | Performance | Voice | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | 1,922 ms for synthesis and transcription. Hardware round trip open |
+| Performance-009 | Performance | Voice | BLOCKED_EXTERNAL_DEPENDENCY | PARTIALLY_IMPLEMENTED | repaired | A10 measured 9,406 ms from observed track release to measured playback and shader activity. More samples needed |
 | Performance-010 | Performance | FPS | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Performance-011 | Performance | Streaming | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Performance-012 | Performance | Concurrency | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1937,7 +2012,7 @@ The current assignment was supplied twice and counted once. The original phase i
 | Roles-057 | Roles | DESKTOP Desktop Agent | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | See chapter 5. Live dispatch checks reachability. Domain proficiency remains open |
 | Workspaces-001 | Workspaces | Command Center | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Workspaces-002 | Workspaces | AI Chat | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | Live output, identity, selector and interruption checks. Full workspace exercises remain |
-| Workspaces-003 | Workspaces | Immersive Voice | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | inference-9a114ccd • WAV review, discard, explicit send and local answer. Hardware trials deferred |
+| Workspaces-003 | Workspaces | Immersive Voice | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | A10 named endpoints, bounded recording, review, send and interrupt passed. Headset mic recognition and broader session behavior remain open |
 | Workspaces-004 | Workspaces | Agent Studio | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Workspaces-005 | Workspaces | Execution Inspector | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Workspaces-006 | Workspaces | Desktop Control | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
@@ -1966,8 +2041,8 @@ The current assignment was supplied twice and counted once. The original phase i
 | Workspaces-029 | Workspaces | Notifications | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | Workspaces-030 | Workspaces | Settings | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | preserved | Open · see group exercise |
 | E01 | E2E | Text stream | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | new | OpenVINO Qwen streamed 72 deltas and a terminal frame in inference-bd36e9fa |
-| E02 | E2E | Speech loop | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | repaired | Local WAV, STT, reviewed Chrome submission, local model answer and playback passed. Physical microphone and speaker trial deferred by owner |
-| E03 | E2E | Wake word | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | repaired | One local wake callback from PCM. In Chrome a WAV opened one review draft, discard sent nothing. Physical wake session deferred |
+| E02 | E2E | Speech loop | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | repaired | acoustic-c0a3560f. Intel array to reviewed question, local answer with Paris, 77 nonzero AB13X playback frames, Stop and idle |
+| E03 | E2E | Wake word | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | repaired | acoustic-c0a3560f. One authorized wake capture, one track ended, one offline draft, no chat until Send and one request after approval |
 | E04 | E2E | Native typing | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | preserved | live7 launched isolated Notepad, sent individual characters and checked the saved UTF-8 document |
 | E05 | E2E | Live generation | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | repaired | live9 Chrome fixture read back the first filtered character while OpenVINO was busy. Exactly 12 alphanumeric characters verified. Scheduler path only |
 | E06 | E2E | Focus protection | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | repaired | live9 JavaScript moved UIA focus after the first character. Scheduler rejected the next character and the new field stayed empty |
@@ -1991,7 +2066,7 @@ The current assignment was supplied twice and counted once. The original phase i
 | E24 | E2E | Checkpoint | NOT_IMPLEMENTED | VERIFIED_WORKING | new | Same clock output and single attempt. Approved file written once. Further resume left mtime unchanged. Mid-write crash untested |
 | E25 | E2E | Execution events | VERIFIED_WORKING | VERIFIED_WORKING | repaired | Matched approved write_file trace and empty filter in Chrome. Live multi-step timeline still open |
 | E26 | E2E | Identity | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | repaired | Chrome matched provider and model against real WebSocket frames. Unknown REST selection rejected |
-| E27 | E2E | Audio response | BLOCKED_EXTERNAL_DEPENDENCY | BLOCKED_EXTERNAL_DEPENDENCY | repaired | Chrome captured 93 analyser frames with nonzero activity and showed Speaking in inference-9a114ccd. Physical input to mesh deferred |
+| E27 | E2E | Audio response | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | repaired | acoustic-c0a3560f. Live input and speech drove 4,416 and 492 nonzero WebGL amplitude writes respectively |
 | E28 | E2E | Core states | VERIFIED_WORKING | VERIFIED_WORKING | preserved | Awaiting approval, paused and idle matched real workflow. Other transitions remain open |
 | E29 | E2E | Memory restart | VERIFIED_WORKING | VERIFIED_WORKING | repaired | Matched |
 | E30 | E2E | Project separation | VERIFIED_WORKING | VERIFIED_WORKING | repaired | Matched for this memory API |
@@ -2004,7 +2079,7 @@ The current assignment was supplied twice and counted once. The original phase i
 | E37 | E2E | Disconnect | VERIFIED_WORKING | VERIFIED_WORKING | preserved | Banner appeared and cleared on reconnect. Server process crash replay untested |
 | E38 | E2E | Cancellation | BLOCKED_EXTERNAL_DEPENDENCY | VERIFIED_WORKING | repaired | Direct stream only. Stop after output, no HTTP replay. Router cancellation ended the local worker. Nested workflows remain open |
 | E39 | E2E | Installation | VERIFIED_WORKING | VERIFIED_WORKING | preserved | Clean locked install, installed CLI and HTML response passed |
-| E40 | E2E | Compatibility | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | audit-a8b2e048 passed web and project checks. companion-ab1c4516 passed loopback handshakes and revocation. Older packaged clients and live bridges still unproven |
+| E40 | E2E | Compatibility | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | repaired | audit-8480be7b and companion-56d9b979 passed. APK assets matched. VS Code lost focus. Physical paired clients, existing installations and external bridges unproven |
 
 ### Earlier requirement namespaces
 
@@ -6358,8 +6433,8 @@ Cleanup commit `9499bb4` removed exactly 46 tracked documents in the audit workt
 
 ## 23. Release verdict
 
-**NOT_READY.** The current reconstruction has 131 verified checks, 638 partial checks and 100 blocked checks out of 869. The other three classifications have zero rows. These counts describe the available inventory. None of the five original prompts or the original DesktopAgentTest C reference was available to establish exhaustive coverage.
+**NOT_READY.** The current reconstruction has 144 verified checks, 641 partial checks and 84 blocked checks out of 869. The other three classifications have zero rows. These counts describe the available inventory. None of the five original prompts or the original DesktopAgentTest C reference was available to establish exhaustive coverage.
 
-Of the 40 acceptance scenarios, 36 passed within the limits in chapter 14. Physical voice interactions E02, E03 and E27 are deferred at the owner’s request. E40 remains incomplete. Prior mobile, desktop, external account and paired bridge compatibility has not been fully demonstrated. VS Code remains deferred. Native Notepad and Chrome passed the scoped input checks, with additional desktop safety and hardware gates still open.
+Of 40 acceptance scenarios, 39 passed within the chapter 14 scope. One physical voice session passed using the laptop mic and AB13X output. Headset-mic wake recognition failed. E40 remains incomplete. Signed desktop and mobile runtime compatibility, real paired devices, earlier installations, live accounts and bridges remain unproven. VS Code lost foreground. Native Notepad and Chrome passed the scoped checks. Full desktop safety and recovery still require qualification.
 
 Keep deployment on hold. Review the open entries in chapter 21, including external accounts, device permissions, mouse and capture behavior, full workflow coverage, domain accuracy, tenant boundaries and production recovery. Configure only authorized services. The concurrent companion relay in the main checkout needs independent reconciliation. No merge or deployment has been performed.

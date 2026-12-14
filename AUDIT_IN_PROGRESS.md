@@ -4,7 +4,7 @@ Branch audit/production-readiness in build/audit. Main remains at 00f9d13. Its s
 
 ## Current phase
 
-Reconciliation after local acceptance and cleanup. First audited implementation ccaa248. Current audited app acaf4b6 and acceptance checks f845d72. Walkthrough creation 54fb04a and cleanup 9499bb4. The release gate remains NOT_READY. Missing sources are all five original master prompts and the original DesktopAgentTest C implementation. A staged snapshot was used to protect the main checkout. Ten unstaged files and five untracked artifacts were present in main at final review, including a separate companion relay. See chapter 20 for overlapping files. Do not overwrite or incorporate these without separate review.
+Reconciliation after local acceptance and cleanup. First audited implementation ccaa248. Current audited app d932265 and acceptance checks 45c181f. Walkthrough creation 54fb04a and cleanup 9499bb4. The release gate remains NOT_READY. Missing sources are all five original master prompts and the original DesktopAgentTest C implementation. A staged snapshot was used to protect the main checkout. Ten unstaged files and five untracked artifacts were present in main at final review, including a separate companion relay. See chapter 20 for overlapping files. Do not overwrite or incorporate these without separate review.
 
 ## Recorded work
 
@@ -33,6 +33,11 @@ Reconciliation after local acceptance and cleanup. First audited implementation 
 - acaf4b6 and f845d72 repaired companion type binding and pending-command lifecycle. Companion-ab1c4516 passed local WebSocket enrollment, heartbeat, ticket replay, active revocation and denial on reconnect. 37 targeted tests passed in 39.71 s. Muted browser follow-up companion-ce08a03a exited 0 and reconnected exactly once with a new ticket. Installed package run wheel-46f541fd5c had 440 entries. The readiness check, web UI, rejection of an unsafe bind and clean stop passed with wrapper exit 0.
 - Current phase is E40 compatibility. 36/40 scoped passes, three deferred and one incomplete. Chapter 21 has 131 verified, 638 partial, 100 blocked of 869. The previous counts are historical. Current walkthrough checks passed all 46 archive copies and the prompt and instruction guards.
 
-## Remaining
+## Latest acceptance and remaining work
 
-Next check packaged clients against the verified transport on authorized test devices. Keep relay changes separate and review them before integration. Physical voice sessions, full desktop coverage, live paired clients, tenant review and external providers remain open. Preserve the concurrent edits in the main checkout. Retain this tracker until the remaining matrix checks have evidence.
+- `433055f` and `609131c`. Owner resumed audio. A10 `acoustic-c0a3560f` passed with laptop mic, Whisper Small English and AB13X output. No more live capture is scheduled. Do not reuse past device consent. Three headset mic misses and a capture timeout are documented in chapter 10.
+- `d932265`. Native approval and PNG checks passed three Rust unit tests. The approval dialog, live screenshot and signed installer were not exercised. Android debug build passed and 48 assets matched the web build. No physical device attached.
+- `45c181f`. N10 `live-1cfe6b96` passed after the fixture moved server startup before opening the scratch editor. Earlier VS Code attempt lost foreground. No input was sent there.
+- `audit-1ad0c78f` passed 242 tests with three interactive skips, 57% coverage. Ruff, three Node tests, web build, `audit-8480be7b`, `companion-56d9b979` and installed `wheel-b3d4e45449` passed.
+- Current phase is E40 with 39/40 scoped passes. Current counts are 144 verified, 641 partial, 84 blocked. Earlier counts above are historical. Keep the tracker while E40 and chapter 21 remain incomplete.
+- Next verify signed client upgrades, pairing on authorized devices, live bridge compatibility and the remaining desktop safety checks. Reconcile the concurrent main-worktree relay separately. No merge, push, deployment or microphone session is pending.

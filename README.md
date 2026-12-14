@@ -2,7 +2,7 @@
 
 Jarvis is a Python assistant with a React workspace, a policy-controlled tool executor, project memory, scheduling and optional Windows desktop automation.
 
-**Release verdict — NOT_READY.** The [consolidated walkthrough](JARVIS_FINAL_WALKTHROUGH.md) lists the local evidence, open acceptance gates, screenshots and recovery procedures. The latest Windows audit passed 36 of 40 scoped scenarios. Three physical voice scenarios are deferred and previous-client compatibility remains incomplete. See the [release gates](JARVIS_FINAL_WALKTHROUGH.md#c23) for remaining desktop, model and integration limits.
+**Release verdict — NOT_READY.** The [consolidated walkthrough](JARVIS_FINAL_WALKTHROUGH.md) lists the local evidence, open acceptance gates, screenshots and recovery procedures. The latest Windows audit passed 39 of 40 scoped scenarios. Previous-client compatibility remains incomplete. The live voice check passed with the Intel laptop mic and AB13X earphones. Wake recognition failed with the headset mic. See the [release gates](JARVIS_FINAL_WALKTHROUGH.md#c23) for remaining desktop, model and integration limits.
 
 ## What ran locally
 
@@ -13,7 +13,8 @@ Jarvis is a Python assistant with a React workspace, a policy-controlled tool ex
 - Companion registration, single-use Chrome reconnect tickets and revocation of a temporary scoped device on loopback
 - Chrome navigation across 30 workspace entries, live approval and pause states, receipt filtering and offline recovery
 - Local OpenVINO text streaming, provider fallback, model selection and Stop
-- Native Unicode typing in isolated Notepad and Chrome windows, including focus-loss and emergency-stop checks
+- [Spoken wake and local reply](JARVIS_FINAL_WALKTHROUGH.md#c10) with a selected playback device, live WebGL response and Stop
+- Native Unicode typing in isolated Notepad and Chrome windows, including focus loss, emergency stop and an approved Notepad stream with pause, resume and cancellation
 - Project indexing, diff previews, single-use approvals bound to the source revision and a pytest run in a temporary Git worktree
 
 ![Jarvis command workspace](docs/images/jarvis-command.png)
