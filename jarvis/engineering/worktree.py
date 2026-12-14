@@ -110,6 +110,8 @@ class WorktreeManager:
     def run_tests(self, test_target: str = "tests", *, max_seconds: int = 60) -> dict[str, Any]:
         """Run pytest cleanly within bounded time without fabricating results."""
         target = allowed_file_path(test_target, root_override=self.repo_root)
+        if not target.exists():
+            raise ValueError("Pytest target not found in the configured workspace")
         cmd = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", "--", str(target)]
         proc = subprocess.run(
             cmd,
@@ -141,6 +143,8 @@ class WorktreeManager:
             text=True,
             timeout=10,
         )
+        if diff_stat.returncode or status.returncode:
+            raise RuntimeError("Unable to inspect Git status")
         return {
             "title": title,
             "base_branch": base_branch,

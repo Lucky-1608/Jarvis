@@ -14,9 +14,14 @@ Safety guarantees:
 from __future__ import annotations
 
 import ast
+import asyncio
 import difflib
+import hashlib
 import os
 import re
+import stat
+import tempfile
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +29,7 @@ import httpx
 import structlog
 
 from jarvis.security.approvals import approval_service
-from jarvis.security.files import allowed_file_path
+from jarvis.security.files import MAX_READ_BYTES, allowed_file_path
 from jarvis.server.auth import AuthPrincipal
 
 logger = structlog.get_logger(__name__)
@@ -39,6 +44,77 @@ _SKIP_DIRS = {
     "target",
     ".pytest_cache",
 }
+
+
+_patch_lock = threading.Lock()
+
+
+def _read_source(path: Path) -> bytes:
+    if not path.is_file():
+        raise FileNotFoundError("Select an existing workspace file")
+    with path.open("rb") as source:
+        data = source.read(MAX_READ_BYTES + 1)
+    if len(data) > MAX_READ_BYTES or b"\0" in data:
+        raise ValueError("Use a UTF-8 text file up to 1 MiB")
+    return data
+
+
+def _replace_snippet(data: bytes, target: str, replacement: str) -> bytes:
+    # Editors use LF. Preserve untouched bytes, including mixed line endings.
+    text = data.decode("utf8")
+    target = target.replace("\r\n", "\n")
+    replacement = replacement.replace("\r\n", "\n")
+    if not target or target == replacement or "\0" in replacement:
+        raise ValueError("Select a non-empty snippet and make a change")
+    offset = text.replace("\r\n", "\n").find(target)
+    if offset == -1:
+        raise ValueError("Target snippet no longer matches the source")
+    # Each earlier CRLF contributes an extra character in the original string.
+    prefix = 0
+    limit = offset + len(target)
+    start, end = offset, limit
+    for pair in re.finditer("\r\n", text):
+        pos = pair.start() - prefix
+        if pos >= limit:
+            break
+        if pos < offset:
+            start += 1
+        end += 1
+        prefix += 1
+    if "\r\n" in text[start:end] or ("\n" not in text[start:end] and "\r\n" in text):
+        replacement = replacement.replace("\n", "\r\n")
+    output = (text[:start] + replacement + text[end:]).encode("utf8")
+    if len(output) > MAX_READ_BYTES:
+        raise ValueError("Patched file would exceed 1 MiB")
+    return output
+
+
+def _commit_patch(root: Path, path: Path, original: bytes, updated: bytes) -> None:
+    from jarvis.security.policy import policy_engine
+
+    with _patch_lock:
+        temporary = None
+        try:
+            mode = stat.S_IMODE(path.stat().st_mode)
+            if not mode & stat.S_IWUSR:
+                raise PermissionError("Source file is read-only")
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+                temporary = Path(stream.name)
+                stream.write(updated)
+                stream.flush()
+                os.fsync(stream.fileno())
+            temporary.chmod(mode)
+            if (
+                allowed_file_path(str(path), root_override=root) != path
+                or _read_source(path) != original
+            ):
+                raise ValueError("File changed during approval. Review a fresh diff")
+            if policy_engine.is_paused:
+                raise PermissionError("Emergency stop is active")
+            os.replace(temporary, path)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
 
 class CodingEngine:
@@ -60,6 +136,7 @@ class CodingEngine:
             dirs[:] = [d for d in sorted(dirs) if d not in _SKIP_DIRS]
             for fname in sorted(files):
                 if len(files_indexed) >= max_files:
+                    dirs.clear()
                     break
                 full = Path(root) / fname
                 rel = full.relative_to(self.workspace_root).as_posix()
@@ -174,16 +251,19 @@ class CodingEngine:
     ) -> dict[str, Any]:
         """Generate a unified diff, source location and read-only regression check."""
         path = self._safe_path(relative_path)
-        if not path.is_file():
-            raise FileNotFoundError(f"File not found in workspace: {relative_path}")
-        original = path.read_text(encoding="utf-8")
-        if target_text not in original:
-            raise ValueError(f"Target snippet not found in {relative_path}")
+        data = _read_source(path)
+        original = data.decode("utf8").replace("\r\n", "\n")
+        proposed = (
+            _replace_snippet(data, target_text, replacement_text)
+            .decode("utf8")
+            .replace("\r\n", "\n")
+        )
+        target_text = target_text.replace("\r\n", "\n")
+        replacement_text = replacement_text.replace("\r\n", "\n")
 
         start_idx = original.index(target_text)
         start_line = original[:start_idx].count("\n") + 1
         end_line = start_line + target_text.count("\n")
-        proposed = original.replace(target_text, replacement_text, 1)
 
         rel = path.relative_to(self.workspace_root).as_posix()
         diff_lines = list(
@@ -213,6 +293,7 @@ class CodingEngine:
             "evidence": {"file": rel, "start_line": start_line, "end_line": end_line},
             "bug_description": bug_description,
             "unified_diff": diff_str,
+            "source_sha256": hashlib.sha256(data).hexdigest(),
             "proposed_test": test_proposal,
             "applied": False,
             "requires_approval": True,
@@ -226,17 +307,29 @@ class CodingEngine:
         replacement_text: str,
         approval_id: str | None,
         principal: AuthPrincipal,
+        source_sha256: str | None = None,
     ) -> dict[str, Any]:
         """Apply a patch ONLY after verifying a durable, single-use human approval."""
         path = self._safe_path(relative_path)
         rel = path.relative_to(self.workspace_root).as_posix()
+        from jarvis.security.policy import policy_engine
+
+        if policy_engine.is_paused:
+            raise PermissionError("Emergency stop is active")
+        data = await asyncio.to_thread(_read_source, path)
+        digest = hashlib.sha256(data).hexdigest()
+        if source_sha256 is not None and digest != source_sha256:
+            raise PermissionError("File changed since preview. Review a fresh diff")
         validated_args = {
+            "workspace_sha256": hashlib.sha256(os.fsencode(self.workspace_root)).hexdigest(),
+            "source_sha256": digest,
             "file": rel,
             "target_text": target_text,
             "replacement_text": replacement_text,
         }
 
         if not approval_id:
+            _replace_snippet(data, target_text, replacement_text)
             rec = await approval_service.create_request(
                 user_id=principal.user_id,
                 organization_id=principal.organization_id,
@@ -265,11 +358,8 @@ class CodingEngine:
         if not ok:
             raise PermissionError(f"Patch approval rejected: {msg}")
 
-        original = path.read_text(encoding="utf-8")
-        if target_text not in original:
-            raise ValueError("Target text no longer matches file on disk")
-        updated = original.replace(target_text, replacement_text, 1)
-        path.write_text(updated, encoding="utf-8")
+        updated = _replace_snippet(data, target_text, replacement_text)
+        await asyncio.to_thread(_commit_patch, self.workspace_root, path, data, updated)
         return {"applied": True, "status": "applied", "file": rel, "approval_id": approval_id}
 
     async def inspect_github_pr(

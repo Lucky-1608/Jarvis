@@ -25,6 +25,20 @@ import {
 import { api } from '../lib/api';
 import { toast } from '../hooks/use-toast';
 
+type WorkspaceFile = { path: string; size_bytes: number };
+type WorkspaceSymbol = { file: string; name: string; kind: string; line: number };
+type WorkspaceIndex = {
+  file_count: number;
+  symbol_count: number;
+  files: WorkspaceFile[];
+  symbols: WorkspaceSymbol[];
+};
+type SearchHit = { file: string; line: number; snippet: string };
+type PatchInput = { file_path: string; target_text: string; replacement_text: string };
+type Preview = { unified_diff: string; source_sha256: string };
+type PendingPatch = Preview & { input: PatchInput; approval_id?: string };
+type PatchResult = { applied: boolean; status: string; approval_id?: string };
+
 function detectLanguage(path: string): string {
   if (path.endsWith('.ts') || path.endsWith('.tsx')) return 'typescript';
   if (path.endsWith('.js') || path.endsWith('.jsx')) return 'javascript';
@@ -43,20 +57,25 @@ export function DeveloperPage() {
         ? 'workspace'
         : 'coding'
   );
-  const [indexSummary, setIndexSummary] = useState<any>(null);
+  const [indexSummary, setIndexSummary] = useState<WorkspaceIndex | null>(null);
   const [fileFilter, setFileFilter] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<any[]>([]);
-  const [targetFile, setTargetFile] = useState('jarvis/config/settings.py');
+  const [searchResults, setSearchResults] = useState<SearchHit[]>([]);
+  const [searchStatus, setSearchStatus] = useState('Ready to search workspace');
+  const [targetFile, setTargetFile] = useState('');
   const [bugDesc, setBugDesc] = useState('');
   const [originalSnippet, setOriginalSnippet] = useState('');
   const [proposedSnippet, setProposedSnippet] = useState('');
-  const [proposal, setProposal] = useState<any>(null);
+  const [proposal, setProposal] = useState<PendingPatch | null>(null);
+  const [patchStatus, setPatchStatus] = useState('');
+  const preview = proposal && proposal.input.file_path === targetFile.trim()
+    && proposal.input.target_text === originalSnippet
+    && proposal.input.replacement_text === proposedSnippet ? proposal : null;
   const [devopsAudit, setDevopsAudit] = useState<any>(null);
   const [ciLogs, setCiLogs] = useState('');
   const [ciDiag, setCiDiag] = useState<any>(null);
   const [worktrees, setWorktrees] = useState<any[]>([]);
-  const [testTarget, setTestTarget] = useState('tests/test_companion.py');
+  const [testTarget, setTestTarget] = useState('tests');
   const [testOutput, setTestOutput] = useState<any>(null);
   const [prTitle, setPrTitle] = useState('');
   const [prBundle, setPrBundle] = useState<any>(null);
@@ -75,37 +94,76 @@ export function DeveloperPage() {
 
   const handleIndex = async () => {
     setBusy(true);
-    const res = await api.get('/api/developer/index?max_files=200');
+    const res = await api.get<WorkspaceIndex>('/api/developer/index?max_files=200');
     setBusy(false);
     if (res.ok) setIndexSummary(res.data);
     else toast({ title: 'Index failed', description: res.detail, variant: 'destructive' });
   };
 
   const handleSearch = async () => {
-    if (!searchQuery.trim()) return;
-    const res = await api.post('/api/developer/search', { query: searchQuery.trim(), max_hits: 40 });
-    if (res.ok) setSearchResults(res.data.hits || []);
+    const query = searchQuery.trim();
+    if (busy || query.length < 2) return;
+    setSearchResults([]);
+    setSearchStatus('Searching…');
+    setBusy(true);
+    const res = await api.post<{ hits: SearchHit[] }>('/api/developer/search', { query, max_hits: 40 });
+    setBusy(false);
+    if (res.ok) {
+      setSearchResults(res.data.hits);
+      setSearchStatus('No matching lines');
+    } else setSearchStatus(res.detail || 'Search unavailable');
   };
 
   const handleProposePatch = async () => {
     if (!targetFile.trim() || !originalSnippet) return;
     setBusy(true);
-    const res = await api.post('/api/developer/patch/propose', {
+    setProposal(null);
+    setPatchStatus('');
+    const input = {
       file_path: targetFile.trim(),
-      bug_description: bugDesc || 'Proposed code improvement',
       target_text: originalSnippet,
       replacement_text: proposedSnippet,
+    };
+    const res = await api.post<Preview>('/api/developer/patch/propose', {
+      ...input, bug_description: bugDesc,
     });
     setBusy(false);
-    if (res.ok) setProposal(res.data);
-    else toast({ title: 'Diff failed', description: res.detail, variant: 'destructive' });
+    if (res.ok && res.data.unified_diff && /^[0-9a-f]{64}$/.test(res.data.source_sha256)) {
+      setProposal({ ...res.data, input });
+    } else setPatchStatus(res.ok ? 'Regenerate the preview with a compatible server.' : res.detail);
+  };
+
+  const submitPatch = async () => {
+    if (!preview || busy) return;
+    setBusy(true);
+    const result = await api.post<PatchResult>('/api/developer/patch/apply', {
+      ...preview.input,
+      source_sha256: preview.source_sha256,
+      approval_id: preview.approval_id,
+    });
+    setBusy(false);
+    if (!result.ok) {
+      setPatchStatus(result.detail || 'Apply failed. Check the file and regenerate the diff.');
+      return;
+    }
+    if (result.data.status === 'awaiting_approval' && result.data.approval_id) {
+      setProposal({ ...preview, approval_id: result.data.approval_id });
+      window.dispatchEvent(new Event('jarvis:approvals-changed'));
+      setPatchStatus('Review the exact change in the approval center above. Then apply it here.');
+    } else if (result.data.status === 'applied' && result.data.applied) {
+      setPatchStatus('Applied to ' + preview.input.file_path);
+      setProposal(null);
+      setIndexSummary(null);
+      setSearchResults([]);
+      setSearchStatus('Search again to refresh the results');
+    } else setPatchStatus('The server did not confirm the change. Check the file before retrying.');
   };
 
   const handleDevopsAudit = async () => {
     setBusy(true);
     const res = await api.get('/api/developer/devops/audit');
     setBusy(false);
-    if (res.ok) setDevopsAudit(res.data);
+    if (res.ok) { setCiDiag(null); setDevopsAudit(res.data); }
     else toast({ title: 'Audit error', description: res.detail, variant: 'destructive' });
   };
 
@@ -113,15 +171,18 @@ export function DeveloperPage() {
     if (!ciLogs.trim()) return;
     const res = await api.post('/api/developer/devops/diagnose-log', { log_text: ciLogs });
     if (res.ok) setCiDiag(res.data);
+    else toast({ title: 'Diagnosis unavailable', description: res.detail, variant: 'destructive' });
   };
 
   const handleListWorktrees = async () => {
     const res = await api.get('/api/developer/worktrees');
     if (res.ok) setWorktrees(res.data.worktrees || []);
+    else toast({ title: 'Worktrees unavailable', description: res.detail, variant: 'destructive' });
   };
 
   const handleRunTests = async () => {
     setBusy(true);
+    setTestOutput(null);
     const res = await api.post('/api/developer/test-run', { test_target: testTarget });
     setBusy(false);
     if (res.ok) setTestOutput(res.data);
@@ -130,15 +191,17 @@ export function DeveloperPage() {
 
   const handlePreparePR = async () => {
     if (!prTitle.trim()) return;
+    setPrBundle(null);
     const res = await api.post('/api/developer/pr/prepare', { title: prTitle.trim() });
     if (res.ok) setPrBundle(res.data);
+    else toast({ title: 'PR preview unavailable', description: res.detail, variant: 'destructive' });
   };
 
   const filteredFiles = useMemo(() => {
     const list = indexSummary?.files || [];
     const q = fileFilter.trim().toLowerCase();
     if (!q) return list;
-    return list.filter((f: any) => String(f.path || '').toLowerCase().includes(q));
+    return list.filter((f) => String(f.path || '').toLowerCase().includes(q));
   }, [indexSummary, fileFilter]);
 
   const editorLang = detectLanguage(targetFile);
@@ -146,7 +209,7 @@ export function DeveloperPage() {
   return (
     <AppShell
       title="Engineering Studio"
-      subtitle="Code diff workspace, project & file explorer, sandboxed terminal runner, and DevOps"
+      subtitle="Code diff workspace, project & file explorer, local pytest runner, and DevOps"
       actions={
         <ActionButton size="xs" variant="secondary" onClick={() => void handleIndex()} disabled={busy}>
           <Code2 size={13} /> Index
@@ -251,7 +314,7 @@ export function DeveloperPage() {
                 <ActionButton
                   variant="primary"
                   onClick={() => void handleProposePatch()}
-                  disabled={busy || !targetFile.trim() || !originalSnippet}
+                  disabled={busy || !targetFile.trim() || !originalSnippet || originalSnippet === proposedSnippet}
                 >
                   Generate Unified Diff
                 </ActionButton>
@@ -269,20 +332,26 @@ export function DeveloperPage() {
                     aria-label="Search codebase"
                     className="flex-1 px-3 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono"
                   />
-                  <ActionButton variant="secondary" onClick={() => void handleSearch()}>
+                  <ActionButton variant="secondary" disabled={busy || searchQuery.trim().length < 2} onClick={() => void handleSearch()}>
                     <FileSearch size={13} /> Search
                   </ActionButton>
                 </div>
 
-                {proposal && (
-                  <pre className="p-3 rounded-lg bg-[#07090d] border border-[var(--j-success)]/35 font-mono text-[11px] overflow-x-auto max-h-56 text-[var(--j-success)]">
-                    {proposal.unified_diff}
-                  </pre>
+                {preview && (
+                  <div className="space-y-2">
+                    <pre aria-label="Proposed diff" className="p-3 rounded-lg bg-[#07090d] border border-[var(--j-success)]/35 font-mono text-[11px] overflow-x-auto max-h-56 text-[var(--j-success)]">
+                      {preview.unified_diff}
+                    </pre>
+                    <ActionButton variant="primary" disabled={busy} onClick={() => void submitPatch()}>
+                      {preview.approval_id ? 'Apply approved patch' : 'Request patch approval'}
+                    </ActionButton>
+                  </div>
                 )}
+                {patchStatus && <p role="status" className="text-xs text-[var(--j-slate)]">{patchStatus}</p>}
 
                 {searchResults.length === 0 ? (
                   <EmptyState
-                    title="Ready to search workspace"
+                    title={searchStatus}
                     description="Query any function, class, route, or identifier to locate exact file lines."
                   />
                 ) : (
@@ -310,7 +379,7 @@ export function DeveloperPage() {
         {tab === 'workspace' && (
           <SurfacePanel
             title="Project & File Explorer"
-            subtitle="Workspace file tree and parsed Python/TypeScript AST symbols"
+            subtitle="Workspace files and Python AST symbols"
             action={
               <div className="flex items-center gap-2">
                 {indexSummary && (
@@ -352,7 +421,7 @@ export function DeveloperPage() {
                       items={filteredFiles}
                       itemHeight={36}
                       height={360}
-                      renderItem={(f: any) => (
+                      renderItem={(f: WorkspaceFile) => (
                         <button
                           type="button"
                           onClick={() => {
@@ -375,7 +444,7 @@ export function DeveloperPage() {
                       items={(indexSummary.symbols || []).slice(0, 200)}
                       itemHeight={36}
                       height={360}
-                      renderItem={(s: any) => (
+                      renderItem={(s: WorkspaceSymbol) => (
                         <div className="h-9 px-3 flex items-center justify-between gap-2 border-b border-[var(--j-border)]/50 text-xs font-mono">
                           <span className="truncate">
                             <span className="text-[var(--j-violet)]">{s.kind}</span> {s.name}
@@ -396,7 +465,7 @@ export function DeveloperPage() {
         {tab === 'terminal' && (
           <SurfacePanel
             title="Terminal Workspace & Pytest Runner"
-            subtitle="Sandboxed test execution inside the repository boundary"
+            subtitle="Run trusted tests in the configured workspace with the server’s permissions"
             action={<Terminal size={15} className="text-[var(--j-success)]" />}
           >
             <div className="space-y-4">
@@ -407,7 +476,7 @@ export function DeveloperPage() {
                   aria-label="Pytest target path"
                   className="flex-1 min-w-[220px] px-3 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] font-mono text-xs text-[var(--j-ice)]"
                 />
-                <ActionButton variant="success" onClick={() => void handleRunTests()} disabled={busy}>
+                <ActionButton variant="success" onClick={() => void handleRunTests()} disabled={busy || !testTarget.trim()}>
                   <Play size={12} /> {busy ? 'Running...' : 'Run Pytest'}
                 </ActionButton>
               </div>
@@ -425,7 +494,7 @@ export function DeveloperPage() {
               ) : (
                 <EmptyState
                   title="Console idle"
-                  description="Specify a test file or folder above and run sandboxed pytest verification."
+                  description="Choose a trusted project test file or folder. Pytest executes project code."
                 />
               )}
             </div>
@@ -465,7 +534,7 @@ export function DeveloperPage() {
                     aria-label="Pull request title"
                     className="flex-1 px-3 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs"
                   />
-                  <ActionButton variant="primary" onClick={() => void handlePreparePR()} disabled={!prTitle.trim()}>
+                  <ActionButton variant="primary" onClick={() => void handlePreparePR()} disabled={prTitle.trim().length < 3}>
                     <GitPullRequest size={12} /> Prepare PR
                   </ActionButton>
                 </div>

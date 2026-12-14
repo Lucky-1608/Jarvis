@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -10,9 +11,9 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from jarvis.config.settings import PROJECT_ROOT
 from jarvis.engineering.coding_engine import CodingEngine
 from jarvis.engineering.devops_engine import DevOpsEngine
+from jarvis.engineering.worktree import WorktreeManager
 from jarvis.security.files import allowed_file_path
 from jarvis.server.auth import AuthPrincipal, get_current_principal, require_roles, workspace_owner
 from jarvis.server.dependencies import get_brain
@@ -21,6 +22,14 @@ from jarvis.team.core.reviewer_agent import ReviewerAgent
 router = APIRouter(
     prefix="/developer", tags=["Developer Studio"], dependencies=[Depends(workspace_owner)]
 )
+
+
+def _git_workspace() -> WorktreeManager:
+    root = allowed_file_path(".")
+    # Do not let Git silently ascend into a parent repository.
+    if not (root / ".git").exists():
+        raise HTTPException(409, "The configured workspace is not a Git repository")
+    return WorktreeManager(root)
 
 
 class SearchCodeRequest(BaseModel):
@@ -35,17 +44,18 @@ class DiagnoseArithmeticRequest(BaseModel):
 
 class ProposePatchRequest(BaseModel):
     file_path: str
-    target_text: str
-    replacement_text: str
+    target_text: str = Field(min_length=1, max_length=1048576)
+    replacement_text: str = Field(max_length=1048576)
     bug_description: str = ""
     run_reviewer: bool = False
 
 
 class ApplyPatchRequest(BaseModel):
     file_path: str
-    target_text: str
-    replacement_text: str
+    target_text: str = Field(min_length=1, max_length=1048576)
+    replacement_text: str = Field(max_length=1048576)
     approval_id: str | None = None
+    source_sha256: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
 
 
 class DiagnoseLogRequest(BaseModel):
@@ -63,7 +73,7 @@ async def index_workspace(
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     engine = CodingEngine(allowed_file_path("."))
-    return engine.index_repository(max_files=min(300, max(10, max_files)))
+    return await asyncio.to_thread(engine.index_repository, max_files=min(300, max(10, max_files)))
 
 
 @router.post("/search")
@@ -72,7 +82,7 @@ async def search_code(
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     engine = CodingEngine(allowed_file_path("."))
-    hits = engine.search_code_evidence(body.query, max_hits=body.max_hits)
+    hits = await asyncio.to_thread(engine.search_code_evidence, body.query, max_hits=body.max_hits)
     return {"count": len(hits), "hits": hits}
 
 
@@ -85,8 +95,7 @@ def diagnose_arithmetic(body: DiagnoseArithmeticRequest):
         path = allowed_file_path(body.file_path)
         tests = allowed_file_path(body.test_path)
         if any(
-            p.suffix != ".py" or not p.is_file() or p.stat().st_size > 8192
-            for p in (path, tests)
+            p.suffix != ".py" or not p.is_file() or p.stat().st_size > 8192 for p in (path, tests)
         ):
             raise ValueError("Use two small Python files in the workspace")
         original = path.read_text("utf8")
@@ -110,7 +119,8 @@ async def propose_patch(
 ):
     engine = CodingEngine(allowed_file_path("."))
     try:
-        proposal = engine.propose_patch(
+        proposal = await asyncio.to_thread(
+            engine.propose_patch,
             relative_path=body.file_path,
             target_text=body.target_text,
             replacement_text=body.replacement_text,
@@ -145,6 +155,7 @@ async def apply_patch(
             target_text=body.target_text,
             replacement_text=body.replacement_text,
             approval_id=body.approval_id,
+            source_sha256=body.source_sha256,
             principal=principal,
         )
     except PermissionError as exc:
@@ -213,9 +224,13 @@ class CodingAgentRunRequest(BaseModel):
 
 @router.get("/worktrees")
 async def list_worktrees(principal: AuthPrincipal = Depends(get_current_principal)):
-    from jarvis.engineering.worktree import worktree_manager
-
-    trees = worktree_manager.list_worktrees()
+    manager = _git_workspace()
+    entries = await asyncio.to_thread(manager.list_worktrees)
+    trees = [
+        tree
+        for tree in entries
+        if tree.get("path") and Path(tree["path"]).resolve().is_relative_to(manager.repo_root)
+    ]
     return {"count": len(trees), "worktrees": trees}
 
 
@@ -224,12 +239,10 @@ async def create_worktree(
     body: WorktreeCreateRequest,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
-    from jarvis.engineering.worktree import worktree_manager
-
     if not principal.is_admin:
         raise HTTPException(status_code=403, detail="Admin role required to create git worktrees")
     try:
-        return await asyncio.to_thread(worktree_manager.create_worktree, body.name)
+        return await asyncio.to_thread(_git_workspace().create_worktree, body.name)
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -239,12 +252,13 @@ async def run_tests_route(
     body: RunTestsRequest,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
-    from jarvis.engineering.worktree import worktree_manager
-
     if not principal.is_admin:
         raise HTTPException(status_code=403, detail="Admin role required to execute tests")
     try:
-        return await asyncio.to_thread(worktree_manager.run_tests, body.test_target)
+        manager = WorktreeManager(allowed_file_path("."))
+        return await asyncio.to_thread(manager.run_tests, body.test_target)
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(504, "Pytest exceeded its time limit") from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -254,9 +268,12 @@ async def prepare_pr_route(
     body: PreparePRRequest,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
-    from jarvis.engineering.worktree import worktree_manager
-
-    return worktree_manager.prepare_pr_summary(title=body.title, base_branch=body.base_branch)
+    try:
+        return await asyncio.to_thread(
+            _git_workspace().prepare_pr_summary, title=body.title, base_branch=body.base_branch
+        )
+    except (RuntimeError, subprocess.TimeoutExpired) as exc:
+        raise HTTPException(409, "Unable to read the workspace Git status") from exc
 
 
 @router.get("/coding-agent/status")
@@ -264,7 +281,7 @@ async def coding_agent_status(principal: AuthPrincipal = Depends(get_current_pri
     """Report whether an authorized coding-agent executable is available."""
     from jarvis.engineering.coding_agent import CodingAgentConfig
 
-    cfg = CodingAgentConfig.from_settings(PROJECT_ROOT)
+    cfg = CodingAgentConfig.from_settings(allowed_file_path("."))
     resolved = cfg.resolved_command()
     return {
         "available": bool(resolved),
@@ -293,15 +310,17 @@ async def coding_agent_run(
         CodingAgentRunner,
         CodingAgentUnavailable,
     )
-    from jarvis.engineering.worktree import worktree_manager
 
-    workdir = PROJECT_ROOT
+    worktree_manager = WorktreeManager(allowed_file_path("."))
+    workdir = worktree_manager.repo_root
+    if body.worktree or body.create_worktree:
+        worktree_manager = _git_workspace()
     worktree_info: dict[str, Any] = {}
     if body.worktree:
         match = next(
             (
                 t
-                for t in worktree_manager.list_worktrees()
+                for t in await asyncio.to_thread(worktree_manager.list_worktrees)
                 if body.worktree in {t.get("name"), t.get("worktree"), t.get("path")}
                 and Path(t["path"]).resolve().parent == worktree_manager.worktree_base
             ),
@@ -312,12 +331,12 @@ async def coding_agent_run(
         workdir = Path(str(match["path"])).resolve()
     elif body.create_worktree:
         try:
-            worktree_info = worktree_manager.create_worktree()
+            worktree_info = await asyncio.to_thread(worktree_manager.create_worktree)
         except RuntimeError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         workdir = Path(worktree_info["path"]).resolve()
 
-    cfg = CodingAgentConfig.from_settings(PROJECT_ROOT)
+    cfg = CodingAgentConfig.from_settings(allowed_file_path("."))
     if body.timeout_s:
         cfg.timeout_s = body.timeout_s
     if body.test_target:
