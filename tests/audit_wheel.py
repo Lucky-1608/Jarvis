@@ -74,6 +74,17 @@ def main() -> None:
         TMP=str(root),
         PYTHONUTF8="1",
     )
+    # A refused configuration must still exit nonzero without binding.
+    denied = subprocess.run(
+        [str(exe), "serve", "--host", "192.0.2.1", "--port", str(port)],
+        cwd=root,
+        env={**env, "JARVIS_SECRET_KEY": "", "JARVIS_REQUIRE_AUTH": "false"},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=20,
+    )
+    assert denied.returncode != 0 and b"Refusing to expose" in denied.stderr
+    print("unsafe bind refused", denied.returncode, flush=True)
     base = f"http://127.0.0.1:{port}"
     opener = build_opener(ProxyHandler({}))
     print(root.name, flush=True)
@@ -117,8 +128,8 @@ def main() -> None:
                     child.wait(timeout=10)
                     raise
             print("CLI exit", child.returncode)
-    # Uvicorn re-raises CTRL_BREAK after lifespan cleanup on Windows.
-    assert child.returncode in ({0, 3} if os.name == "nt" else {0, -signal.SIGINT})
+    # A Windows operator stop must not look like a startup failure to a supervisor.
+    assert child.returncode in ({0} if os.name == "nt" else {0, -signal.SIGINT})
     assert b"Application shutdown complete." in (root / "server.log").read_bytes()
 
 
