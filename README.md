@@ -2,7 +2,7 @@
 
 Jarvis is a Python assistant with a React workspace, a policy-controlled tool executor, project memory, scheduling and optional Windows desktop automation.
 
-**Release verdict — NOT_READY.** The [consolidated walkthrough](JARVIS_FINAL_WALKTHROUGH.md) lists the local evidence, open acceptance gates, screenshots and recovery procedures. Live desktop input, voice, provider-backed workflows and several integrations need further verification.
+**Release verdict — NOT_READY.** The [consolidated walkthrough](JARVIS_FINAL_WALKTHROUGH.md) lists the local evidence, open acceptance gates, screenshots and recovery procedures. The latest Windows audit passed 36 of 40 scoped scenarios. Three physical voice scenarios are deferred and previous-client compatibility remains incomplete. See the [release gates](JARVIS_FINAL_WALKTHROUGH.md#c23) for remaining desktop, model and integration limits.
 
 ## What ran locally
 
@@ -10,13 +10,17 @@ Jarvis is a Python assistant with a React workspace, a policy-controlled tool ex
 - SQLite memory backup and restore, a scheduled reminder and an approved tool workflow across process restarts
 - Document search and deletion, cited research from a supplied excerpt and an interactive code graph
 - A limited authenticated MCP host and client, including disconnect handling
+- Companion registration, single-use Chrome reconnect tickets and revocation of a temporary scoped device on loopback
 - Chrome navigation across 30 workspace entries, live approval and pause states, receipt filtering and offline recovery
+- Local OpenVINO text streaming, provider fallback, model selection and Stop
+- Native Unicode typing in isolated Notepad and Chrome windows, including focus-loss and emergency-stop checks
+- Project indexing, diff previews, single-use approvals bound to the source revision and a pytest run in a temporary Git worktree
 
 ![Jarvis command workspace](docs/images/jarvis-command.png)
 
 ## Quick start
 
-Use Python 3.11+, Node and npm. Windows x64 is needed for the native engine. The audit used Python 3.11.15, Node 24 and npm 11. The SQLite driver comes with the development extra. Use a fresh checkout and keep the deployment secret private.
+Use Python 3.11+, Node and npm. Windows x64 is needed for the native engine. The audit used Python 3.11.15, Node 24 and npm 11. The SQLite driver comes with the development extra. Local model exports, native C++ tools and external accounts are optional for web startup. Use a fresh checkout and keep the deployment secret private.
 
 ```powershell
 python -m venv .venv
@@ -39,6 +43,10 @@ jarvis serve --host 127.0.0.1 --port 8000
 ```
 
 Check [readiness](http://127.0.0.1:8000/api/health/ready) and open the [local workspace](http://127.0.0.1:8000/). Connect using the API key tab with the private value from the server shell. Stop with Ctrl+C. Keep the same key and URL across restarts. Configure a provider before using generative chat. See [model configuration](JARVIS_FINAL_WALKTHROUGH.md#c7) and review [.env.example](.env.example) before enabling optional services. The local setup disables embedding downloads and automatic bridge startup.
+
+## Working with a project
+
+Set `JARVIS_FILE_ROOT` to a dedicated project directory before starting the server. Engineering → Project & Files indexes that directory. Open a file, review a change in Coding Workspace, request approval, then apply the reviewed patch. The file must still match the preview. Terminal & Tests executes trusted pytest targets with the server account’s permissions. See the [disposable project exercise](JARVIS_FINAL_WALKTHROUGH.md#c14).
 
 ## Repository
 
