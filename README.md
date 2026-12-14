@@ -197,17 +197,11 @@ Jarvis/
 - Native Win32 Desktop DLL (Windows x64): `cd jarvis/automation/desktop/native && .\build.bat` (see [JARVIS_NATIVE_DESKTOP_ENGINE.md](JARVIS_NATIVE_DESKTOP_ENGINE.md))
 - Frontend typecheck & build (from `jarvis/frontend/`): `npm run typecheck && npm run build`
 
-### Engineering & Audit Reports
+### Engineering guides
 
-- [JARVIS_FINAL_IMPLEMENTATION_REPORT.md](JARVIS_FINAL_IMPLEMENTATION_REPORT.md)
-- [JARVIS_FULL_REPOSITORY_AUDIT.md](JARVIS_FULL_REPOSITORY_AUDIT.md)
-- [JARVIS_FEATURE_TRACEABILITY_MATRIX.md](JARVIS_FEATURE_TRACEABILITY_MATRIX.md)
-- [JARVIS_AGENT_INVENTORY.md](JARVIS_AGENT_INVENTORY.md)
-- [JARVIS_TOOL_INVENTORY.md](JARVIS_TOOL_INVENTORY.md)
-- [JARVIS_SECURITY_AUDIT.md](JARVIS_SECURITY_AUDIT.md)
-- [JARVIS_FRONTEND_DESIGN_SYSTEM.md](JARVIS_FRONTEND_DESIGN_SYSTEM.md)
-- [JARVIS_TEST_REPORT.md](JARVIS_TEST_REPORT.md)
-- [JARVIS_PERFORMANCE_REPORT.md](JARVIS_PERFORMANCE_REPORT.md)
+The [Jarvis walkthrough](JARVIS_FINAL_WALKTHROUGH.md) consolidates the implementation history, test evidence and [open release checks](JARVIS_FINAL_WALKTHROUGH.md#c23) for `audit/production-readiness`. Run its verification commands in the audit checkout. The separate Windows desktop relay in `work/desktop-companion-relay` still needs integration testing.
+
+See the [frontend design system](JARVIS_FRONTEND_DESIGN_SYSTEM.md) for interface guidance.
 
 ---
 

@@ -21,7 +21,7 @@ Pop-Location
 
 build.bat targets the VS 2022 BuildTools path. CMakeLists.txt includes both C++
 translation units. Only the batch build was executed. Match the DLL to its source
-before packaging. The tested SHA-256 is in [the report](TEST_REPORT.md). Authenticode
+before packaging. The tested SHA-256 is in [the report](../../../JARVIS_FINAL_WALKTHROUGH.md#archive). Authenticode
 signing and packaged verification are still release gates.
 
 | Boundary | Behavior |
@@ -76,7 +76,7 @@ affect observed rates. No throughput benchmark was performed.
 
 Use a disposable interactive desktop in a clean export. Close only test-owned documents.
 Do not interact with other windows during the test. Verify there is no existing Notepad
-host or active stop. With the Python path from the [test procedure](TEST_REPORT.md),
+host or active stop. With the Python path from the [test procedure](../../../JARVIS_FINAL_WALKTHROUGH.md#archive),
 run the following command.
 
 ```powershell

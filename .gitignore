@@ -65,4 +65,5 @@ CLAUDE.md
 
 # WhatsApp Auth (Sensitive Credentials - DO NOT PUSH)
 auth_info_baileys/
+/jarvis/whatsapp-bridge/whatsapp_instance.id
 graphify-out

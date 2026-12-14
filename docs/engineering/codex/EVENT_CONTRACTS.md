@@ -22,5 +22,5 @@ The generic tool lifecycle and a direct desktop scheduler session have different
 
 Separate transport failure, policy denial, approval pending, cancellation,
 budget exhaustion, execution failure and verification outcome. Handle duplicate
-events by stable IDs. Unavailable telemetry is unknown. Consult [the tracker](IMPLEMENTATION_TRACKER.md)
+events by stable IDs. Unavailable telemetry is unknown. Consult [the tracker](../../../JARVIS_FINAL_WALKTHROUGH.md#archive)
 for measured coverage of each contract.

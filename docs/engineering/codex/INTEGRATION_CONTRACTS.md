@@ -24,7 +24,7 @@ project fields, retention timestamps and prior data during upgrades.
 For each future migration run an empty installation, a populated upgrade, a repeat
 and a restore test on the intended database. Verify scope boundaries and persisted
 checkpoints after each. Do not use production data in fixtures. Follow the
-[recovery policy](SECURITY_REPORT.md) for backups, key access and recovery.
+[recovery policy](../../../JARVIS_FINAL_WALKTHROUGH.md#archive) for backups, key access and recovery.
 
 ## Event and error handling
 
