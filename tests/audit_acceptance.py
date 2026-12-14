@@ -194,7 +194,9 @@ def browser_walk(api: httpx.Client, area: Path, key: str) -> None:
     base = str(api.base_url).rstrip("/")
     issues: list[str] = []
     with sync_playwright() as play:
-        browser = play.chromium.launch(channel="chrome", headless=True)
+        browser = play.chromium.launch(
+            channel="chrome", headless=True, args=["--mute-audio", "--deny-permission-prompts"]
+        )
         page = browser.new_page(viewport={"width": 1360, "height": 820})
         page.set_default_timeout(12000)
         page.add_init_script(f"localStorage.setItem('JARVIS_BACKEND_URL', {json.dumps(base)})")
@@ -271,6 +273,21 @@ def browser_walk(api: httpx.Client, area: Path, key: str) -> None:
             print(i, route, title[:44], "overflow", overflow, flush=True)
             if "no heading" == title or overflow:
                 issues.append(f"render {route}")
+            if route == "/voice" and "--check-mic-denial" in sys.argv:
+                # Confirm denial before clicking. This run must never open a real microphone.
+                page.context.grant_permissions([], origin=base)
+                assert (
+                    page.evaluate(
+                        "async () => (await navigator.permissions.query({name:'microphone'})).state"
+                    )
+                    == "denied"
+                )
+                wake = page.get_by_role("button", name="Record wake phrase")
+                wake.click()
+                page.get_by_text("Microphone access", exact=True).first.wait_for()
+                assert wake.is_enabled()
+                assert not page.get_by_label("Review voice command").count()
+                print("Denied microphone recovered without opening a voice turn", flush=True)
             if route == "/desktop":
                 assert page.locator("#typing-profile option").count() == 5
             if route == "/memory?tab=graph":
