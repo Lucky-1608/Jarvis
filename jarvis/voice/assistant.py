@@ -134,7 +134,8 @@ class VoiceAssistant:
         self._active = False
         self._mode = "push_to_talk"  # Default mode
         self.state_machine = VoiceStateMachine()
-        self._speak_task: asyncio.Task | None = None
+        self._session: asyncio.Task[Any] | None = None
+        self._principal: AuthPrincipal | None = None
 
         # Lazy-loaded components
         self._brain = None
@@ -145,9 +146,15 @@ class VoiceAssistant:
 
     async def _set_state(self, target: VoiceState, *, error: str | None = None) -> None:
         self.state_machine.transition(target, error=error)
+        await self._publish_state()
+
+    async def _publish_state(self) -> None:
+        actor = self._principal
         await self._bus.publish(
             Event(
                 type="voice.state_changed",
+                user_id=actor.user_id if actor else None,
+                organization_id=actor.organization_id if actor else None,
                 data=self.state_machine.to_dict(),
                 source="voice_assistant",
             )
@@ -163,8 +170,9 @@ class VoiceAssistant:
         from jarvis.voice.stt import SpeechToText
         from jarvis.voice.tts import TextToSpeech
 
-        self._brain = JarvisBrain()
-        await self._brain.initialize()
+        brain = JarvisBrain()
+        await brain.initialize()
+        self._brain = brain
 
         self._stt = SpeechToText(model_size="base")
         self._tts = TextToSpeech()
@@ -180,9 +188,12 @@ class VoiceAssistant:
         Single interaction cycle: Idle -> Listening -> Transcribing -> Processing -> Speaking ->
         Idle.
         """
-        await self._ensure_components()
-
+        if self._session is not None:
+            return {"text": "", "response": "", "error": "Voice session already active"}
+        self._session = asyncio.current_task()
+        self._principal = principal
         try:
+            await self._ensure_components()
             await self._set_state(VoiceState.LISTENING)
             logger.info("voice_assistant.listening")
             self._recorder.device = self.state_machine.selected_input_device
@@ -210,19 +221,12 @@ class VoiceAssistant:
             logger.info("voice_assistant.transcription_completed", character_count=len(text))
 
             await self._set_state(VoiceState.PROCESSING)
-            result = await self._brain.process(text, channel="voice")
+            result = await self._brain.process(text, channel="voice", principal=principal)
             if result.plan:
                 await self._set_state(VoiceState.EXECUTING)
 
             await self._set_state(VoiceState.SPEAKING)
-            self._speak_task = asyncio.create_task(self._tts.speak(result.content))
-            try:
-                await self._speak_task
-            except asyncio.CancelledError:
-                logger.info("voice_assistant.speech_interrupted")
-            finally:
-                self._speak_task = None
-
+            await self._tts.speak(result.content)
             await self._set_state(VoiceState.IDLE)
             return {
                 "text": text,
@@ -242,11 +246,16 @@ class VoiceAssistant:
             if self._tts:
                 self._tts.stop()
             self.state_machine.cancel_to_idle()
+            await self._publish_state()
             raise
         except Exception as exc:
-            await self._set_state(VoiceState.ERROR, error=str(exc))
+            logger.warning("voice_assistant.session_failed", error_type=type(exc).__name__)
+            await self._set_state(VoiceState.ERROR, error="Voice session failed")
             await self._set_state(VoiceState.IDLE)
-            return {"text": "", "response": "", "error": str(exc)}
+            return {"text": "", "response": "", "error": "Voice session failed"}
+        finally:
+            self._principal = None
+            self._session = None
 
     # -- Wake Word Mode -----------------------------------------------------
 
@@ -278,18 +287,9 @@ class VoiceAssistant:
         """Called when the wake word is detected."""
         logger.info("voice_assistant.wake_word_triggered")
 
-        # Check if the user already spoke a command along with the wake word (e.g. "Jarvis open
-        # chrome")
-        command = ""
-        if text:
-            cleaned = text.strip()
-            from jarvis.voice.wake_word import WakeWordDetector
+        from jarvis.voice.wake_word import WakeWordDetector
 
-            for ww in WakeWordDetector.WAKE_WORDS:
-                if cleaned.lower().startswith(ww):
-                    command = cleaned[len(ww) :].strip(",.!? ")
-                    break
-
+        command = WakeWordDetector.command_after_wake(text)
         if command:
             logger.info("voice_assistant.direct_command_received", character_count=len(command))
             result = await self._brain.process(command, channel="voice")
@@ -347,14 +347,16 @@ class VoiceAssistant:
         self._active = False
         if self._wake_word:
             self._wake_word.stop()
-        if self._tts:
-            self._tts.stop()
+        self.interrupt()
         logger.info("voice_assistant.stopped")
 
     def interrupt(self) -> dict[str, Any]:
-        """Interrupt current speech (barge-in) and reset state cleanly to IDLE."""
-        if self._speak_task and not self._speak_task.done():
-            self._speak_task.cancel()
+        """Cancel all stages. Keep ownership until the session unwinds."""
+        if self._session and not self._session.done():
+            if not self._session.cancelling():
+                self._session.cancel()
+        if self._recorder:
+            self._recorder.stop()
         if self._tts:
             self._tts.stop()
         self.state_machine.cancel_to_idle()

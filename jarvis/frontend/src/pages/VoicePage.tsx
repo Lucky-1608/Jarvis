@@ -25,7 +25,7 @@ import {
   SurfaceCard,
   SurfacePanel,
 } from '../components/ui/WorkspacePrimitives';
-import { api } from '../lib/api';
+import { api, apiFetch } from '../lib/api';
 import { toast } from '../hooks/use-toast';
 import { useVoiceRecorder } from '../hooks/useVoiceRecorder';
 import { useAudioAnalyzer } from '../hooks/useAudioAnalyzer';
@@ -46,6 +46,10 @@ export function VoicePage() {
   const [deviceId, setDeviceId] = useState('');
   const [browserRecognition, setBrowserRecognition] = useState(false);
   const [preparing, setPreparing] = useState(false);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [checkingNote, setCheckingNote] = useState(false);
+  const [noteError, setNoteError] = useState('');
+  const noteRequest = useRef<AbortController | null>(null);
   const synthesis = useRef<AbortController | null>(null);
   const conversation = useRef<AbortController | null>(null);
   const [selectedVoice, setSelectedVoice] = useState('en-US-GuyNeural');
@@ -114,11 +118,12 @@ export function VoicePage() {
   }, [audioLevel, setAudioAmplitude]);
 
   useEffect(() => {
-    if (isRecording) setAIState('listening');
+    if (checkingNote) setAIState('transcribing');
+    else if (isRecording) setAIState('listening');
     else if (isJarvisThinking) setAIState('thinking');
     else if (isJarvisSpeaking) setAIState('speaking');
     else setAIState('idle');
-  }, [isRecording, isJarvisThinking, isJarvisSpeaking, setAIState]);
+  }, [checkingNote, isRecording, isJarvisThinking, isJarvisSpeaking, setAIState]);
 
   useEffect(() => {
     void Promise.all([
@@ -148,13 +153,13 @@ export function VoicePage() {
   }, [stopAudioAnalyzer]);
 
   useEffect(() => () => {
+    noteRequest.current?.abort();
     conversation.current?.abort();
     releaseSpeech();
   }, [releaseSpeech]);
 
   const stopJarvisSpeech = useCallback(() => {
     releaseSpeech();
-    void api.post('/api/voice/interrupt', {});
     setIsJarvisSpeaking(false);
     setPreparing(false);
   }, [releaseSpeech]);
@@ -263,6 +268,45 @@ export function VoicePage() {
     }
   }, [isRecording, stopRecording, submitVoiceSpeech, stopJarvisSpeech, startRecording]);
 
+  const cancelNote = () => {
+    noteRequest.current?.abort();
+    noteRequest.current = null;
+    setCheckingNote(false);
+    setDraft(null);
+    setNoteError('');
+  };
+
+  const reviewNote = async (file: File) => {
+    cancelNote();
+    if (file.size > 6 * 1024 * 1024) {
+      setNoteError('Choose a WAV file of 6 MB or less.');
+      return;
+    }
+    const ctrl = new AbortController();
+    noteRequest.current = ctrl;
+    setCheckingNote(true);
+    const body = new FormData();
+    body.append('file', file, 'note.wav');
+    try {
+      const res = await apiFetch<{ detected: boolean; command: string }>('/api/voice/wake', {
+        method: 'POST', body, signal: ctrl.signal,
+      });
+      if (ctrl.signal.aborted) return;
+      if (!res.ok) setNoteError(res.detail || 'Could not check this recording.');
+      else if (res.data?.detected === true && typeof res.data.command === 'string') {
+        setDraft(res.data.command);
+      } else setNoteError('No wake phrase detected. Check the local speech engine and start with “Hey Jarvis”.');
+    } catch {
+      if (!ctrl.signal.aborted) setNoteError('Could not check this recording.');
+    } finally {
+      if (noteRequest.current === ctrl) {
+        noteRequest.current = null;
+        setCheckingNote(false);
+      }
+    }
+  };
+
+  const noteBusy = isRecording || isJarvisThinking || isJarvisSpeaking || preparing;
   const handleManualSpeak = async () => {
     if (!ttsText.trim()) return;
     setTtsLoading(true);
@@ -334,6 +378,7 @@ export function VoicePage() {
                 <button
                   type="button"
                   onClick={() => void handleToggleRecord()}
+                  disabled={checkingNote}
                   aria-label={isRecording ? 'Stop recording' : 'Start speaking'}
                   className={`w-16 h-16 rounded-full flex items-center justify-center border transition-all cursor-pointer ${
                     isRecording
@@ -368,6 +413,44 @@ export function VoicePage() {
                 )}
               </div>
             </SurfaceCard>
+
+            <SurfacePanel title="Recorded command" subtitle="Review a voice note before sending it">
+              <div className="space-y-3 text-xs text-[var(--j-slate)]">
+                <p>Start with “Hey Jarvis”. Choose a 16-bit WAV up to 30 seconds. The server checks it offline. Only the owner can use this feature.</p>
+                <input
+                  className="w-full file:mr-3 file:text-[var(--j-cyan)] file:cursor-pointer"
+                  type="file" accept=".wav,audio/wav" aria-label="Choose voice note"
+                  disabled={checkingNote || noteBusy}
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0];
+                    event.currentTarget.value = '';
+                    if (file) void reviewNote(file);
+                  }}
+                />
+                {noteError && <p role="alert" className="text-[var(--j-danger)]">{noteError}</p>}
+                {checkingNote && <p role="status">Checking wake phrase…</p>}
+                {draft !== null && (
+                  <textarea
+                    className="w-full rounded-lg p-3 bg-[var(--j-canvas)] border border-[var(--j-border)]"
+                    aria-label="Review voice command" placeholder="Wake phrase detected. Enter your command."
+                    value={draft} onChange={(event) => setDraft(event.target.value)}
+                  />
+                )}
+                {(checkingNote || draft !== null) && (
+                  <div className="flex gap-2">
+                    {draft !== null && (
+                      <ActionButton variant="primary" disabled={noteBusy || !draft.trim()}
+                        onClick={() => { setDraft(null); void submitVoiceSpeech(draft); }}>
+                        Send command
+                      </ActionButton>
+                    )}
+                    <ActionButton variant="secondary" onClick={cancelNote}>
+                      {checkingNote ? 'Cancel check' : 'Discard note'}
+                    </ActionButton>
+                  </div>
+                )}
+              </div>
+            </SurfacePanel>
 
             <SurfacePanel title="Voice & Audio Configuration" subtitle={capabilities?.stt_engine ? `STT: ${capabilities.stt_engine} · TTS: ${capabilities.tts_engine || 'edge-tts'}` : 'Neural synthesis & input devices'}>
               <div className="space-y-3 text-xs">

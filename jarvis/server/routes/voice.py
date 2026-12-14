@@ -22,6 +22,7 @@ from jarvis.server.auth import (
     authenticate_websocket,
     credential_active,
     get_current_principal,
+    workspace_owner,
 )
 
 logger = structlog.get_logger(__name__)
@@ -157,8 +158,56 @@ async def voice_capabilities(principal: AuthPrincipal = Depends(get_current_prin
     return caps
 
 
+class WakeDraft(BaseModel):
+    detected: bool
+    command: str = ""
+
+
+@router.post("/voice/wake", response_model=WakeDraft)
+async def review_voice_note(
+    file: UploadFile = File(...),
+    principal: AuthPrincipal = Depends(get_current_principal),
+) -> WakeDraft:
+    """Start a review-only voice turn. No live capture, cloud STT or tool execution."""
+    import io
+    import wave
+
+    from fastapi import HTTPException
+
+    from jarvis.server.limits import read_upload_limited
+    from jarvis.voice.wake_word import WakeWordDetector
+
+    await workspace_owner(principal)
+    clip = await read_upload_limited(file, maximum=6 * 1024 * 1024)
+    try:
+        with wave.open(io.BytesIO(clip)) as wav:
+            frames = wav.getnframes()
+            if (
+                not 8000 <= wav.getframerate() <= 48000
+                or not 0 < frames <= 30 * wav.getframerate()
+                or wav.getnchannels() not in (1, 2)
+                or wav.getsampwidth() != 2
+                or len(wav.readframes(frames)) != frames * 2 * wav.getnchannels()
+            ):
+                raise ValueError
+    except (EOFError, wave.Error, ValueError) as exc:
+        raise HTTPException(422, "Use a 16-bit PCM WAV up to 30 seconds, 8 to 48 kHz") from exc
+
+    detector = WakeWordDetector()
+    heard: list[str] = []
+    detector.on_wake(heard.append)
+    try:
+        async with asyncio.timeout(95):
+            if not await detector.listen_once(clip) or not heard:
+                return WakeDraft(detected=False)
+    except TimeoutError as exc:
+        raise HTTPException(504, "Local voice check timed out") from exc
+    return WakeDraft(detected=True, command=detector.command_after_wake(heard[0]))
+
+
 @router.get("/voice/state")
 async def voice_state(principal: AuthPrincipal = Depends(get_current_principal)):
+    await workspace_owner(principal)
     from jarvis.voice.assistant import voice_assistant
 
     return voice_assistant.state_machine.to_dict()
@@ -167,6 +216,7 @@ async def voice_state(principal: AuthPrincipal = Depends(get_current_principal))
 @router.post("/voice/interrupt")
 async def interrupt_voice(principal: AuthPrincipal = Depends(get_current_principal)):
     """Interrupt active TTS playback (barge-in) and transition voice state to IDLE."""
+    await workspace_owner(principal)
     from jarvis.voice.assistant import voice_assistant
 
     return voice_assistant.interrupt()
@@ -174,6 +224,7 @@ async def interrupt_voice(principal: AuthPrincipal = Depends(get_current_princip
 
 @router.get("/voice/devices")
 async def voice_devices(principal: AuthPrincipal = Depends(get_current_principal)):
+    await workspace_owner(principal)
     from jarvis.voice.assistant import list_audio_devices, voice_assistant
 
     devices = list_audio_devices()
@@ -192,6 +243,7 @@ async def select_voice_device(
     body: SelectAudioDeviceRequest,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
+    await workspace_owner(principal)
     from fastapi import HTTPException
 
     from jarvis.voice.assistant import list_audio_devices, voice_assistant
@@ -206,14 +258,17 @@ async def select_voice_device(
             raise HTTPException(
                 status_code=422, detail="Selected input is not an available audio input"
             )
-        voice_assistant.state_machine.selected_input_device = body.input_device
-        if voice_assistant._recorder:
-            voice_assistant._recorder.device = body.input_device
     if body.output_device is not None:
         if body.output_device not in {device["index"] for device in available["outputs"]}:
             raise HTTPException(
                 status_code=422, detail="Selected output is not an available audio output"
             )
+    # Validate both devices before changing either selection.
+    if body.input_device is not None:
+        voice_assistant.state_machine.selected_input_device = body.input_device
+        if voice_assistant._recorder:
+            voice_assistant._recorder.device = body.input_device
+    if body.output_device is not None:
         voice_assistant.state_machine.selected_output_device = body.output_device
         if voice_assistant._tts:
             voice_assistant._tts.output_device = body.output_device

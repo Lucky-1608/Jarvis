@@ -21,6 +21,9 @@ logger = structlog.get_logger(__name__)
 
 
 def event_visible(event, principal: AuthPrincipal) -> bool:
+    if event.type == EventTypes.WAKE_WORD_DETECTED or event.type.startswith("desktop.typing_"):
+        if principal.user_id != 1 or not principal.is_admin or principal.device_id:
+            return False
     if event.user_id is not None:
         return (event.user_id, event.organization_id) == (
             principal.user_id,

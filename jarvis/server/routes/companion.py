@@ -55,7 +55,7 @@ async def companion_websocket(websocket: WebSocket):
 
             # Companion wake word detected
             if data.get("type") == "wake_word_detected":
-                if principal.user_id != 1 or not principal.is_admin:
+                if principal.user_id != 1 or not principal.is_admin or principal.device_id:
                     continue
                 from jarvis.events.bus import Event, EventTypes, get_event_bus
 

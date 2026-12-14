@@ -44,7 +44,12 @@ class WakeWordDetector:
         self._bus = get_event_bus()
         self._on_wake: Callable[..., Any] | None = None
         self._recorder: Any | None = None
-        self._subscribed_external = False
+
+    @classmethod
+    def command_after_wake(cls, text: str) -> str:
+        """Only a leading, whole wake phrase can supply a command."""
+        match = re.match(r"^\s*(?:(?:hey|hi|ok|okay|hello)[\s,.!?]+)?jarvis\b[\s,.!?]*", text, re.I)
+        return text[match.end() :].strip() if match else ""
 
     def on_wake(self, callback: Callable[..., Any]) -> None:
         """Register an async or sync callback to invoke when the wake word is detected."""
@@ -120,13 +125,16 @@ class WakeWordDetector:
             if now - self._last_trigger < self._cooldown:
                 return False
             self._last_trigger = now
-            await self._bus.publish(
-                Event(
-                    type=EventTypes.WAKE_WORD_DETECTED,
-                    data={"wake_word": phrase},
-                    source="wake_word",
+            if show_window:
+                await self._bus.publish(
+                    Event(
+                        type=EventTypes.WAKE_WORD_DETECTED,
+                        data={"wake_word": phrase},
+                        source="wake_word",
+                        user_id=1,
+                        organization_id=1,
+                    )
                 )
-            )
             if not self._active:
                 return False
             if show_window:
@@ -160,21 +168,20 @@ class WakeWordDetector:
         self._active = True
         logger.info("wake_word.listening", wake_words=list(self._wake_words))
 
-        # Subscribe to external companion wake word events (e.g. from mobile or desktop companion
-        # WebSocket)
-        if not self._subscribed_external:
-
-            async def _handle_external_wake(event: Event) -> None:
-                if not self._active or event.source == "wake_word":
-                    return  # Ignore events published by ourselves
-                logger.info("wake_word.external_detected", source=event.source)
+        async def handle_companion(event: Event) -> None:
+            # Companion notifications may show the window but never supply commands
+            # or initiate microphone capture through a local callback.
+            if self._active and event.source == "companion" and event.user_id == 1:
                 self._activate_pc_window()
-                event_text = str(event.data.get("text", "") or event.data.get("wake_word", ""))
-                await self._dispatch_wake_callback(event_text)
 
-            self._bus.subscribe(EventTypes.WAKE_WORD_DETECTED, _handle_external_wake)
-            self._subscribed_external = True
+        self._bus.subscribe(EventTypes.WAKE_WORD_DETECTED, handle_companion)
+        try:
+            await self._listen()
+        finally:
+            self._bus.unsubscribe(EventTypes.WAKE_WORD_DETECTED, handle_companion)
+            self.stop()
 
+    async def _listen(self) -> None:
         try:
             from jarvis.voice.assistant import voice_assistant
             from jarvis.voice.audio import SAMPLE_RATE, AudioRecorder

@@ -676,9 +676,18 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
         if (msg.type === 'workflow.cancelled') set({ aiState: 'idle' });
       }
 
-      if (msg.type === 'voice.state_changed') {
-        const vs = msg.data?.state as AIState | undefined;
-        if (vs) set({ aiState: vs });
+      if (msg.type === 'voice.wake_word' && msg.source === 'wake_word') {
+        get().addNotification({
+          title: 'Wake phrase detected',
+          content: 'Open Voice and press the microphone to speak. No command was sent.',
+          level: 'info',
+        });
+      } else if (msg.type === 'voice.state_changed') {
+        const vs = msg.data?.state;
+        if (vs === 'processing') set({ aiState: 'thinking' });
+        else if (['idle', 'listening', 'transcribing', 'executing', 'speaking', 'error'].includes(vs)) {
+          set({ aiState: vs });
+        }
       } else if (msg.type.startsWith('desktop.typing_')) {
         set({ desktopTyping: msg.data as DesktopTypingProgress });
         if (msg.type === 'desktop.typing_started' || msg.type === 'desktop.typing_progress') {
