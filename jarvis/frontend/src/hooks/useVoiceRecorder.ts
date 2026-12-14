@@ -235,9 +235,6 @@ export function useVoiceRecorder(
           ws.current = null;
         }
 
-        // Release the microphone before waiting for network transcription.
-        mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
-        mediaStreamRef.current = null;
         let finalText = webSpeechWorkingRef.current ? cleanTranscriptionText(recognizedTextRef.current) : '';
 
         // When using backend STT (e.g. Companion App / Tauri / Mobile where WebSpeech doesn't produce full text),
@@ -307,6 +304,10 @@ export function useVoiceRecorder(
         resolve(finalText);
       };
 
+      // MediaRecorder posts its final data and stop events asynchronously.
+      // Never keep a physical mic open while waiting for either event.
+      const stream = mediaStreamRef.current;
+      mediaStreamRef.current = null;
       if (mediaRecorder.current && mediaRecorder.current.state !== 'inactive') {
         mediaRecorder.current.onstop = () => {
           finish();
@@ -315,8 +316,11 @@ export function useVoiceRecorder(
           mediaRecorder.current.stop();
         } catch {
           finish();
+        } finally {
+          stream?.getTracks().forEach((track) => track.stop());
         }
       } else {
+        stream?.getTracks().forEach((track) => track.stop());
         finish();
       }
     });
@@ -509,7 +513,17 @@ export function useVoiceRecorder(
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
+      if (review && document.hidden) {
+        stream.getTracks().forEach((track) => track.stop());
+        cancelRecording();
+        return;
+      }
       mediaStreamRef.current = stream;
+      if (review) {
+        wakeTimer.current = window.setTimeout(() => {
+          if (id === captureId.current) void stopRecording();
+        }, 8000);
+      }
 
       const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
         ? 'audio/webm;codecs=opus'
@@ -673,11 +687,6 @@ export function useVoiceRecorder(
       };
 
       mediaRecorder.current.start(900); // 900ms chunks for live streaming
-      if (review) {
-        wakeTimer.current = window.setTimeout(() => {
-          if (id === captureId.current) void stopRecording();
-        }, 8000);
-      }
       setIsRecording(true);
       isRecordingRef.current = true;
       setError(null);

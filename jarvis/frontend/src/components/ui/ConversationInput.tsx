@@ -1,3 +1,4 @@
+import { playSpeech, setVoiceOutput, stopPlayback } from '../../lib/speechOutput';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Mic, Paperclip, Send, Square, X, File as FileIcon, Volume2, VolumeX } from 'lucide-react';
@@ -10,13 +11,14 @@ export function ConversationInput() {
   const [value, setValue] = useState('');
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [reviewPlan, setReviewPlan] = useState(false);
-  const [voiceOutput, setVoiceOutput] = useState(() => {
+  const [voiceOutput, setOutputEnabled] = useState(() => {
     try {
       return localStorage.getItem('JARVIS_VOICE_OUTPUT') === 'true';
     } catch {
       return false;
     }
   });
+  useEffect(() => stopPlayback, []);
   const fileInputRef = useRef<HTMLInputElement>(null);
   
   const setAIState = useJarvisStore((s) => s.setAIState);
@@ -92,36 +94,22 @@ export function ConversationInput() {
       store.addMessage(result.data.content, false);
       
       // Voice output strictly when the input is voice (or override enabled)
-      if (isVoiceInteraction || voiceOutput) {
+      if ((isVoiceInteraction || voiceOutput) && localStorage.getItem('JARVIS_VOICE_OUTPUT') !== 'false') {
         store.addLog({ message: 'Synthesizing voice response...' });
         try {
           const ttsResult = await apiFetch<{ audio_base64: string; format: string }>('/api/voice/speak', {
             method: 'POST',
             body: JSON.stringify({ text: result.data.content, voice: 'en-US-GuyNeural' })
           });
-          if (ttsResult.ok && ttsResult.data.audio_base64) {
-            const format = ttsResult.data.format || 'mp3';
-            const mime = (format === 'mp3' || format === 'mpeg') ? 'audio/mpeg' : `audio/${format}`;
-            const audio = new Audio(`data:${mime};base64,${ttsResult.data.audio_base64}`);
-            audio.onplaying = () => setAIState('speaking');
-            audio.onended = () => setAIState(result.data.plan?.status === 'awaiting_approval' ? 'awaiting_approval' : 'idle');
-            audio.play().catch(e => {
-              console.warn("Audio play blocked, using SpeechSynthesis fallback:", e);
-              if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-                const utterance = new SpeechSynthesisUtterance(result.data.content);
-                window.speechSynthesis.speak(utterance);
-              }
-            });
-          } else if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-            const utterance = new SpeechSynthesisUtterance(result.data.content);
-            window.speechSynthesis.speak(utterance);
-          }
-        } catch (e) {
-          console.warn("TTS fetch failed, using SpeechSynthesis fallback:", e);
-          if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-            const utterance = new SpeechSynthesisUtterance(result.data.content);
-            window.speechSynthesis.speak(utterance);
-          }
+          const clip = ttsResult.ok ? ttsResult.data : undefined;
+          await playSpeech(clip?.audio_base64, clip?.format, result.data.content, (playing) => {
+            if (playing) setAIState('speaking');
+            else if (useJarvisStore.getState().aiState === 'speaking') {
+              setAIState(result.data.plan?.status === 'awaiting_approval' ? 'awaiting_approval' : 'idle');
+            }
+          });
+        } catch {
+          toast({ title: 'Speech unavailable', description: 'Check the output device in Voice Mode.' });
         }
       }
 
@@ -332,15 +320,13 @@ export function ConversationInput() {
               onClick={() => {
                 const next = !voiceOutput;
                 setVoiceOutput(next);
-                try {
-                  localStorage.setItem('JARVIS_VOICE_OUTPUT', String(next));
-                } catch {}
+                setOutputEnabled(next);
                 toast({
-                  title: next ? 'Voice Output Always ON' : 'Voice Output Dynamic',
-                  description: next ? 'Jarvis will speak responses for all inputs.' : 'Jarvis will only speak when input is voice.',
+                  title: next ? 'Voice Output Always ON' : 'Voice muted',
+                  description: next ? 'Jarvis will speak responses for all inputs.' : 'Jarvis will show replies without playing them.',
                 });
               }}
-              title={voiceOutput ? "Voice output active for all inputs (click for voice-only)" : "Voice output active when input is voice"}
+              title={voiceOutput ? "Mute spoken replies" : "Enable spoken replies"}
               className={`p-3 transition-colors rounded-xl ${voiceOutput ? 'text-[var(--accent-cyan)] hover:bg-[rgba(0,212,255,0.1)]' : 'text-zinc-500 hover:text-zinc-300 hover:bg-[rgba(255,255,255,0.05)]'}`}
             >
               {voiceOutput ? <Volume2 size={20} /> : <VolumeX size={20} />}

@@ -1,27 +1,10 @@
+import { playSpeech, stopPlayback } from '../lib/speechOutput';
 import { Capacitor } from '@capacitor/core';
 import { DeviceHands } from '../lib/device-bridge';
 import { getWebSocketTicket } from '../lib/api';
 
 // CompanionService.ts
 // Connects to the Jarvis Backend via WebSocket to receive system commands.
-
-
-function playAudio(audioBase64?: string, format: string = 'mp3', textFallback?: string) {
-  if (audioBase64) {
-    const mime = (format === 'mp3' || format === 'mpeg') ? 'audio/mpeg' : `audio/${format}`;
-    const audio = new Audio(`data:${mime};base64,${audioBase64}`);
-    audio.play().catch((err) => {
-      console.warn('[Companion] Audio playback blocked, trying SpeechSynthesis fallback:', err);
-      if (textFallback && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        const utterance = new SpeechSynthesisUtterance(textFallback);
-        window.speechSynthesis.speak(utterance);
-      }
-    });
-  } else if (textFallback && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-    const utterance = new SpeechSynthesisUtterance(textFallback);
-    window.speechSynthesis.speak(utterance);
-  }
-}
 
 export class CompanionService {
   private ws: WebSocket | null = null;
@@ -114,8 +97,12 @@ export class CompanionService {
         const isTauri = typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
 
         if (action === 'play_audio' || action === 'speak' || action === 'tts') {
-          playAudio(params.audio_base64, params.format || 'mp3', params.text);
-          result = { status: 'success' };
+          try {
+            await playSpeech(params.audio_base64, params.format || 'mp3', params.text);
+            result = { status: 'success' };
+          } catch {
+            result = { status: 'error', error: 'Speech muted or output unavailable' };
+          }
         } else if (isTauri) {
           // We are in Tauri Desktop Companion
           const invokeCmd = async (cmd: string, args: Record<string, any> = {}) => {
@@ -433,6 +420,7 @@ export class CompanionService {
   }
 
   public disconnect() {
+    stopPlayback();
     this.intentionalDisconnect = true;
     this.cleanup();
   }

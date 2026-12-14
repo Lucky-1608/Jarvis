@@ -1,3 +1,4 @@
+import { setVoiceOutput, sinkKey, stopPlayback } from '../lib/speechOutput';
 import { useState, useRef, useCallback, useEffect } from 'react';
 import {
   Activity,
@@ -28,7 +29,7 @@ import {
 import { api, apiFetch } from '../lib/api';
 import { toast } from '../hooks/use-toast';
 import { useVoiceRecorder } from '../hooks/useVoiceRecorder';
-import { useAudioAnalyzer } from '../hooks/useAudioAnalyzer';
+import { supportsOutputSelection, useAudioAnalyzer } from '../hooks/useAudioAnalyzer';
 import { useJarvisStore } from '../store/jarvisStore';
 
 interface TranscriptEntry {
@@ -44,6 +45,12 @@ export function VoicePage() {
   const [voices, setVoices] = useState<{ name: string; gender: string }[]>([]);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [deviceId, setDeviceId] = useState('');
+  const [outputId, setOutputId] = useState(() => sessionStorage.getItem(sinkKey) || '');
+  const inputs = devices.filter((d) => d.kind === 'audioinput');
+  const outputs = supportsOutputSelection()
+    ? devices.filter((d) => d.kind === 'audiooutput' && !['default', 'communications'].includes(d.deviceId))
+    : [];
+  const missingOutput = !!outputId && !outputs.some((d) => d.deviceId === outputId);
   const [browserRecognition, setBrowserRecognition] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
@@ -96,14 +103,16 @@ export function VoicePage() {
   });
 
   const { attachAudioElement, stop: stopAudioAnalyzer } = useAudioAnalyzer();
-  const session = useRef({ handsFreeMode, isRecording, startRecording, voiceOutputEnabled });
-  session.current = { handsFreeMode, isRecording, startRecording, voiceOutputEnabled };
+  const session = useRef({ handsFreeMode, isRecording, startRecording, voiceOutputEnabled, outputId, missingOutput });
+  session.current = { handsFreeMode, isRecording, startRecording, voiceOutputEnabled, outputId, missingOutput };
 
   useEffect(() => {
     let live = true;
+    let revision = 0;
     const update = async () => {
-      const inputs = await navigator.mediaDevices?.enumerateDevices().catch(() => []);
-      if (live) setDevices((inputs || []).filter((d) => d.kind === 'audioinput' && d.deviceId));
+      const id = ++revision;
+      const list = await navigator.mediaDevices?.enumerateDevices().catch(() => []);
+      if (live && revision === id) setDevices((list || []).filter((d) => d.deviceId));
     };
     void update();
     navigator.mediaDevices?.addEventListener('devicechange', update);
@@ -166,9 +175,14 @@ export function VoicePage() {
     setPreparing(false);
   }, [releaseSpeech]);
 
+  useEffect(() => {
+    if (missingOutput) stopJarvisSpeech();
+  }, [missingOutput, stopJarvisSpeech]);
+
   const speakText = useCallback(
     async (text: string, resumeListening = false) => {
-      if (!session.current.voiceOutputEnabled || !text.trim()) return false;
+      if (!session.current.voiceOutputEnabled || session.current.missingOutput || !text.trim()) return false;
+      stopPlayback();
       releaseSpeech();
       setIsJarvisSpeaking(false);
       setPreparing(true);
@@ -194,7 +208,7 @@ export function VoicePage() {
         const mime = res.data.format === 'wav' ? 'audio/wav' : 'audio/mpeg';
         const audio = new Audio('data:' + mime + ';base64,' + res.data.audio_base64);
         currentAudioRef.current = audio;
-        attachAudioElement(audio);
+        attachAudioElement(audio, session.current.outputId, failed);
         audio.onended = () => {
           if (request.signal.aborted) return;
           releaseSpeech();
@@ -332,7 +346,7 @@ export function VoicePage() {
             onClick={() => {
               const next = !voiceOutputEnabled;
               setVoiceOutputEnabled(next);
-              localStorage.setItem('JARVIS_VOICE_OUTPUT', String(next));
+              setVoiceOutput(next);
               if (!next) stopJarvisSpeech();
             }}
           >
@@ -490,27 +504,59 @@ export function VoicePage() {
                     size="xs"
                     variant="secondary"
                     onClick={() => void speakText('Jarvis voice channel online.')}
-                    disabled={isJarvisSpeaking || preparing || !voiceOutputEnabled || isRecording}
+                    disabled={isJarvisSpeaking || preparing || !voiceOutputEnabled || missingOutput || isRecording}
                   >
                     <Play size={12} /> Preview
                   </ActionButton>
                 </div>
 
-                {devices.length > 0 && (
+                {inputs.length > 0 && (
+                  <label className="block space-y-1 text-[var(--j-slate)]">
+                    <span>Microphone</span>
+                    <select
+                      aria-label="Audio input device"
+                      value={deviceId}
+                      disabled={isRecording}
+                      onChange={(e) => setDeviceId(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs text-[var(--j-ice)] focus-visible:outline-[var(--j-cyan)]"
+                    >
+                      <option value="">System default microphone</option>
+                      {inputs.map((d, i) => (
+                        <option key={d.deviceId} value={d.deviceId}>
+                          {d.label || `Device ${i}`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <label className="block space-y-1 text-[var(--j-slate)]">
+                  <span>Play speech through</span>
                   <select
-                    aria-label="Audio input device"
-                    value={deviceId}
-                    disabled={isRecording}
-                    onChange={(e) => setDeviceId(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono"
+                    aria-label="Audio output device"
+                    value={outputId}
+                    disabled={!outputs.length && !outputId}
+                    onChange={(e) => {
+                      stopJarvisSpeech();
+                      stopPlayback();
+                      setOutputId(e.target.value);
+                      sessionStorage.setItem(sinkKey, e.target.value);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs text-[var(--j-ice)] focus-visible:outline-[var(--j-cyan)]"
                   >
-                    <option value="">System default microphone</option>
-                    {devices.map((d, i) => (
-                      <option key={d.deviceId} value={d.deviceId}>
-                        {d.label || `Device ${i}`}
-                      </option>
+                    <option value="">System default output</option>
+                    {missingOutput && <option value={outputId} disabled>Selected output unavailable</option>}
+                    {outputs.map((d, i) => (
+                      <option key={d.deviceId} value={d.deviceId}>{d.label || `Output ${i + 1}`}</option>
                     ))}
                   </select>
+                </label>
+                {missingOutput && (
+                  <p role="alert" className="text-[var(--j-ice)]">
+                    Speech paused. Reconnect your output device or choose another one.
+                  </p>
+                )}
+                {!missingOutput && !outputs.length && (
+                  <p className="text-[var(--j-slate)]">Choose the playback device in system sound settings.</p>
                 )}
 
                 <label className="flex gap-2 items-start text-[var(--j-slate)]">
@@ -528,7 +574,7 @@ export function VoicePage() {
                 <ActionButton
                   variant="primary"
                   onClick={() => void handleManualSpeak()}
-                  disabled={ttsLoading || !ttsText.trim() || !voiceOutputEnabled || isRecording || preparing}
+                  disabled={ttsLoading || !ttsText.trim() || !voiceOutputEnabled || missingOutput || isRecording || preparing}
                   className="w-full"
                 >
                   <Activity size={13} /> Speak Text

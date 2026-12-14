@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useJarvisStore } from '../store/jarvisStore';
 
+export function supportsOutputSelection() {
+  return typeof AudioContext !== 'undefined' && 'sinkId' in AudioContext.prototype;
+}
+
 /**
  * Real Web Audio frequency & amplitude analyzer for microphone listening
  * and synthesized TTS audio playback. Drives the 3D Living AI Core smoothly.
@@ -30,6 +34,10 @@ export function useAudioAnalyzer() {
     }
     analyserRef.current?.disconnect();
     analyserRef.current = null;
+    if (ctxRef.current) {
+      void ctxRef.current.close().catch(() => {});
+      ctxRef.current = null;
+    }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
@@ -88,12 +96,22 @@ export function useAudioAnalyzer() {
   );
 
   const attachAudioElement = useCallback(
-    (audioEl: HTMLAudioElement) => {
+    (audioEl: HTMLAudioElement, sinkId: string, onRouteLost: () => void) => {
       stop();
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (sinkId && !supportsOutputSelection()) throw new Error('Cannot select audio output');
       if (!AudioCtx) return;
-      if (!ctxRef.current) ctxRef.current = new AudioCtx();
-      const ctx = ctxRef.current;
+      // Web Audio owns the destination after createMediaElementSource. Route it
+      // before connecting the source, including on the very first frame.
+      const options: AudioContextOptions & { sinkId?: string } = sinkId ? { sinkId } : {};
+      const ctx = new AudioCtx(options) as AudioContext & { readonly sinkId?: unknown };
+      ctxRef.current = ctx;
+      if (sinkId) {
+        if (ctx.sinkId !== sinkId) throw new Error('Audio output unavailable');
+        const fail = () => { if (ctxRef.current === ctx) onRouteLost(); };
+        ctx.addEventListener('sinkchange', () => { if (ctx.sinkId !== sinkId) fail(); });
+        ctx.addEventListener('error', fail);
+      }
       if (ctx.state === 'suspended') void ctx.resume();
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 128;
@@ -108,15 +126,7 @@ export function useAudioAnalyzer() {
     [startPump, stop]
   );
 
-  useEffect(() => {
-    return () => {
-      stop();
-      if (ctxRef.current) {
-        void ctxRef.current.close().catch(() => {});
-        ctxRef.current = null;
-      }
-    };
-  }, [stop]);
+  useEffect(() => stop, [stop]);
 
   return { attachMediaStream, attachAudioElement, stop };
 }
