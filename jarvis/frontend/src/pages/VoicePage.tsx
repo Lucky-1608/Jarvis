@@ -78,6 +78,8 @@ export function VoicePage() {
 
   const {
     isRecording,
+    recordingWake,
+    cancelRecording,
     transcript,
     interimTranscript,
     fullTranscript,
@@ -306,7 +308,7 @@ export function VoicePage() {
     }
   };
 
-  const noteBusy = isRecording || isJarvisThinking || isJarvisSpeaking || preparing;
+  const noteBusy = recordingWake || isRecording || isJarvisThinking || isJarvisSpeaking || preparing;
   const handleManualSpeak = async () => {
     if (!ttsText.trim()) return;
     setTtsLoading(true);
@@ -340,6 +342,7 @@ export function VoicePage() {
           <ActionButton
             size="xs"
             variant={handsFreeMode ? 'primary' : 'secondary'}
+            disabled={recordingWake || checkingNote || draft !== null}
             onClick={() => setHandsFreeMode((v) => !v)}
           >
             <Radio size={13} /> {handsFreeMode ? 'Hands-Free' : 'Push-to-Talk'}
@@ -378,7 +381,7 @@ export function VoicePage() {
                 <button
                   type="button"
                   onClick={() => void handleToggleRecord()}
-                  disabled={checkingNote}
+                  disabled={checkingNote || (recordingWake && !isRecording)}
                   aria-label={isRecording ? 'Stop recording' : 'Start speaking'}
                   className={`w-16 h-16 rounded-full flex items-center justify-center border transition-all cursor-pointer ${
                     isRecording
@@ -416,11 +419,22 @@ export function VoicePage() {
 
             <SurfacePanel title="Recorded command" subtitle="Review a voice note before sending it">
               <div className="space-y-3 text-xs text-[var(--j-slate)]">
-                <p>Start with “Hey Jarvis”. Choose a 16-bit WAV up to 30 seconds. The server checks it offline. Only the owner can use this feature.</p>
+                <p>Start with “Hey Jarvis”. Record up to 8 seconds or choose a 16-bit WAV up to 30 seconds. The server checks it offline. Owner only.</p>
+                {recordingWake ? (
+                  <ActionButton variant="danger" onClick={cancelRecording}>
+                    <MicOff size={13} /> Cancel wake recording
+                  </ActionButton>
+                ) : (
+                  <ActionButton variant="secondary" disabled={checkingNote || noteBusy || handsFreeMode}
+                    onClick={() => { cancelNote(); void startRecording(reviewNote); }}>
+                    <Mic size={13} /> Record wake phrase
+                  </ActionButton>
+                )}
+                {handsFreeMode && <p>Switch to push-to-talk to review a recording.</p>}
                 <input
                   className="w-full file:mr-3 file:text-[var(--j-cyan)] file:cursor-pointer"
                   type="file" accept=".wav,audio/wav" aria-label="Choose voice note"
-                  disabled={checkingNote || noteBusy}
+                  disabled={checkingNote || noteBusy || handsFreeMode}
                   onChange={(event) => {
                     const file = event.currentTarget.files?.[0];
                     event.currentTarget.value = '';
@@ -439,7 +453,7 @@ export function VoicePage() {
                 {(checkingNote || draft !== null) && (
                   <div className="flex gap-2">
                     {draft !== null && (
-                      <ActionButton variant="primary" disabled={noteBusy || !draft.trim()}
+                      <ActionButton variant="primary" disabled={noteBusy || handsFreeMode || !draft.trim()}
                         onClick={() => { setDraft(null); void submitVoiceSpeech(draft); }}>
                         Send command
                       </ActionButton>

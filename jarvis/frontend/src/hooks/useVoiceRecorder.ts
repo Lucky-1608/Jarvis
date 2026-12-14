@@ -51,6 +51,33 @@ function cleanTranscriptionText(raw: string): string {
     .trim();
 }
 
+// Decode only a short MediaRecorder clip from our own capture. Send bounded,
+// mono PCM to the same offline-only endpoint as an uploaded wake note.
+async function wakeWav(clip: Blob): Promise<File> {
+  const decoder = new OfflineAudioContext(1, 1, 16000);
+  const decoded = await decoder.decodeAudioData(await clip.arrayBuffer());
+  if (decoded.duration > 10 || !decoded.length) throw new Error('Invalid wake clip duration');
+  const samples = decoded.getChannelData(0);
+  const buffer = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buffer);
+  const tag = (start: number, text: string) =>
+    new Uint8Array(buffer, start, text.length).set(new TextEncoder().encode(text));
+  tag(0, 'RIFF');
+  view.setUint32(4, buffer.byteLength - 8, true);
+  tag(8, 'WAVEfmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, decoded.sampleRate, true);
+  view.setUint32(28, decoded.sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  tag(36, 'data');
+  view.setUint32(40, buffer.byteLength - 44, true);
+  samples.forEach((v, i) => view.setInt16(44 + 2 * i, Math.max(-1, Math.min(1, v)) * 32767, true));
+  return new File([buffer], 'wake.wav', { type: 'audio/wav' });
+}
+
 export function useVoiceRecorder(
   callbackOrOptions?: ((text: string) => void) | UseVoiceRecorderOptions
 ) {
@@ -66,6 +93,9 @@ export function useVoiceRecorder(
 
   const isRecordingRef = useRef(false);
   const captureId = useRef(0);
+  const wakeClip = useRef<((clip: File) => void) | null>(null);
+  const wakeTimer = useRef<number | undefined>(undefined);
+  const [recordingWake, setRecordingWake] = useState(false);
   const transcribeRequest = useRef<AbortController | null>(null);
   const isStoppingRef = useRef(false);
   const stoppingPromiseRef = useRef<Promise<string> | null>(null);
@@ -93,6 +123,7 @@ export function useVoiceRecorder(
   optionsRef.current = options;
 
   const clearSilenceTimers = useCallback(() => {
+    window.clearTimeout(wakeTimer.current);
     if (silenceTimerRef.current) {
       clearTimeout(silenceTimerRef.current);
       silenceTimerRef.current = null;
@@ -105,6 +136,8 @@ export function useVoiceRecorder(
 
   const cancelRecording = useCallback(() => {
     captureId.current++;
+    wakeClip.current = null;
+    setRecordingWake(false);
     transcribeRequest.current?.abort();
     clearSilenceTimers();
     isStoppingRef.current = false;
@@ -194,6 +227,7 @@ export function useVoiceRecorder(
       }
 
       const finish = async () => {
+        if (id !== captureId.current) return resolve('');
         if (ws.current) {
           try {
             ws.current.close();
@@ -201,7 +235,6 @@ export function useVoiceRecorder(
           ws.current = null;
         }
 
-        if (id !== captureId.current) return resolve('');
         // Release the microphone before waiting for network transcription.
         mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
         mediaStreamRef.current = null;
@@ -212,7 +245,19 @@ export function useVoiceRecorder(
         const shouldTranscribeFullAudio =
           chunks.current.length > 0 && (!webSpeechWorkingRef.current || !finalText);
 
-        if (shouldTranscribeFullAudio) {
+        const review = wakeClip.current;
+        if (review) {
+          try {
+            const file = await wakeWav(new Blob(chunks.current, { type: mimeTypeRef.current }));
+            if (id === captureId.current) review(file);
+          } catch {
+            if (id === captureId.current) setError('Could not decode the wake recording.');
+          }
+          if (id !== captureId.current) return resolve('');
+          wakeClip.current = null;
+          setRecordingWake(false);
+          finalText = '';
+        } else if (shouldTranscribeFullAudio) {
           try {
             const activeMime = mimeTypeRef.current || 'audio/webm';
             const ext = activeMime.includes('mp4') ? 'mp4' : 'webm';
@@ -328,8 +373,10 @@ export function useVoiceRecorder(
     }
   }, [triggerSilenceEnd]);
 
-  const startRecording = useCallback(async () => {
+  const startRecording = useCallback(async (review?: (clip: File) => void) => {
     if (isRecordingRef.current || isStoppingRef.current) return;
+    wakeClip.current = review ?? null;
+    setRecordingWake(!!review);
     const id = ++captureId.current;
     clearSilenceTimers();
     isStoppingRef.current = false;
@@ -365,7 +412,7 @@ export function useVoiceRecorder(
       typeof window !== 'undefined' &&
       ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
     const SpeechRecognitionClass =
-      optionsRef.current.browserRecognition && !isTauriEnv &&
+      !review && optionsRef.current.browserRecognition && !isTauriEnv &&
       ((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
 
     if (SpeechRecognitionClass) {
@@ -376,6 +423,7 @@ export function useVoiceRecorder(
         recognition.lang = 'en-US';
 
         recognition.onresult = (event: any) => {
+          if (captureId.current !== id || !isRecordingRef.current) return;
           let interim = '';
           let final = '';
 
@@ -413,6 +461,7 @@ export function useVoiceRecorder(
         };
 
         recognition.onerror = (e: any) => {
+          if (captureId.current !== id) return;
           const errCode = e?.error || '';
           if (
             errCode === 'network' ||
@@ -432,7 +481,7 @@ export function useVoiceRecorder(
         };
 
         recognition.onend = () => {
-          if (isRecordingRef.current && !isStoppingRef.current && recognitionRef.current) {
+          if (captureId.current === id && isRecordingRef.current && !isStoppingRef.current && recognitionRef.current === recognition) {
             try {
               recognition.start();
             } catch {}
@@ -543,52 +592,57 @@ export function useVoiceRecorder(
         console.warn('Could not set up audio context for visualization:', err);
       }
 
-      // 3. Connect to backend streaming STT WebSocket
-      try {
-        const base = await getBaseUrl();
-        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const host = base ? base.replace(/^http/, 'ws') : `${protocol}//${window.location.host}`;
-        const ticket = await getWebSocketTicket('/api/voice/stream');
-        if (captureId.current !== id || !isRecordingRef.current) return;
-        const wsUrl = new URL(`${host}/api/voice/stream`);
-        if (ticket) wsUrl.searchParams.set('ticket', ticket);
-        const socket = new WebSocket(wsUrl.toString());
-        ws.current = socket;
-
-        socket.onmessage = (event) => {
+      // Wake review never opens a streaming STT or browser speech connection.
+      if (!review) {
+        try {
+          const base = await getBaseUrl();
+          const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+          const host = base ? base.replace(/^http/, 'ws') : `${protocol}//${window.location.host}`;
+          const ticket = await getWebSocketTicket('/api/voice/stream');
           if (captureId.current !== id || !isRecordingRef.current) return;
-          wsBusyRef.current = false;
-          try {
-            const data = JSON.parse(event.data);
-            if (data.text !== undefined) {
-              const text = cleanTranscriptionText(data.text);
-              if (!text) return;
+          const wsUrl = new URL(`${host}/api/voice/stream`);
+          if (ticket) wsUrl.searchParams.set('ticket', ticket);
+          const socket = new WebSocket(wsUrl.toString());
+          ws.current = socket;
 
-              // Update whenever local WebSpeech isn't actively driving transcription
-              if (!webSpeechWorkingRef.current) {
-                recognizedTextRef.current = text;
-                setTranscript(text);
-                setInterimTranscript('');
-                if (optionsRef.current.onTranscription) {
-                  optionsRef.current.onTranscription(text, false);
+          socket.onmessage = (event) => {
+            if (captureId.current !== id || !isRecordingRef.current) return;
+            wsBusyRef.current = false;
+            try {
+              const data = JSON.parse(event.data);
+              if (data.text !== undefined) {
+                const text = cleanTranscriptionText(data.text);
+                if (!text) return;
+
+                // Update whenever local WebSpeech isn't actively driving transcription
+                if (!webSpeechWorkingRef.current) {
+                  recognizedTextRef.current = text;
+                  setTranscript(text);
+                  setInterimTranscript('');
+                  if (optionsRef.current.onTranscription) {
+                    optionsRef.current.onTranscription(text, false);
+                  }
+                  notifySpeechActivity(true);
                 }
-                notifySpeechActivity(true);
               }
+            } catch (e) {
+              console.error('Failed to parse STT websocket message', e);
             }
-          } catch (e) {
-            console.error('Failed to parse STT websocket message', e);
-          }
-        };
+          };
 
-        socket.onerror = () => {
-          wsBusyRef.current = false;
-          console.debug('STT WebSocket stream unavailable, will transcribe on stop.');
-        };
+          socket.onerror = () => {
+            wsBusyRef.current = false;
+            console.debug('STT WebSocket stream unavailable, will transcribe on stop.');
+          };
 
-        socket.onclose = () => {
+          socket.onclose = () => {
+            wsBusyRef.current = false;
+          };
+        } catch {
+          // Full-clip transcription is still available after a streaming failure.
           wsBusyRef.current = false;
-        };
-      } catch {}
+        }
+      }
 
       if (captureId.current !== id || !isRecordingRef.current) return;
       const startedAt = performance.now();
@@ -619,6 +673,11 @@ export function useVoiceRecorder(
       };
 
       mediaRecorder.current.start(900); // 900ms chunks for live streaming
+      if (review) {
+        wakeTimer.current = window.setTimeout(() => {
+          if (id === captureId.current) void stopRecording();
+        }, 8000);
+      }
       setIsRecording(true);
       isRecordingRef.current = true;
       setError(null);
@@ -630,11 +689,19 @@ export function useVoiceRecorder(
       isRecordingRef.current = false;
       clearSilenceTimers();
     }
-  }, [clearSilenceTimers, cancelRecording, notifySpeechActivity]);
+  }, [clearSilenceTimers, cancelRecording, notifySpeechActivity, stopRecording]);
+
+  useEffect(() => {
+    if (!recordingWake) return;
+    const hide = () => { if (document.hidden) cancelRecording(); };
+    document.addEventListener('visibilitychange', hide);
+    return () => document.removeEventListener('visibilitychange', hide);
+  }, [recordingWake, cancelRecording]);
 
   useEffect(() => {
     return () => {
       captureId.current++;
+      wakeClip.current = null;
       isRecordingRef.current = false;
       transcribeRequest.current?.abort();
       clearSilenceTimers();
@@ -662,6 +729,7 @@ export function useVoiceRecorder(
 
   return {
     isRecording,
+    recordingWake,
     transcript,
     interimTranscript,
     fullTranscript: (transcript + ' ' + interimTranscript).trim(),
