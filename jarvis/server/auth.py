@@ -59,6 +59,7 @@ class AuthPrincipal:
     device_id: str | None = None
     scopes: tuple[str, ...] = field(default_factory=tuple)
     session_id: str | None = None
+    device_type: str | None = None
 
     @property
     def is_admin(self) -> bool:
@@ -273,6 +274,7 @@ async def _authenticate_device_token(raw_token: str) -> AuthPrincipal | None:
                 organization_id=device.organization_id or user.organization_id,
                 auth_type="device",
                 device_id=device.device_id,
+                device_type=device.device_type,
                 scopes=tuple(device.scopes or ()),
             )
     except Exception:

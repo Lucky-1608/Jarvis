@@ -28,6 +28,7 @@ export class CompanionService {
   private baseUrl: string;
   private initialTicket: string | null = null;
   private intentionalDisconnect = false;
+  private generation = 0;
   private reconnectAttempts = 0;
   private maxReconnectDelay = 60000; // 60s cap
   private heartbeatInterval: ReturnType<typeof setInterval> | null = null;
@@ -44,7 +45,7 @@ export class CompanionService {
   public async connect() {
     // Clean up any previous connection attempt
     this.cleanup();
-
+    const generation = ++this.generation;
     if (this.intentionalDisconnect) return;
 
     console.log('[Companion] Connecting to backend companion endpoint');
@@ -59,7 +60,7 @@ export class CompanionService {
       }
     }
 
-    if (this.intentionalDisconnect) return;
+    if (this.intentionalDisconnect || generation !== this.generation) return;
     const url = new URL(this.baseUrl);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     url.pathname = '/api/ws/companion';
@@ -73,7 +74,9 @@ export class CompanionService {
       return;
     }
 
-    this.ws.onopen = () => {
+    const socket = this.ws;
+    socket.onopen = () => {
+      if (socket !== this.ws) return;
       console.log('[Companion] Connected to Jarvis Backend.');
       this.reconnectAttempts = 0; // Reset backoff on successful connection
 
@@ -85,13 +88,14 @@ export class CompanionService {
       } else if (Capacitor.isNativePlatform()) {
         deviceType = 'mobile';
       }
-      this.ws?.send(JSON.stringify({ type: 'register', device: deviceType }));
+      socket.send(JSON.stringify({ type: 'register', device: deviceType }));
 
       // Start heartbeat keepalive
       this.startHeartbeat();
     };
 
-    this.ws.onmessage = async (event) => {
+    socket.onmessage = async (event) => {
+      if (socket !== this.ws) return;
       try {
         const data = JSON.parse(event.data);
 
@@ -324,8 +328,8 @@ export class CompanionService {
           ...result
         };
         
-        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-          this.ws.send(JSON.stringify(response));
+        if (this.ws === socket && socket.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify(response));
         }
 
       } catch (e) {
@@ -333,15 +337,19 @@ export class CompanionService {
       }
     };
 
-    this.ws.onclose = () => {
+    socket.onclose = (event) => {
+      if (this.ws !== socket) return;
       console.log('[Companion] Disconnected.');
       this.stopHeartbeat();
-      if (!this.intentionalDisconnect) {
+      if (event.code === 1008) {
+        this.intentionalDisconnect = true;
+        this.cleanup();
+      } else if (!this.intentionalDisconnect) {
         this.scheduleReconnect();
       }
     };
 
-    this.ws.onerror = (err) => {
+    socket.onerror = (err) => {
       console.error('[Companion] WebSocket error:', err);
       // onclose will fire after onerror, triggering reconnect
     };

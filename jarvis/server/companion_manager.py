@@ -35,25 +35,54 @@ class CompanionManager:
         )
         return connection_id
 
-    def disconnect(self, connection_id: str):
+    def disconnect(self, connection_id: str) -> None:
         if connection_id in self.active_connections:
             del self.active_connections[connection_id]
         if connection_id in self.device_types:
             del self.device_types[connection_id]
         self.actors.pop(connection_id, None)
+        for task_id, (owner, future) in list(self.pending_tasks.items()):
+            if owner == connection_id:
+                self.pending_tasks.pop(task_id)
+                if not future.done():
+                    future.set_exception(ConnectionError("Companion disconnected during command"))
         logger.info(
             "companion.disconnected",
             connection_id=connection_id,
             total_connected=len(self.active_connections),
         )
 
-    def register_device(self, connection_id: str, device: str):
+    def register_device(self, connection_id: str, device: str) -> None:
+        if connection_id not in self.active_connections or device not in (
+            "pc",
+            "mobile",
+            "web",
+            "bridge",
+        ):
+            raise ValueError("Unknown companion registration")
+        actor = self.actors[connection_id]
+        if actor.device_id and actor.device_type != device:
+            raise ValueError("Device type differs from enrollment")
+        previous = self.device_types.get(connection_id)
+        if previous and previous != device:
+            raise ValueError("Reconnect before changing device type")
         self.device_types[connection_id] = device
         logger.info("companion.registered", connection_id=connection_id, device=device)
 
     def has_companions(self) -> bool:
         """Returns True if there is at least one active companion connected."""
         return len(self.active_connections) > 0
+
+    async def _current(self, connection_id: str, ws: WebSocket) -> bool:
+        from jarvis.server.auth import credential_active
+
+        actor = self.actors.get(connection_id)
+        if actor is None or self.active_connections.get(connection_id) is not ws:
+            return False
+        if not await credential_active(actor, "/api/ws/companion"):
+            self.disconnect(connection_id)
+            return False
+        return self.active_connections.get(connection_id) is ws
 
     async def broadcast_command(
         self,
@@ -80,16 +109,21 @@ class CompanionManager:
                 "notifications:receive" if action == "show_notification" else "companion:control",
             ):
                 try:
-                    await ws.send_json(payload)
+                    async with asyncio.timeout(5):
+                        if not await self._current(cid, ws):
+                            continue
+                        await ws.send_json(payload)
                     logger.debug("companion.broadcast_sent", action=action, connection_id=cid)
                 except Exception as e:
-                    logger.warning("companion.broadcast_failed", connection_id=cid, error=str(e))
+                    logger.warning(
+                        "companion.broadcast_failed", connection_id=cid, error_type=type(e).__name__
+                    )
 
     async def send_command_and_wait(
         self,
         action: str,
         params: dict[str, Any],
-        timeout: int = 15,
+        timeout: float = 15,
         target_device: str = "pc",
     ) -> dict[str, Any]:
         """Send to the newest connection of the intended device type and wait for its reply."""
@@ -109,29 +143,40 @@ class CompanionManager:
         future = asyncio.get_running_loop().create_future()
         self.pending_tasks[task_id] = (connection_id, future)
         try:
-            try:
-                await websocket.send_json({"action": action, "task_id": task_id, "params": params})
-            except Exception:
-                self.disconnect(connection_id)
-                raise ConnectionError("Companion command delivery is uncertain.") from None
-            logger.debug(
-                "companion.command_sent",
-                action=action,
-                task_id=task_id,
-                connection_id=connection_id,
-            )
-            return await asyncio.wait_for(future, timeout=timeout)
+            async with asyncio.timeout(timeout):
+                if not await self._current(connection_id, websocket):
+                    raise ConnectionError("Companion session is no longer active")
+                try:
+                    await websocket.send_json(
+                        {"action": action, "task_id": task_id, "params": params}
+                    )
+                except Exception:
+                    future.cancel()
+                    self.disconnect(connection_id)
+                    raise ConnectionError("Companion command delivery is uncertain.") from None
+                logger.debug(
+                    "companion.command_sent",
+                    action=action,
+                    task_id=task_id,
+                    connection_id=connection_id,
+                )
+                return await future
         except TimeoutError:
             logger.warning("companion.command_timeout", action=action, task_id=task_id)
             raise
         finally:
             self.pending_tasks.pop(task_id, None)
-            future.cancel()
+            if future.done() and not future.cancelled():
+                # Disconnect can finish the future while the socket send is still pending.
+                future.exception()
+            else:
+                future.cancel()
 
     def _allows(self, connection_id: str, actor: AuthPrincipal, scope: str) -> bool:
         device = self.actors.get(connection_id)
         return bool(
             device
+            and connection_id in self.device_types
             and (device.user_id, device.organization_id) == (actor.user_id, actor.organization_id)
             and (not device.device_id or "*" in device.scopes or scope in device.scopes)
         )

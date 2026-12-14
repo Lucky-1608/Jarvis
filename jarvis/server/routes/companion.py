@@ -50,7 +50,11 @@ async def companion_websocket(websocket: WebSocket):
             # Registration payload: {"type": "register", "device": "pc"}
             if data.get("type") == "register":
                 device = data.get("device", "unknown")
-                companion_manager.register_device(connection_id, device)
+                try:
+                    companion_manager.register_device(connection_id, device)
+                except ValueError:
+                    await websocket.close(code=1008, reason="Invalid device registration")
+                    break
                 continue
 
             # Companion wake word detected
