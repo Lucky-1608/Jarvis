@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import sys
 from urllib.parse import urlsplit
 
 import httpx
@@ -35,6 +36,52 @@ def stopped(socket: ClientConnection) -> None:
     raise AssertionError("Expected policy close")
 
 
+def check_browser(base: str, key: str) -> None:
+    """Close a live browser connection once, observing only registration frames."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as play:
+        browser = play.chromium.launch(
+            channel="chrome", headless=True, args=["--mute-audio", "--deny-permission-prompts"]
+        )
+        try:
+            page = browser.new_page()
+            page.set_default_timeout(20000)
+            page.add_init_script(f"localStorage.setItem('JARVIS_BACKEND_URL', {json.dumps(base)})")
+            # Keep the actual socket and send method. No ticket or message data is logged.
+            page.add_init_script("""(() => {
+                const send = WebSocket.prototype.send
+                window.registeredSockets = []
+                WebSocket.prototype.send = function(frame) {
+                  const result = send.call(this, frame)
+                  if (new URL(this.url).pathname === '/api/ws/companion' &&
+                      typeof frame === 'string' && JSON.parse(frame).type === 'register') {
+                    window.registeredSockets.push(this)
+                  }
+                  return result
+                }
+            })()""")
+            page.goto(base, wait_until="domcontentloaded")
+            page.get_by_role("tab", name="API key").click()
+            page.locator("#jarvis-apikey").fill(key)
+            page.get_by_role("button", name="Connect with API key").click()
+            page.wait_for_function("window.registeredSockets.length === 1")
+            page.evaluate("window.registeredSockets[0].close(1000)")
+            page.wait_for_function("window.registeredSockets.length === 2")
+            assert page.evaluate("""() => {
+                const [first,next] = window.registeredSockets
+                const ticket = ws => new URL(ws.url).searchParams.get('ticket')
+                return first.readyState === WebSocket.CLOSED &&
+                  next.readyState === WebSocket.OPEN && !!ticket(next) &&
+                  ticket(first) !== ticket(next)
+            }""")
+            page.wait_for_timeout(1800)
+            assert page.evaluate("window.registeredSockets.length === 2")
+            print("Chrome companion registered again once with a fresh ticket", flush=True)
+        finally:
+            browser.close()
+
+
 def main() -> None:
     if (ROOT / ".env").exists():
         raise SystemExit("Requires an isolated checkout without .env")
@@ -46,6 +93,8 @@ def main() -> None:
         path = "/api/ws/companion"
         base = str(api.base_url).rstrip("/")
         url = "ws://" + urlsplit(base).netloc + path
+        if "--browser" in sys.argv:
+            check_browser(base, key)
         expect_denied(url, {})
         for kind in ("pc", "mobile", "web"):
             with connect(url, additional_headers={"X-API-Key": key}, proxy=None) as client:
