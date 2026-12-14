@@ -117,7 +117,12 @@ export class CompanionService {
             }
           };
 
-          if (action === 'run_command') {
+          if (action.startsWith('desktop_')) {
+            result = await invokeCmd('desktop_native_action', {
+              action,
+              params: params || {},
+            });
+          } else if (action === 'run_command') {
             result = await invokeCmd('run_command', { command: params.command, cwd: params.cwd });
           } else if (action === 'open_app') {
             result = await invokeCmd('open_app', { appName: params.app_name, url: params.target_url });

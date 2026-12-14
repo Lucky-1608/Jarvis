@@ -45,6 +45,10 @@ jarvis serve --host 127.0.0.1 --port 8000
 
 Check [readiness](http://127.0.0.1:8000/api/health/ready) and open the [local workspace](http://127.0.0.1:8000/). Connect using the API key tab with the private value from the server shell. Stop with Ctrl+C. Keep the same key and URL across restarts. Configure a provider before using generative chat. See [model configuration](JARVIS_FINAL_WALKTHROUGH.md#c7) and review [.env.example](.env.example) before enabling optional services. The local setup disables embedding downloads and automatic bridge startup.
 
+## Windows companion relay
+
+When the backend has no local Windows engine, the paired desktop app can relay desktop requests. To allow this, set `$env:JARVIS_DESKTOP_RELAY = '1'` in PowerShell before starting the Windows companion from that session. This shares window and focus metadata with the configured server. Use a trusted server only. Screen capture, clipboard reads and input require local consent. Restart the app without this setting to disable the relay. Use a local Windows backend for live model streaming. Physical relay verification is pending.
+
 ## Working with a project
 
 Set `JARVIS_FILE_ROOT` to a dedicated project directory before starting the server. Engineering → Project & Files indexes that directory. Open a file, review a change in Coding Workspace, request approval, then apply the reviewed patch. The file must still match the preview. Terminal & Tests executes trusted pytest targets with the server account’s permissions. See the [disposable project exercise](JARVIS_FINAL_WALKTHROUGH.md#c14).

@@ -84,6 +84,24 @@ class CompanionManager:
             return False
         return self.active_connections.get(connection_id) is ws
 
+    def device_connection(
+        self, target_device: str = "pc", principal: AuthPrincipal | None = None
+    ) -> str | None:
+        """Select the newest eligible connection for a single approval and dispatch."""
+        actor = principal or tool_actor.get() or local_owner_principal()
+        return next(
+            (
+                cid
+                for cid in reversed(self.active_connections)
+                if self.device_types.get(cid) == target_device
+                and self._allows(cid, actor, "companion:control")
+            ),
+            None,
+        )
+
+    def has_device(self, target_device: str = "pc", principal: AuthPrincipal | None = None) -> bool:
+        return self.device_connection(target_device, principal) is not None
+
     async def broadcast_command(
         self,
         action: str,
@@ -125,19 +143,18 @@ class CompanionManager:
         params: dict[str, Any],
         timeout: float = 15,
         target_device: str = "pc",
+        principal: AuthPrincipal | None = None,
+        *,
+        expected_connection: str | None = None,
     ) -> dict[str, Any]:
         """Send to the newest connection of the intended device type and wait for its reply."""
-        actor = tool_actor.get() or local_owner_principal()
-        matching = [
-            cid
-            for cid in self.active_connections
-            if self.device_types.get(cid) == target_device
-            and self._allows(cid, actor, "companion:control")
-        ]
-        if not matching:
+        actor = principal or tool_actor.get() or local_owner_principal()
+        connection_id = self.device_connection(target_device, actor)
+        if connection_id is None:
             raise ConnectionError(f"No {target_device} companion is currently connected.")
+        if expected_connection is not None and connection_id != expected_connection:
+            raise ConnectionError("The approved desktop connection changed")
 
-        connection_id = matching[-1]
         websocket = self.active_connections[connection_id]
         task_id = str(uuid.uuid4())
         future = asyncio.get_running_loop().create_future()

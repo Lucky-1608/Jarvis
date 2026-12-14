@@ -116,6 +116,78 @@ def snapshot_target(name: str, args: dict[str, Any]) -> dict[str, Any]:
     return binding
 
 
+def _use_companion_for_tool() -> bool:
+    from jarvis.automation.desktop.companion_relay import has_pc_companion
+    from jarvis.automation.desktop.native_engine import native_desktop_engine
+    from jarvis.tools.execution_context import tool_actor
+
+    return not native_desktop_engine.is_available and has_pc_companion(tool_actor.get())
+
+
+async def snapshot_target_async(
+    name: str, args: dict[str, Any], principal: Any = None
+) -> dict[str, Any]:
+    """Async target binding: uses local Win32 DLL when present, or PC companion relay."""
+    from jarvis.automation.desktop.companion_relay import pc_connection, relay_desktop_command
+    from jarvis.automation.desktop.native_engine import native_desktop_engine
+
+    connection = pc_connection(principal)
+    if native_desktop_engine.is_available or connection is None:
+        return await asyncio.to_thread(snapshot_target, name, args)
+
+    if name == "desktop_window_manager":
+        if args.get("action") not in {"activate", "position", "close"}:
+            return {}
+        remote = await relay_desktop_command(
+            "desktop_windows", principal=principal, expected_connection=connection, timeout=15
+        )
+        windows = [w for w in remote.get("windows", []) if w.get("hwnd") == args.get("hwnd")]
+        if len(windows) != 1 or not windows[0].get("pid") or windows[0].get("elevated"):
+            raise ValueError("Select an accessible window")
+        win = windows[0]
+        if (
+            not win.get("process")
+            or str(args.get("title") or "").casefold() not in str(win.get("title", "")).casefold()
+        ):
+            raise ValueError("Window identity changed")
+        return {"connection_id": connection, **{k: win[k] for k in ("hwnd", "pid", "process")}}
+
+    keyboard = name.startswith("desktop_keyboard_") or name == "desktop_type_stream"
+    hwnd = (
+        args.get("expected_hwnd")
+        if keyboard
+        else (args.get("expected_hwnd") or args.get("hwnd") or None)
+    )
+    if keyboard and (type(hwnd) is not int or not 0 < hwnd < 2**63):
+        raise ValueError("Select a valid window")
+    res = await relay_desktop_command(
+        "desktop_verify_target",
+        {
+            "expected_hwnd": hwnd,
+            "expected_title": args.get("target_title"),
+            "expected_process": "notepad.exe"
+            if name == "desktop_type_stream"
+            else args.get("target_process"),
+        },
+        principal=principal,
+        expected_connection=connection,
+        timeout=15,
+    )
+    if not res.get("valid"):
+        raise ValueError(str(res.get("reason") or "Unable to verify foreground and keyboard focus"))
+    fg = dict(res.get("target") or {})
+    if (
+        not all(fg.get(k) for k in ("hwnd", "pid", "process", "focus_id"))
+        or (hwnd and hwnd != fg["hwnd"])
+        or fg.get("elevated")
+    ):
+        raise ValueError("Desktop companion returned an invalid target")
+    return {
+        "connection_id": connection,
+        **{k: fg[k] for k in ("hwnd", "pid", "process", "focus_id")},
+    }
+
+
 class MouseMoveTool(Tool):
     """Move the physical mouse cursor."""
 
@@ -146,9 +218,18 @@ class MouseMoveTool(Tool):
         if x is None or y is None:
             return ToolResult(success=False, error="x and y coordinates are required.")
         try:
+            smooth = bool(params.get("smooth", False))
+            if _use_companion_for_tool():
+                from jarvis.automation.desktop.companion_relay import relay_desktop_command
+
+                result = await relay_desktop_command(
+                    "desktop_mouse",
+                    {"action": "smooth_move" if smooth else "move", "x": int(x), "y": int(y)},
+                    binding=params["_binding"],
+                )
+                return ToolResult(success=True, output=result)
             from jarvis.automation.desktop.mouse import MouseController
 
-            smooth = bool(params.get("smooth", False))
             result = await MouseController.move_to(int(x), int(y), smooth=smooth)
             return ToolResult(success=True, output=result)
         except Exception as exc:
@@ -192,6 +273,21 @@ class MouseClickTool(Tool):
 
     async def execute(self, **params: Any) -> ToolResult:
         try:
+            if _use_companion_for_tool():
+                from jarvis.automation.desktop.companion_relay import relay_desktop_command
+
+                result = await relay_desktop_command(
+                    "desktop_mouse",
+                    {
+                        "action": "click",
+                        "x": params.get("x"),
+                        "y": params.get("y"),
+                        "button": params.get("button", "left"),
+                        "clicks": params.get("clicks", 1),
+                    },
+                    binding=params["_binding"],
+                )
+                return ToolResult(success=True, output=result)
             from jarvis.automation.desktop.mouse import MouseController
 
             result = await MouseController.click(
@@ -227,6 +323,15 @@ class MouseScrollTool(Tool):
 
     async def execute(self, **params: Any) -> ToolResult:
         try:
+            if _use_companion_for_tool():
+                from jarvis.automation.desktop.companion_relay import relay_desktop_command
+
+                result = await relay_desktop_command(
+                    "desktop_mouse",
+                    {"action": "scroll", "clicks": int(params.get("clicks", -3))},
+                    binding=params["_binding"],
+                )
+                return ToolResult(success=True, output=result)
             from jarvis.automation.desktop.mouse import MouseController
 
             result = await MouseController.scroll(int(params.get("clicks", -3)))
@@ -292,6 +397,29 @@ class KeyboardTypeTool(Tool):
         if not text:
             return ToolResult(success=False, error="Text is required.")
         try:
+            if _use_companion_for_tool():
+                from jarvis.automation.desktop.companion_relay import relay_desktop_command
+
+                result = await relay_desktop_command(
+                    "desktop_type",
+                    {
+                        "text": str(text),
+                        "profile": str(params.get("profile") or "natural"),
+                        "wpm": params.get("wpm"),
+                        "expected_title": params.get("target_title"),
+                        "expected_hwnd": params["expected_hwnd"],
+                        "expected_pid": params["_binding"]["pid"],
+                        "expected_focus_id": params["_binding"]["focus_id"],
+                        "expected_process": params.get("target_process"),
+                    },
+                    timeout=300,
+                    binding=params["_binding"],
+                )
+                return ToolResult(
+                    success=result.get("state") == "completed",
+                    output=result,
+                    error=result.get("error"),
+                )
             from jarvis.automation.desktop.keyboard import KeyboardController
 
             result = await KeyboardController.type_text(
@@ -340,6 +468,23 @@ class KeyboardHotkeyTool(Tool):
             return ToolResult(success=False, error="Keys are required.")
         keys = [k.strip() for k in str(keys_str).split(",") if k.strip()]
         try:
+            if _use_companion_for_tool():
+                from jarvis.automation.desktop.companion_relay import relay_desktop_command
+
+                v = await relay_desktop_command(
+                    "desktop_verify_target",
+                    {
+                        "expected_hwnd": params["expected_hwnd"],
+                        "expected_pid": params["_binding"]["pid"],
+                    },
+                )
+                fg = dict(v.get("target") or {})
+                if not v.get("valid") or fg.get("focus_id") != params["_binding"]["focus_id"]:
+                    return ToolResult(success=False, error="Focused target changed")
+                result = await relay_desktop_command(
+                    "desktop_hotkey", {"keys": keys}, binding=params["_binding"]
+                )
+                return ToolResult(success=True, output=result)
             from jarvis.automation.desktop.keyboard import KeyboardController
             from jarvis.automation.desktop.native_engine import native_desktop_engine
 
@@ -409,6 +554,47 @@ class WindowManagerTool(Tool):
     async def execute(self, **params: Any) -> ToolResult:
         action = params.get("action")
         try:
+            if _use_companion_for_tool():
+                from jarvis.automation.desktop.companion_relay import relay_desktop_command
+
+                if action == "list_all":
+                    res = await relay_desktop_command("desktop_windows")
+                    return ToolResult(success=True, output={"windows": res.get("windows", [])})
+                if action == "get_active":
+                    res = await relay_desktop_command("desktop_status")
+                    return ToolResult(success=True, output=res.get("foreground_window", {}))
+                if action == "monitors":
+                    res = await relay_desktop_command("desktop_status")
+                    return ToolResult(success=True, output={"monitors": res.get("monitors", [])})
+                if action in {"activate", "position", "close"}:
+                    hwnd = params.get("hwnd")
+                    if not isinstance(hwnd, int) or not 0 < hwnd <= 2**63 - 1:
+                        return ToolResult(success=False, error="Select a single target HWND")
+                    if action == "activate":
+                        outcome = await relay_desktop_command(
+                            "desktop_window_activate", {"hwnd": hwnd}, binding=params["_binding"]
+                        )
+                    elif action == "close":
+                        outcome = await relay_desktop_command(
+                            "desktop_window_close", {"hwnd": hwnd}, binding=params["_binding"]
+                        )
+                    else:
+                        outcome = await relay_desktop_command(
+                            "desktop_window_position",
+                            {
+                                "hwnd": hwnd,
+                                "x": params.get("x", 0),
+                                "y": params.get("y", 0),
+                                "width": params.get("width", 1024),
+                                "height": params.get("height", 768),
+                            },
+                            binding=params["_binding"],
+                        )
+                    ok = outcome.get("status") == "success"
+                    return ToolResult(
+                        success=ok, output=outcome, error=None if ok else "Window operation failed"
+                    )
+                return ToolResult(success=False, error=f"Unknown action: {action}")
             from jarvis.automation.desktop.window import WindowManager
 
             if action == "list_all":
@@ -481,10 +667,25 @@ class UIAInspectTool(Tool):
 
     async def execute(self, **params: Any) -> ToolResult:
         try:
-            from jarvis.automation.desktop.native_engine import native_desktop_engine
-
             hwnd = int(params.get("hwnd") or 0)
             depth = max(1, min(6, int(params.get("max_depth") or 3)))
+            if _use_companion_for_tool():
+                from jarvis.automation.desktop.companion_relay import relay_desktop_command
+
+                res = await relay_desktop_command(
+                    "desktop_uia", {"hwnd": hwnd, "max_depth": depth}, timeout=20
+                )
+                elements = res.get("elements", [])
+                return ToolResult(
+                    success=True,
+                    output={
+                        "focused": res.get("focused", {}),
+                        "elements": elements,
+                        "count": len(elements),
+                    },
+                )
+            from jarvis.automation.desktop.native_engine import native_desktop_engine
+
             focused = await asyncio.to_thread(native_desktop_engine.get_focused_element)
             tree = await asyncio.to_thread(native_desktop_engine.inspect_uia_tree, hwnd, depth)
             return ToolResult(
@@ -528,6 +729,25 @@ class DesktopScreenCaptureTool(Tool):
 
     async def execute(self, **params: Any) -> ToolResult:
         try:
+            if _use_companion_for_tool():
+                from jarvis.automation.desktop.companion_relay import relay_desktop_command
+
+                res = await relay_desktop_command(
+                    "desktop_screenshot",
+                    {
+                        "monitor_index": params.get("monitor_index", 0),
+                        "backend": params.get("backend", "gdi"),
+                    },
+                    timeout=30,
+                )
+                return ToolResult(
+                    success=True,
+                    output={
+                        "bounds": res.get("bounds", {}),
+                        "size_bytes": int(res.get("size_bytes", 0)),
+                        "image_b64": str(res.get("image_b64") or res.get("image_base64") or ""),
+                    },
+                )
             from jarvis.automation.desktop.native_engine import native_desktop_engine
 
             png_bytes, bounds = await asyncio.to_thread(
@@ -579,7 +799,19 @@ class MouseDragTool(Tool):
         from jarvis.automation.desktop.mouse import MouseController
 
         try:
-            outcome = await MouseController.drag_to(**self.metadata.validate_params(params))
+            values = self.metadata.validate_params(
+                {k: v for k, v in params.items() if k != "_binding"}
+            )
+            if _use_companion_for_tool():
+                from jarvis.automation.desktop.companion_relay import relay_desktop_command
+
+                values["end_x"] = values.pop("x")
+                values["end_y"] = values.pop("y")
+                outcome = await relay_desktop_command(
+                    "desktop_mouse", {"action": "drag", **values}, binding=params["_binding"]
+                )
+                return ToolResult(success=True, output=outcome)
+            outcome = await MouseController.drag_to(**values)
             return ToolResult(success=True, output=outcome)
         except (RuntimeError, ValueError) as exc:
             return ToolResult(success=False, error=str(exc))
@@ -626,6 +858,23 @@ class MouseDragSelectTool(Tool):
 
     async def execute(self, **params: Any) -> ToolResult:
         try:
+            if _use_companion_for_tool():
+                from jarvis.automation.desktop.companion_relay import relay_desktop_command
+
+                result = await relay_desktop_command(
+                    "desktop_mouse",
+                    {
+                        "action": "drag_select",
+                        "start_x": int(params["start_x"]),
+                        "start_y": int(params["start_y"]),
+                        "end_x": int(params["end_x"]),
+                        "end_y": int(params["end_y"]),
+                        "button": str(params.get("button", "left")),
+                        "duration": float(params.get("duration", 0.25)),
+                    },
+                    binding=params["_binding"],
+                )
+                return ToolResult(success=True, output=result)
             from jarvis.automation.desktop.mouse import MouseController
 
             result = await MouseController.drag_to(
@@ -657,6 +906,13 @@ class MousePositionTool(Tool):
 
     async def execute(self, **params: Any) -> ToolResult:
         try:
+            if _use_companion_for_tool():
+                from jarvis.automation.desktop.companion_relay import relay_desktop_command
+
+                pos = await relay_desktop_command("desktop_cursor")
+                return ToolResult(
+                    success=True, output={"x": int(pos.get("x", 0)), "y": int(pos.get("y", 0))}
+                )
             from jarvis.automation.desktop.mouse import MouseController
 
             pos = await MouseController.get_cursor_pos()
@@ -717,6 +973,21 @@ class UIAClickElementTool(Tool):
         if not name:
             return ToolResult(success=False, error="Element name is required.")
         try:
+            if _use_companion_for_tool():
+                from jarvis.automation.desktop.companion_relay import relay_desktop_command
+
+                result = await relay_desktop_command(
+                    "desktop_mouse",
+                    {
+                        "action": "uia_click",
+                        "element_name": name,
+                        "hwnd": int(params.get("hwnd") or 0),
+                        "button": str(params.get("button", "left")),
+                        "clicks": int(params.get("clicks", 1)),
+                    },
+                    binding=params["_binding"],
+                )
+                return ToolResult(success=True, output=result)
             from jarvis.automation.desktop.mouse import MouseController
 
             result = await MouseController.click_element(
@@ -746,6 +1017,12 @@ class ClipboardReadTool(Tool):
 
     async def execute(self, **params: Any) -> ToolResult:
         try:
+            if _use_companion_for_tool():
+                from jarvis.automation.desktop.companion_relay import relay_desktop_command
+
+                res = await relay_desktop_command("desktop_clipboard")
+                text = str(res.get("text") or "")
+                return ToolResult(success=True, output={"text": text, "length": len(text)})
             from jarvis.automation.desktop.native_engine import native_desktop_engine
 
             text = await asyncio.to_thread(native_desktop_engine.get_clipboard_text)
@@ -789,12 +1066,37 @@ class StreamingTypingTool(Tool):
         actor = tool_actor.get()
         if not actor or actor.user_id != 1 or not actor.is_admin or actor.device_id:
             return ToolResult(success=False, error="Interactive owner required")
-        values = self.metadata.validate_params(params)
+        values = self.metadata.validate_params({k: v for k, v in params.items() if k != "_binding"})
         if (
             not 0 < values["expected_hwnd"] <= 2**63 - 1
             or not 0 < len(values["stream_prompt"]) <= 10000
         ):
             return ToolResult(success=False, error="Invalid window or prompt")
+        if _use_companion_for_tool():
+            from jarvis.automation.desktop.companion_relay import relay_desktop_command
+
+            parts: list[str] = []
+            async for chunk in generated_text(values["stream_prompt"], actor.user_id):
+                parts.append(chunk)
+            result = await relay_desktop_command(
+                "desktop_type",
+                {
+                    "text": "".join(parts),
+                    "profile": values["profile"],
+                    "wpm": values.get("wpm"),
+                    "expected_hwnd": values["expected_hwnd"],
+                    "expected_pid": params["_binding"]["pid"],
+                    "expected_process": "notepad.exe",
+                    "expected_focus_id": params["_binding"]["focus_id"],
+                },
+                timeout=300,
+                binding=params["_binding"],
+            )
+            return ToolResult(
+                success=result.get("state") == "completed",
+                output=result,
+                error=result.get("error"),
+            )
         result = await typing_scheduler.type_stream(
             generated_text(values["stream_prompt"], actor.user_id),
             config=TypingConfig(
@@ -833,7 +1135,17 @@ class TypingControlTool(Tool):
     async def execute(self, **params: Any) -> ToolResult:
         from jarvis.automation.desktop.typing_scheduler import typing_scheduler
 
-        values = self.metadata.validate_params(params)
+        values = self.metadata.validate_params({k: v for k, v in params.items() if k != "_binding"})
+        if _use_companion_for_tool():
+            from jarvis.automation.desktop.companion_relay import relay_desktop_command
+
+            action_map = {
+                "pause": "desktop_pause",
+                "resume": "desktop_resume",
+                "cancel": "desktop_cancel",
+            }
+            res = await relay_desktop_command(action_map[values["action"]])
+            return ToolResult(success=True, output=res)
         status = typing_scheduler.status
         if status["session_id"] != values["session_id"] or status["state"] not in {
             "typing",

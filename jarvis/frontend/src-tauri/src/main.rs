@@ -2,8 +2,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod consent;
+mod desktop_native;
 mod screen;
 
+use desktop_native::desktop_native_action;
 use serde_json::json;
 use std::process::Command;
 use tauri::{
@@ -280,7 +282,8 @@ fn main() {
             show_window,
             get_app_version,
             exit_app,
-            open_release_page
+            open_release_page,
+            desktop_native_action
         ])
         .setup(|app| {
             // System Tray Menu Setup

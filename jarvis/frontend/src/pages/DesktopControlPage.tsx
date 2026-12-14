@@ -34,6 +34,9 @@ interface DesktopStatus {
   native_engine_available: boolean;
   platform?: string;
   profiles?: Record<string, { sentence_pause_ms: number; paragraph_pause_ms: number }>;
+
+  transport?: 'local_dll' | 'pc_companion' | 'none';
+  companion_connected?: boolean;
   emergency_stopped: boolean;
   global_paused: boolean;
   cursor?: { x: number; y: number };
@@ -375,12 +378,12 @@ export function DesktopControlPage() {
               capability="Native Win32 Desktop Engine"
               reason={
                 isRemoteHost
-                  ? `Connected to remote backend (${activeBackendUrl || 'cloud'}, OS: ${status.platform || 'linux'}). Native Win32 keyboard, mouse, selection, UIA, and GDI screen capture require a local Windows backend running jarvis_desktop.dll.`
+                  ? `Connected to remote backend (${activeBackendUrl || 'cloud'}, OS: ${status.platform || 'linux'}), but the Windows desktop relay is unavailable.`
                   : 'jarvis_desktop.dll is not loaded on this host. Keyboard injection, mouse/drag control, UIA inspection, and GDI capture require Windows with the compiled native DLL.'
               }
               remediation={
                 isRemoteHost
-                  ? 'Start Jarvis locally on Windows with `jarvis serve` (port 8000) and click "Connect Local Windows Engine" below.'
+                  ? 'Pair the Windows companion with this server and launch it with JARVIS_DESKTOP_RELAY=1, or start `jarvis serve` locally on port 8000.'
                   : 'Run jarvis/automation/desktop/native/build.bat with MSVC Build Tools on Windows, then restart `jarvis serve`.'
               }
             />
@@ -403,7 +406,11 @@ export function DesktopControlPage() {
                 title="Live Engine Telemetry"
                 action={
                   <StatusPill tone={status?.native_engine_available ? 'success' : 'danger'} dot>
-                    {status?.native_engine_available ? 'Win32 DLL Active' : 'Unavailable'}
+                    {status?.native_engine_available
+                      ? status.transport === 'pc_companion'
+                        ? 'Win32 Companion Relay Active'
+                        : 'Win32 DLL Active'
+                      : 'Unavailable'}
                   </StatusPill>
                 }
               >

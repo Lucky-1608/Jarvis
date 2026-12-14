@@ -1,8 +1,8 @@
 # Jarvis OS · Final walkthrough
 
-**NOT_READY** · Windows audit branch `audit/production-readiness` · 14 December 2026
+**NOT_READY** · Windows audit snapshot `2295bbb` · 14 December 2026
 
-> **Scope**  This guide and its test results apply to `audit/production-readiness`. The separate desktop relay committed as `bd68e1a` on `work/desktop-companion-relay` still needs reconciliation and testing. Run the audit commands in the audit checkout.
+> **Scope**  The 40 acceptance scenarios describe the Windows audit at `2295bbb`. The [integration notes](#c20) cover the subsequent merge with the Windows companion relay at `2c3424a`. Physical remote input and signed client compatibility are still open.
 
 Start with [installation](#c2), [manual verification](#c14) or [open gates](#c23). The [historical record](#archive) contains superseded claims, including old setup instructions. Use the current procedures in chapters 2 and 16.
 
@@ -38,7 +38,7 @@ Start with [installation](#c2), [manual verification](#c14) or [open gates](#c23
 
 Of 40 scenarios, 39 passed in their stated scope (97.5%). E40 remains incomplete (2.5%). No scenario is currently classed as externally blocked. One physical voice run passed with the laptop microphone and USB headphones. Headset microphone wake attempts failed. The browser visited 30 workspace entries. Notepad and Chrome passed scoped native input checks. VS Code lost foreground and received no input. Signed clients, live accounts and production deployment remain unqualified.
 
-Python package 0.1.0, web package 1.0.0. Started from main `00f9d139f0d52291cae7298b88d5775e691569b5`. The staged integration was captured separately at `d632812d48eed006a125fd6f18d1750232d55fcc`. Latest audited application `d932265`, acceptance checks `45c181f` and earlier C01 browser follow-up `612fcc2`, previous baseline `ccaa248`. Cleanup commit `9499bb4`. Screenshots include `13f8c19`, `fc8e7b1`, `ccaa248` and `35deff1`. No changes merged or pushed. See chapter 20 for exclusions. The audit worktree is `build/audit` relative to the original main checkout. Run the commands from inside that worktree.
+Python package 0.1.0, web package 1.0.0. Started from main `00f9d139f0d52291cae7298b88d5775e691569b5`. The staged integration was captured separately at `d632812d48eed006a125fd6f18d1750232d55fcc`. Latest audited application `d932265`, acceptance checks `45c181f` and earlier C01 browser follow-up `612fcc2`, previous baseline `ccaa248`. Cleanup commit `9499bb4`. Screenshots include `13f8c19`, `fc8e7b1`, `ccaa248` and `35deff1`. See chapter 20 for subsequent integration. Run the audit commands from a clean checkout without a personal `.env` file. The original audit used the `build/audit` worktree.
 
 None of the five original prompts or the DesktopAgentTest C reference was located. Counts describe the reconstructed acceptance register only. It counts distinct checks, including 40 scenario gates separately from subsystem checks. A partial row can include untested or missing pieces. Zero confirmed missing rows would not establish completeness. Historical rows retain their own IDs below the current matrix and are excluded from the denominator to avoid combining duplicate, differently scoped requests.
 
@@ -1171,17 +1171,23 @@ Single live observation `acoustic-c0a3560f` started in 3,350 ms at 129 MiB RSS. 
 
 ## 20. Implementation and repair summary
 
-The original checkout had ten modified files and four new companion files beyond the staged tree captured at `d632812`. Commit `bd68e1a` preserves all 14 on `work/desktop-companion-relay`. The private bridge identifier stays local and ignored. Main remains at `00f9d13`. A trial merge using Git merge-tree reported conflicts in the executor, Cargo manifest, Tauri entry point, desktop controls, companion manager and desktop routes. The two implementations remain separate pending review of authorization, target binding and compatibility.
+The desktop relay at `bd68e1a` preserved 14 companion changes beyond `d632812`. The integration combines `2295bbb` and `2c3424a`, resolving the README, executor, Cargo manifest, Tauri entry point, desktop controls, companion manager and desktop routes. The native package uses the same DLL as the local engine. The bridge instance identifier stays local and ignored.
+
+The desktop app requires an explicit `JARVIS_DESKTOP_RELAY=1` in its process environment. Only use this with a trusted backend. Window and focus metadata are available during the opted-in session. Native prompts gate remote input, screen capture, UI inspection, clipboard reads and emergency reset. Requests too long to display safely are rejected. The local Windows engine supports live streaming. The relay buffers generated text before requesting local consent. Use Notepad for remote multiline input.
+
+Post-merge check `audit-5fc48254` ran 247 passing Python tests, with three interactive Windows skips and 57% statement coverage. The run reported three warnings including a SQLite worker callback after event loop shutdown. The 15 focused tests, three Rust unit tests, frontend build, native build, Ruff, walkthrough checks and isolated startup passed. The frontend build reported large chunks and the Rust build reported a deprecated shell API.
+
+The merge tests exercise approval binding across PC changes, target drift, screenshot routing and the tool gateway using an in-memory companion. They do not establish successful remote input on a physical machine. The table below records the scope of the earlier acceptance run.
 
 | Separate changes at the time of the audit | Treatment |
 | --- | --- |
 | `jarvis/automation/desktop/tools.py`, `jarvis/executor/executor.py`, `jarvis/server/companion_manager.py` | Separate changes kept in place |
 | `jarvis/frontend/src-tauri/Cargo.toml`, `jarvis/frontend/src-tauri/Cargo.lock`, `jarvis/frontend/src-tauri/tauri.conf.json` | Outside this build |
-| `jarvis/frontend/src-tauri/src/main.rs`, `jarvis/frontend/src/pages/DesktopControlPage.tsx`, `jarvis/frontend/src/services/CompanionService.ts`, `jarvis/server/routes/desktop.py` | Both trees changed these files. Integration review required |
+| `jarvis/frontend/src-tauri/src/main.rs`, `jarvis/frontend/src/pages/DesktopControlPage.tsx`, `jarvis/frontend/src/services/CompanionService.ts`, `jarvis/server/routes/desktop.py` | Both trees changed these files. Resolved during integration |
 | `jarvis/automation/desktop/companion_relay.py`, `jarvis/frontend/src-tauri/src/desktop_native.rs`, `jarvis/frontend/src-tauri/resources/jarvis_desktop.dll`, `tests/test_desktop_companion_relay.py` | Committed separately in bd68e1a. No live relay qualification |
 | Private bridge instance identifier | Excluded from both branches |
 
-The original worktree had 142 staged files plus separate Tauri edits and untracked artifacts. A commit-tree snapshot preserved the index without changing main. The audit worktree excludes the unstaged Cargo.toml, main.rs and tauri.conf.json changes, untracked desktop_native.rs and resources, and private bridge instance ID. Review those separately before integration. There were no conflict entries or stashes. The five requested feature refs were absent. The inspected remote listed only main `e712b7b` and `fix/tool-args-dict-typeerror` at `584bd00`. The latter's dictionary handling already exists in `brain/jarvis_brain.py`. There was no extra merge. Main included 795f066, 5011bf8 and 00f9d13. Earlier work includes 448f586, ff2cfc3 and 61b425a. Code from all five areas is present, without proof of full agent provenance.
+The original worktree had 142 staged files plus separate Tauri edits and untracked artifacts. A commit-tree snapshot preserved the index without changing main. The audit worktree excludes the unstaged Cargo.toml, main.rs and tauri.conf.json changes, untracked desktop_native.rs and resources, and private bridge instance ID. The later merge is described above. There were no conflict entries or stashes. The five requested feature refs were absent. The inspected remote listed only main `e712b7b` and `fix/tool-args-dict-typeerror` at `584bd00`. The latter's dictionary handling already exists in `brain/jarvis_brain.py`. There was no extra merge. Main included 795f066, 5011bf8 and 00f9d13. Earlier work includes 448f586, ff2cfc3 and 61b425a. Code from all five areas is present, without proof of full agent provenance.
 
 `dfa1ae8` fixed the MSVC C++17 failure. `36ef2df` restricted dotenv loading. `e4171f1` added explicit keyword-only operation. `ab49c66` connected desktop controls, corrected service counts and mobile clipping, and scaled core quality. `9b34821`, `6958560`, `cb01833`, `a7e5398` and `13f8c19` contain regression checks, test formatting and evidence. Chapter 17 records the remaining repair commits. `71a99e5` excludes dependency and build trees and local session material from Python wheels. `7e1459f` tests wheel contents and the installed CLI. `d2ed062` makes local speech fail closed, uses an isolated system speech worker, handles real WAV format and supports explicit local Piper and Kokoro ONNX choices. `2344eb2` adds failure and synthesis tests. Five negative tests initially observed cloud dispatch attempts through test doubles. All then passed, with a sixth text fallback check. The first real synthesis attempt failed with a COM error and a process crash. The isolated worker produced 45,406 WAV frames at 22,050 Hz in 772.11 ms with no audio device playback. No new database or manual destructive migration was introduced. `4c4d941` clears stale frame readings, `fc8e7b1` adds browser evidence, `21fc5ea` removes the Android source and generated project from Python packaging, `381b96f` exercises the security and packaging contracts, and `674a5fe` extends the real process tests. `71e8815` adds the explicit tool plan endpoint and deterministic summary. `ccaa248` covers recovery and real UI state changes.
 
@@ -6435,7 +6441,7 @@ Cleanup commit `9499bb4` removed exactly 46 tracked documents in the audit workt
 
 ### Continuation checkpoint
 
-The open item is E40. Use chapters 14, 17, 21 and 23 for the current evidence and release gates. Verify signed upgrades, device pairing, bridge compatibility and outstanding native safety checks with authorized devices. Resolve the six relay conflicts described in chapter 20 before testing the combined application. Earlier counts and device permissions in the historical notes apply only to the runs recorded there.
+The open item is E40. Use chapters 14, 17, 21 and 23 for the current evidence and release gates. Verify signed upgrades, device pairing, bridge compatibility and outstanding native safety checks with authorized devices. Verify the merged relay with a paired Windows client before release. Earlier counts and device permissions in the historical notes apply only to the runs recorded there.
 
 <details><summary>Historical checkpoint at c53bf8e</summary>
 
@@ -6495,4 +6501,4 @@ Reconciliation after local acceptance and cleanup. First audited implementation 
 
 Of 40 acceptance scenarios, 39 passed within the chapter 14 scope. One physical voice session passed using the laptop mic and AB13X output. Headset-mic wake recognition failed. E40 remains incomplete. Signed desktop and mobile runtime compatibility, real paired devices, earlier installations, live accounts and bridges remain unproven. VS Code lost foreground. Native Notepad and Chrome passed the scoped checks. Full desktop safety and recovery still require qualification.
 
-Keep deployment on hold. Review the open entries in chapter 21, including external accounts, device permissions, mouse and capture behavior, full workflow coverage, domain accuracy, tenant boundaries and production recovery. Configure only authorized services. The companion relay in `bd68e1a` needs independent reconciliation. No merge or deployment has been performed.
+Keep deployment on hold. Review the open entries in chapter 21, including external accounts, device permissions, mouse and capture behavior, full workflow coverage, domain accuracy, tenant boundaries and production recovery. Configure only authorized services. The merged relay still needs physical device verification.
