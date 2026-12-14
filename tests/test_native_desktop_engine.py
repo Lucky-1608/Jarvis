@@ -122,6 +122,92 @@ async def test_typing_scheduler_unicode_profiles_pause_cancel_and_guards():
     assert cancel_res["chars_typed"] < 26
 
 
+@pytest.mark.parametrize(
+    ("profile", "speed", "sentence", "paragraph"),
+    [
+        ("slow", 35, 220, 380),
+        ("natural", 65, 130, 240),
+        ("fast", 115, 55, 110),
+        ("turbo", 240, 15, 30),
+        ("custom", 180, 42, 98),
+    ],
+)
+async def test_profile_delays_preserve_punctuation_and_blank_lines(
+    profile, speed, sentence, paragraph, monkeypatch
+):
+    engine = _FakeDesktopEngine()
+    scheduler = TypingScheduler(engine)  # type: ignore[arg-type]
+    delays = []
+
+    async def record_delay(seconds: float) -> bool:
+        delays.append(seconds)
+        return True
+
+    monkeypatch.setattr(scheduler, "_cancellable_sleep", record_delay)
+    config = TypingConfig(profile=profile)
+    if profile == "custom":
+        config.wpm = speed
+        config.sentence_pause_ms = sentence
+        config.paragraph_pause_ms = paragraph
+    result = await scheduler.type_text("A!?\r\n\r\n  B", config=config)
+    assert result["wpm_target"] == speed and result["state"] == "completed"
+    assert "".join(engine.typed_chars) == "A!?\n\n  B"
+    extra = [0, sentence, 0, 0, paragraph, 0, 0, 0]
+    assert delays == pytest.approx([12 / speed + ms / 1000 for ms in extra])
+
+
+async def test_queue_saturation_and_cancel_release_owner():
+    engine = _FakeDesktopEngine()
+    scheduler = TypingScheduler(engine)  # type: ignore[arg-type]
+    closed = asyncio.Event()
+
+    async def chunks():
+        try:
+            while True:
+                yield "X"
+        finally:
+            closed.set()
+
+    job = asyncio.create_task(
+        scheduler.type_stream(chunks(), config=TypingConfig(wpm=10, max_queue_size=1))
+    )
+    try:
+        async with asyncio.timeout(2):
+            while not engine.typed_chars:
+                await asyncio.sleep(0.01)
+        scheduler.pause()
+        with pytest.raises(RuntimeError, match="owns the keyboard"):
+            await scheduler.type_text("other")
+        assert scheduler.status["chars_queued"] == 2
+    finally:
+        scheduler.cancel()
+        result = await asyncio.wait_for(job, 1)
+    await asyncio.wait_for(closed.wait(), 1)
+    assert result["state"] == "cancelled"
+    assert engine.typed_chars == ["X"]
+    assert (await scheduler.type_text("Y"))["state"] == "completed"
+    assert engine.typed_chars == ["X", "Y"]
+
+
+async def test_stream_error_stops_after_delivered_prefix():
+    engine = _FakeDesktopEngine()
+    scheduler = TypingScheduler(engine)  # type: ignore[arg-type]
+    starts = 0
+
+    async def pieces():
+        nonlocal starts
+        starts += 1
+        yield "A"
+        while not scheduler.status["chars_typed"]:
+            await asyncio.sleep(0.01)
+        raise ConnectionError("sample sensitive text")
+
+    result = await asyncio.wait_for(scheduler.type_stream(pieces()), 2)
+    assert result["state"] == "error" and result["chars_typed"] == 1
+    assert "ConnectionError" in result["error"] and "sensitive" not in result["error"]
+    assert starts == 1 and engine.typed_chars == ["A"]
+
+
 @pytest.mark.asyncio
 async def test_policy_emergency_stop_halts_native_engine(tmp_path, monkeypatch):
     monkeypatch.setattr(policy_engine, "_state_file", lambda: tmp_path / "policy.json")
@@ -367,13 +453,98 @@ async def _exercise_chrome_safety(
                 engine.reset_emergency_stop()
 
 
+@pytest.fixture
+def notepad_api(application: str, tmp_path: Path):
+    """Start the server before any test document owns the foreground."""
+    if application != "notepad" or os.getenv("JARVIS_NOTEPAD_STREAM_TEST") != "1":
+        yield None
+        return
+    from audit_acceptance import ROOT, running
+
+    if (ROOT / ".env").exists():
+        raise RuntimeError("Use the isolated checkout")
+    area = tmp_path / "notepad-api"
+    (area / "files").mkdir(parents=True)
+    with running(area, secrets.token_urlsafe(32), local_models=True) as (api, _):
+        yield api
+
+
+async def _approved_notepad_stream(
+    api: Any, target: dict[str, Any], focus: str, document: Path, original: str
+) -> None:
+    """Check a real local stream, pausing and cancelling in an owned scratch editor."""
+    engine = native_desktop_engine
+
+    def verify() -> None:
+        valid, reason, fg = engine.verify_target(**target)
+        if not valid:
+            pytest.fail(f"Scratch editor verification failed: {reason.split(':')[0]}")
+        assert fg["focus_id"] == focus and fg["process"].lower() == "notepad.exe"
+
+    verify()
+    data = dict(target)
+    data["expected_title"] = data.pop("expected_title_substr")
+    data.update(
+        stream_prompt="Write a short paragraph about the seasons. Plain English prose only.",
+        profile="custom",
+        wpm=100,
+    )
+    path = "/api/desktop/type"
+    pending = api.post(path, json=data).raise_for_status().json()
+    assert pending["status"] == "awaiting_approval"
+    approval = pending["approval_id"]
+    verify()
+    api.post(f"/api/trust/approvals/{approval}/approve").raise_for_status()
+    data["approval_id"] = approval
+    verify()
+    job = asyncio.create_task(asyncio.to_thread(api.post, path, json=data))
+    try:
+        async with asyncio.timeout(45):
+            while True:
+                await asyncio.sleep(0.12)
+                verify()
+                if job.done():
+                    result = job.result().raise_for_status().json()
+                    pytest.fail(f"Stream ended before pause: {result.get('state')}")
+                info = api.get("/api/desktop/status").raise_for_status().json()["typing"]
+                if info["chars_typed"] >= 3:
+                    break
+            paused = api.post("/api/desktop/pause").raise_for_status().json()
+            assert paused["state"] == "paused"
+            await asyncio.sleep(0.25)
+            before = api.get("/api/desktop/status").raise_for_status().json()["typing"]
+            await asyncio.sleep(0.55)
+            after = api.get("/api/desktop/status").raise_for_status().json()["typing"]
+            assert before["chars_typed"] == after["chars_typed"]
+            verify()
+            assert api.post("/api/desktop/resume").raise_for_status().json()["state"] == "typing"
+            await asyncio.sleep(0.8)
+    finally:
+        api.post("/api/desktop/cancel").raise_for_status()
+        response = await asyncio.wait_for(job, timeout=8)
+    result = response.raise_for_status().json()
+    assert result["state"] == "cancelled" and result["session_id"] == info["session_id"]
+    assert result["chars_typed"] > after["chars_typed"]
+    verify()
+    assert api.post(path, json=data).status_code == 403
+    verify()
+    assert engine.send_hotkey(["ctrl", "s"])
+    for _ in range(40):
+        await asyncio.sleep(0.1)
+        saved = document.read_text(encoding="utf-8-sig")
+        if saved != original:
+            break
+    assert saved.startswith(original) and len(saved) - len(original) == result["chars_typed"]
+    print("Notepad API paused, resumed and cancelled after", result["chars_typed"], "chars")
+
+
 @pytest.mark.skipif(
     sys.platform != "win32" or os.environ.get("JARVIS_DESKTOP_ACCEPTANCE") != "1",
     reason="Requires explicit interactive Windows acceptance session",
 )
 @pytest.mark.parametrize("application", ["notepad", "chrome", "vscode"])
 async def test_native_win32_dll_and_live_notepad_typing(
-    application: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    application: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, notepad_api: Any
 ) -> None:
     """Use a unique temporary document. Never select an existing application by class."""
     engine = native_desktop_engine
@@ -575,6 +746,10 @@ async def test_native_win32_dll_and_live_notepad_typing(
                         )
                     return
             elif document.read_text(encoding="utf-8-sig") == text:
+                if notepad_api is not None:
+                    await _approved_notepad_stream(
+                        notepad_api, target, fg["focus_id"], document, text
+                    )
                 return
         if application == "chrome":
             title = engine.get_foreground_info().get("title", "")
