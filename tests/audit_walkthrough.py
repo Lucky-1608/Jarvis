@@ -61,6 +61,39 @@ def verify() -> None:
         assert row[4] in outcomes[case[5]], case[0]
         assert row[6] == case[4], case[0]
     summary = Counter(row[4] for row in trace)
+    inventory = text.split('id="c4"', 1)[1].split('id="c5"', 1)[0]
+    assignments = {}
+    expected = {}
+    for line in inventory.splitlines():
+        if not line.startswith("| "):
+            continue
+        fields = [s.strip() for s in line.split("|")[1:-1]]
+        if len(fields) == 6 and "§" in fields[1]:
+            assignments[fields[0]] = fields[1].split()[0]
+        if len(fields) == 7 and fields[1].isdigit():
+            expected[fields[0]] = list(map(int, fields[1:]))
+    assert expected and sum(map(sum, expected.values())) == len(trace)
+    statuses = (
+        "VERIFIED_WORKING",
+        "IMPLEMENTED_NOT_VERIFIED",
+        "PARTIALLY_IMPLEMENTED",
+        "BROKEN",
+        "NOT_IMPLEMENTED",
+        "BLOCKED_EXTERNAL_DEPENDENCY",
+    )
+    assert set(summary) <= set(statuses)
+    for owner, amounts in expected.items():
+        counts = Counter(row[4] for row in trace if assignments[row[1]] == owner)
+        assert [counts[k] for k in statuses] == amounts, owner
+    changes = Counter(row[5] for row in trace)
+    assert set(changes) <= {"preserved", "new", "repaired"}
+    assert (
+        f"Preserved {changes['preserved']}, new {changes['new']}, repaired {changes['repaired']}."
+        in text
+    )
+    passed = sum(case[5] == "PASS" for case in scenarios)
+    assert f"Of 40 scenarios, {passed} passed" in text
+    assert f"{passed} of 40 scoped scenarios" in Path("README.md").read_text("utf8")
     for status, count in summary.items():
         assert f"| {status} | {count} | {100 * count / len(trace):.2f}% |" in text
     assert f"| Total | {len(trace)} | 100% |" in text
