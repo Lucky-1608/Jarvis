@@ -16,9 +16,15 @@ import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.view.accessibility.AccessibilityManager;
+import android.webkit.PermissionRequest;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebChromeClient;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 public class MainActivity extends BridgeActivity {
 
@@ -32,10 +38,15 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(DeviceHandsPlugin.class);
         super.onCreate(savedInstanceState);
 
-        // Initiate permissions setup flow
+        // Guard WebView permission requests (AUDIO_CAPTURE / VIDEO_CAPTURE) so already-granted
+        // permissions are granted immediately without re-launching BridgeWebChromeClient's
+        // ActivityResultLauncher and crashing with IllegalStateException on duplicate/canceled requests.
+        installSafeWebChromeClient();
+
+        // Initiate permissions setup flow (also starts JarvisBackgroundService once answered or already granted)
         requestAppPermissionsFlow();
 
-        // Start Foreground Service
+        // Start Foreground Service safely (uses dataSync until mic/location are granted)
         startJarvisService();
 
         // Handle assistant launch if triggered via Assist gesture/button
@@ -87,6 +98,67 @@ public class MainActivity extends BridgeActivity {
         super.onResume();
         // Ensure background service is running when returning from Settings
         startJarvisService();
+    }
+
+    private void installSafeWebChromeClient() {
+        if (getBridge() == null || getBridge().getWebView() == null) {
+            return;
+        }
+        final Set<PermissionRequest> resolvedRequests = Collections.newSetFromMap(new WeakHashMap<>());
+        getBridge().getWebView().setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                if (request == null) {
+                    return;
+                }
+                List<String> resources = Arrays.asList(request.getResources());
+                boolean needsAudio = resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE);
+                boolean needsCamera = resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE);
+
+                boolean audioGranted = !needsAudio || ContextCompat.checkSelfPermission(
+                    MainActivity.this, Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED;
+                boolean cameraGranted = !needsCamera || ContextCompat.checkSelfPermission(
+                    MainActivity.this, Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED;
+
+                if (audioGranted && cameraGranted) {
+                    if (resolvedRequests.add(request)) {
+                        try {
+                            request.grant(request.getResources());
+                        } catch (IllegalStateException e) {
+                            Log.w(TAG, "PermissionRequest already resolved on grant", e);
+                        }
+                    }
+                    return;
+                }
+
+                // Request only missing runtime permissions; never call super if request was canceled
+                List<String> missing = new ArrayList<>();
+                if (!audioGranted) missing.add(Manifest.permission.RECORD_AUDIO);
+                if (!cameraGranted) missing.add(Manifest.permission.CAMERA);
+                ActivityCompat.requestPermissions(
+                    MainActivity.this,
+                    missing.toArray(new String[0]),
+                    RC_STANDARD_PERMISSIONS
+                );
+                if (resolvedRequests.add(request)) {
+                    try {
+                        request.deny();
+                    } catch (IllegalStateException e) {
+                        Log.w(TAG, "PermissionRequest already resolved on deny", e);
+                    }
+                }
+            }
+
+            @Override
+            public void onPermissionRequestCanceled(PermissionRequest request) {
+                if (request != null) {
+                    resolvedRequests.add(request);
+                }
+                super.onPermissionRequestCanceled(request);
+            }
+        });
     }
 
     private void startJarvisService() {
@@ -198,6 +270,9 @@ public class MainActivity extends BridgeActivity {
      * with a one-tap button that redirects directly to Accessibility Settings.
      */
     private void promptAccessibilityPermission() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
         if (!isAccessibilityServiceEnabled()) {
             new AlertDialog.Builder(this)
                 .setTitle("Enable Assistant Controls")
@@ -225,6 +300,9 @@ public class MainActivity extends BridgeActivity {
      * directly to Notification Listener Settings.
      */
     private void promptNotificationAccess() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
         if (!isNotificationListenerEnabled()) {
             new AlertDialog.Builder(this)
                 .setTitle("Notification Announcements")

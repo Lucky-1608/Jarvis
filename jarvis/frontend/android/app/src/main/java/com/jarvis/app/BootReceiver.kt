@@ -16,7 +16,9 @@ class BootReceiver : BroadcastReceiver() {
             action == "android.intent.action.QUICKBOOT_POWERON" ||
             action == "com.htc.intent.action.QUICKBOOT_POWERON") {
 
-            val serviceIntent = Intent(context, JarvisBackgroundService::class.java)
+            val serviceIntent = Intent(context, JarvisBackgroundService::class.java).apply {
+                putExtra("from_boot", true)
+            }
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     ContextCompat.startForegroundService(context, serviceIntent)

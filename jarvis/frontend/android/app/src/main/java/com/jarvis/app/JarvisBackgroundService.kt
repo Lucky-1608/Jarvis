@@ -1,5 +1,6 @@
 package com.jarvis.app
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -48,8 +50,8 @@ class JarvisBackgroundService : Service() {
         .pingInterval(25, TimeUnit.SECONDS)
         .build()
 
-    private lateinit var ttsEngine: JarvisTTS
-    private lateinit var wakeWordEngine: JarvisWakeWordEngine
+    private var ttsEngine: JarvisTTS? = null
+    private var wakeWordEngine: JarvisWakeWordEngine? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
     private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
@@ -63,8 +65,86 @@ class JarvisBackgroundService : Service() {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Re-evaluate foreground service types if permissions were just granted
+        val fromBoot = intent?.getBooleanExtra("from_boot", false) ?: false
+        ensureForeground(fromBoot)
+        if (isWakeWordEnabled() && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            wakeWordEngine?.startListening()
+        } else {
+            wakeWordEngine?.stopListening()
+        }
         // Ensures the service is revived by Android if killed under memory pressure
         return START_STICKY
+    }
+
+    private fun isWakeWordEnabled(): Boolean {
+        val prefs = getSharedPreferences("jarvis_prefs", Context.MODE_PRIVATE)
+        return prefs.getBoolean("wake_word_enabled", false)
+    }
+
+    private fun buildNotification(): Notification {
+        val statusText = if (isWakeWordEnabled()) {
+            "Connected and listening for commands..."
+        } else {
+            "Connected and ready in background"
+        }
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("Jarvis Background Service")
+            .setContentText(statusText)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+    }
+
+    private fun ensureForeground(fromBoot: Boolean = false): Boolean {
+        val notification = buildNotification()
+        var fgType = 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            fgType = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            if (!fromBoot) {
+                if (isWakeWordEnabled()) {
+                    val hasMic = ContextCompat.checkSelfPermission(
+                        this, Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasMic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        fgType = fgType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    }
+                }
+                val hasLoc = ContextCompat.checkSelfPermission(
+                    this, Manifest.permission.ACCESS_FINE_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(
+                    this, Manifest.permission.ACCESS_COARSE_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasLoc) {
+                    fgType = fgType or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                }
+            }
+        }
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(1, notification, fgType)
+            } else {
+                startForeground(1, notification)
+            }
+            true
+        } catch (e: SecurityException) {
+            Log.e(TAG, "SecurityException starting foreground with mask=$fgType, falling back to dataSync", e)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                } else {
+                    startForeground(1, notification)
+                }
+                true
+            } catch (e2: Exception) {
+                Log.e(TAG, "Fallback startForeground failed", e2)
+                false
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to enter foreground", e)
+            false
+        }
     }
 
     override fun onCreate() {
@@ -84,24 +164,21 @@ class JarvisBackgroundService : Service() {
             Log.w(TAG, "Could not acquire WakeLock", e)
         }
 
-        val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Jarvis Background Service")
-            .setContentText("Connected and listening for commands...")
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setOngoing(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
-
-        startForeground(1, notification)
+        if (!ensureForeground(fromBoot = false)) {
+            stopSelf()
+            return
+        }
 
         ttsEngine = JarvisTTS(this)
         wakeWordEngine = JarvisWakeWordEngine(this) {
-            ttsEngine.speak("Yes, how can I help?")
+            ttsEngine?.speak("Yes, how can I help?")
             sendToBackend(JSONObject().apply {
                 put("type", "wake_word_detected")
             })
         }
-        wakeWordEngine.startListening()
+        if (isWakeWordEnabled() && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            wakeWordEngine?.startListening()
+        }
 
         // Register network callback to automatically reconnect when network changes or recovers
         registerNetworkCallback()
@@ -153,11 +230,13 @@ class JarvisBackgroundService : Service() {
     private fun connectWebSocket() {
         if (isDestroyed) return
 
-        // Clean up any existing connection
-        try {
-            webSocket?.close(1000, "Reconnecting")
-        } catch (ignored: Exception) {}
+        // Detach existing socket before closing so its async onClosed/onFailure
+        // callback cannot trigger another reconnect loop for the new socket.
+        val previousWs = webSocket
         webSocket = null
+        try {
+            previousWs?.close(1000, "Reconnecting")
+        } catch (ignored: Exception) {}
 
         val urls = getWebSocketUrls()
         if (urls.isEmpty()) {
@@ -180,6 +259,7 @@ class JarvisBackgroundService : Service() {
         val request = requestBuilder.build()
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
+                if (ws !== webSocket) return
                 Log.d(TAG, "Connected to Jarvis Companion endpoint: $url")
                 reconnectAttempts = 0
                 lastPongTimestamp = System.currentTimeMillis()
@@ -195,6 +275,7 @@ class JarvisBackgroundService : Service() {
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
+                if (ws !== webSocket) return
                 Log.d(TAG, "Received companion event")
                 try {
                     val json = JSONObject(text)
@@ -205,13 +286,17 @@ class JarvisBackgroundService : Service() {
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                if (ws !== webSocket) return
                 Log.w(TAG, "WebSocket failure on $url: ${t.message}")
+                webSocket = null
                 stopHeartbeat()
                 scheduleReconnect()
             }
 
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                if (ws !== webSocket) return
                 Log.d(TAG, "WebSocket closed ($code): $reason")
+                webSocket = null
                 stopHeartbeat()
                 scheduleReconnect()
             }
@@ -361,7 +446,7 @@ class JarvisBackgroundService : Service() {
                 "speak", "tts", "play_audio" -> {
                     val speechText = params.optString("text")
                     if (speechText.isNotBlank()) {
-                        ttsEngine.speak(speechText)
+                        ttsEngine?.speak(speechText)
                     }
                     sendResult(taskId, true, "Spoken successfully", null)
                 }
@@ -566,7 +651,7 @@ class JarvisBackgroundService : Service() {
                 override fun onAvailable(network: Network) {
                     Log.d(TAG, "Network connection restored, checking WebSocket...")
                     // If not currently connected, trigger immediate reconnect
-                    if (webSocket == null || reconnectTask?.isDone == false) {
+                    if (webSocket == null && !isDestroyed) {
                         reconnectAttempts = 0
                         reconnectTask?.cancel(true)
                         connectWebSocket()
@@ -592,8 +677,8 @@ class JarvisBackgroundService : Service() {
             }
         } catch (ignored: Exception) {}
 
-        wakeWordEngine.stopListening()
-        ttsEngine.destroy()
+        wakeWordEngine?.stopListening()
+        ttsEngine?.destroy()
         try {
             webSocket?.close(1000, "Service destroyed")
         } catch (ignored: Exception) {}

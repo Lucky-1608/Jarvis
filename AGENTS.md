@@ -3,7 +3,8 @@
 ## Project Structure & Module Organization
 
 - `jarvis/` contains the Python backend: `brain/` and `router/` coordinate AI requests, `providers/` wraps model APIs, `server/` exposes FastAPI routes, and `cli/` defines terminal commands.
-- `tools/`, `plugins/`, and `automation/` implement capabilities; `memory/` and `database/` handle persistence.
+- `jarvis/tools/`, `jarvis/plugins/`, `jarvis/skills/` (`agentskills.io` `SKILL.md` bundles), `jarvis/analytics/`, and `jarvis/automation/` implement capabilities; `jarvis/memory/` and `jarvis/database/` handle persistence.
+- `jarvis/providers/` includes local (`openvino_local.py`, `ollama_gateway.py`, `openai_compat.py`) and cloud (`gemini.py`, `groq.py`, `nvidia.py`, `ollama_cloud.py`, `opencode.py`) model adapters.
 - `jarvis/frontend/src/` contains React/TypeScript pages, components, hooks, and services. Frontend assets live in `public/` and `assets/`; `src-tauri/` and `android/` contain desktop and mobile integrations.
 - `jarvis/whatsapp-bridge/` and `jarvis/telegram-bridge/` are Node.js services. `docs/` holds documentation; `data/` holds local runtime data; `graphify-out/` contains generated architecture artifacts.
 
@@ -33,7 +34,7 @@ Use four-space Python indentation, type annotations, `snake_case` functions/modu
 
 ## Testing Guidelines
 
-Pytest and pytest-asyncio are configured with automatic asyncio mode and `tests/` discovery, but no Python test suite currently exists. Add tests as `tests/test_<feature>.py`; mock external providers and messaging services. No coverage threshold is configured. The frontend has no test script; run type-check/build checks and manually verify affected screens. CI builds both applications but currently treats Ruff failures as nonblocking and does not run pytest.
+Pytest and pytest-asyncio are configured with automatic asyncio mode and `tests/` discovery, covering core contracts, security, desktop automation/relay, providers, voice telemetry, and `tests/evals/`. Add tests as `tests/test_<feature>.py`; mock external providers and messaging services. No coverage threshold is configured. The frontend has no test script; run type-check/build checks and manually verify affected screens.
 
 ## Commit & Pull Request Guidelines
 

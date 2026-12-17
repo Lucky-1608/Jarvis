@@ -1,7 +1,9 @@
 package com.jarvis.app
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -10,6 +12,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import androidx.core.content.ContextCompat
 
 class JarvisWakeWordEngine(
     private val context: Context,
@@ -33,10 +36,15 @@ class JarvisWakeWordEngine(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var restartRunnable: Runnable? = null
     private var lastTriggerTime = 0L
+    private var consecutiveErrors = 0
 
     fun startListening() {
         mainHandler.post {
+            if (isListening && speechRecognizer != null) {
+                return@post
+            }
             isListening = true
+            consecutiveErrors = 0
             initAndStartRecognizer()
         }
     }
@@ -45,6 +53,12 @@ class JarvisWakeWordEngine(
         if (!isListening) return
 
         cleanupRecognizer()
+
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            Log.w(TAG, "RECORD_AUDIO permission not granted; skipping wake word listener")
+            isListening = false
+            return
+        }
 
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             Log.e(TAG, "Speech recognition not available on this device")
@@ -65,7 +79,9 @@ class JarvisWakeWordEngine(
             }
 
             recognizer.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onReadyForSpeech(params: Bundle?) {
+                    consecutiveErrors = 0
+                }
                 override fun onBeginningOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
@@ -80,10 +96,23 @@ class JarvisWakeWordEngine(
                     // Error 8: RECOGNIZER_BUSY, Error 5: CLIENT error (require backoff)
                     val delay = when (error) {
                         SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
-                        SpeechRecognizer.ERROR_NO_MATCH -> 400L
-                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 1500L
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> 5000L
-                        else -> 1000L
+                        SpeechRecognizer.ERROR_NO_MATCH -> {
+                            consecutiveErrors = 0
+                            1000L
+                        }
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                            isListening = false
+                            return
+                        }
+                        else -> {
+                            consecutiveErrors++
+                            if (consecutiveErrors >= 5) {
+                                Log.w(TAG, "Too many SpeechRecognizer errors ($consecutiveErrors); backing off 30s")
+                                30000L
+                            } else {
+                                (1500L * consecutiveErrors).coerceAtMost(10000L)
+                            }
+                        }
                     }
                     scheduleRestart(delay)
                 }
