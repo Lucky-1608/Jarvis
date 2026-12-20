@@ -43,6 +43,9 @@ def redact_sensitive_data(obj: Any, _depth: int = 0) -> Any:
     if isinstance(obj, (list, tuple)):
         return [redact_sensitive_data(item, _depth + 1) for item in obj[:100]]
     if isinstance(obj, str):
+        from jarvis.security.redactor import redact
+
+        obj = redact(obj)
         obj = re.sub(
             r"(?i)(bearer\s+|(?:api[_-]?key|password|token|secret)\s*[=:]\s*)[^\s&,;]+",
             r"\1[REDACTED]",

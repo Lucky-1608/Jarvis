@@ -36,17 +36,18 @@ fn describe(action: &str, fields: &[(&str, &str)]) -> Result<String, String> {
 #[cfg(target_os = "windows")]
 fn ask(message: &str) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO,
+        MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO,
     };
     let title: Vec<u16> = "Jarvis desktop approval\0".encode_utf16().collect();
     let text: Vec<u16> = message.encode_utf16().chain([0]).collect();
     // Both immutable, NUL-terminated buffers outlive this synchronous call.
+    // MB_TOPMOST | MB_SETFOREGROUND ensures the native prompt is never hidden behind Jarvis.
     unsafe {
         MessageBoxW(
             std::ptr::null_mut(),
             text.as_ptr(),
             title.as_ptr(),
-            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST,
         ) == IDYES
     }
 }

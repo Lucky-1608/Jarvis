@@ -6,6 +6,17 @@ import structlog
 from fastapi import WebSocket
 
 from jarvis.server.auth import AuthPrincipal, local_owner_principal
+from jarvis.server.wire_protocol import (
+    BinaryFrame,
+    ClientSafetyGate,
+    ExecutionEpoch,
+    FrameKind,
+    StaleActionError,
+    decode_binary_frame,
+    encode_binary_frame,
+    stamp_command_epoch,
+    validate_epoch_fence,
+)
 from jarvis.tools.execution_context import tool_actor
 
 logger = structlog.get_logger(__name__)
@@ -22,12 +33,17 @@ class CompanionManager:
         self.actors: dict[str, AuthPrincipal] = {}
         # Maps task IDs to the intended connection and pending response.
         self.pending_tasks: dict[str, tuple[str, asyncio.Future]] = {}
+        # Monotonic stale-action fencing state per active connection.
+        self.epochs: dict[str, ExecutionEpoch] = {}
+        # Latest decoded binary frame per (connection_id, FrameKind).
+        self.latest_frames: dict[tuple[str, FrameKind], BinaryFrame] = {}
 
     async def connect(self, websocket: WebSocket, principal: AuthPrincipal | None = None) -> str:
         await websocket.accept()
         connection_id = str(uuid.uuid4())
         self.active_connections[connection_id] = websocket
         self.actors[connection_id] = principal or local_owner_principal()
+        self.epochs[connection_id] = ExecutionEpoch()
         logger.info(
             "companion.connected",
             connection_id=connection_id,
@@ -41,6 +57,9 @@ class CompanionManager:
         if connection_id in self.device_types:
             del self.device_types[connection_id]
         self.actors.pop(connection_id, None)
+        self.epochs.pop(connection_id, None)
+        for key in [k for k in self.latest_frames if k[0] == connection_id]:
+            self.latest_frames.pop(key, None)
         for task_id, (owner, future) in list(self.pending_tasks.items()):
             if owner == connection_id:
                 self.pending_tasks.pop(task_id)
@@ -51,6 +70,67 @@ class CompanionManager:
             connection_id=connection_id,
             total_connected=len(self.active_connections),
         )
+
+    def get_epoch(self, connection_id: str) -> ExecutionEpoch | None:
+        return self.epochs.get(connection_id)
+
+    def update_scene(
+        self,
+        connection_id: str,
+        *,
+        foreground_hwnd: int | None = None,
+        focus_id: str | None = None,
+        scene_revision: int | None = None,
+        observation_id: int | None = None,
+    ) -> dict[str, Any] | None:
+        epoch = self.epochs.get(connection_id)
+        if epoch is None:
+            return None
+        return epoch.record_observation(
+            foreground_hwnd=foreground_hwnd,
+            focus_id=focus_id,
+            scene_revision=scene_revision,
+            observation_id=observation_id,
+        )
+
+    def abort_generation(self, connection_id: str, reason: str = "client_abort") -> int:
+        epoch = self.epochs.get(connection_id)
+        gen = epoch.bump_generation() if epoch is not None else 0
+        for task_id, (owner, future) in list(self.pending_tasks.items()):
+            if owner == connection_id and not future.done():
+                self.pending_tasks.pop(task_id, None)
+                future.set_exception(
+                    StaleActionError(
+                        f"In-flight action aborted ({reason})",
+                        expected={"generation_id": max(0, gen - 1)},
+                        actual=epoch.to_dict() if epoch else {},
+                    )
+                )
+        return gen
+
+    def handle_binary_frame(self, connection_id: str, raw: bytes) -> BinaryFrame:
+        frame = decode_binary_frame(raw)
+        self.latest_frames[(connection_id, frame.kind)] = frame
+        epoch = self.epochs.get(connection_id)
+        if epoch is not None and frame.kind in (FrameKind.JPEG_SCREEN, FrameKind.ROI_JPEG_DIFF):
+            epoch.record_observation(observation_id=frame.seq or None)
+        return frame
+
+    async def send_binary_frame(
+        self,
+        connection_id: str,
+        kind: FrameKind | int,
+        payload: bytes,
+        *,
+        seq: int | None = None,
+    ) -> None:
+        ws = self.active_connections.get(connection_id)
+        if ws is None:
+            raise ConnectionError("Companion connection is not active")
+        epoch = self.epochs.get(connection_id)
+        frame_seq = seq if seq is not None else (epoch.next_seq() if epoch is not None else 0)
+        raw = encode_binary_frame(kind, payload, seq=frame_seq)
+        await ws.send_bytes(raw)
 
     def register_device(self, connection_id: str, device: str) -> None:
         if connection_id not in self.active_connections or device not in (
@@ -156,6 +236,16 @@ class CompanionManager:
             raise ConnectionError("The approved desktop connection changed")
 
         websocket = self.active_connections[connection_id]
+        gate = ClientSafetyGate.evaluate_action(action, params)
+        if not gate.allowed:
+            raise PermissionError(gate.reason)
+        epoch = self.epochs.get(connection_id)
+        if epoch is not None:
+            if isinstance(params.get("epoch"), dict):
+                validate_epoch_fence(params["epoch"], epoch)
+            outbound_params = stamp_command_epoch(params, epoch)
+        else:
+            outbound_params = params
         task_id = str(uuid.uuid4())
         future = asyncio.get_running_loop().create_future()
         self.pending_tasks[task_id] = (connection_id, future)
@@ -165,7 +255,7 @@ class CompanionManager:
                     raise ConnectionError("Companion session is no longer active")
                 try:
                     await websocket.send_json(
-                        {"action": action, "task_id": task_id, "params": params}
+                        {"action": action, "task_id": task_id, "params": outbound_params}
                     )
                 except Exception:
                     future.cancel()

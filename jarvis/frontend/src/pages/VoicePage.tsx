@@ -123,18 +123,32 @@ export function VoicePage() {
   }, [isRecording]);
   const setAudioAmplitude = useJarvisStore((s) => s.setAudioAmplitude);
   const setAIState = useJarvisStore((s) => s.setAIState);
+  const hudLook = useJarvisStore((s) => s.hudLook);
+  const fetchPresence = useJarvisStore((s) => s.fetchPresence);
+  const toggleSentinelMode = useJarvisStore((s) => s.toggleSentinelMode);
+  const syncPresenceState = useJarvisStore((s) => s.syncPresenceState);
+
+  useEffect(() => {
+    void fetchPresence();
+  }, [fetchPresence]);
 
   useEffect(() => {
     setAudioAmplitude(Math.min(1, audioLevel || 0));
   }, [audioLevel, setAudioAmplitude]);
 
   useEffect(() => {
-    if (checkingNote) setAIState('transcribing');
-    else if (isRecording) setAIState('listening');
-    else if (isJarvisThinking) setAIState('thinking');
-    else if (isJarvisSpeaking) setAIState('speaking');
-    else setAIState('idle');
-  }, [checkingNote, isRecording, isJarvisThinking, isJarvisSpeaking, setAIState]);
+    const next = checkingNote
+      ? 'transcribing'
+      : isRecording
+        ? 'listening'
+        : isJarvisThinking
+          ? 'thinking'
+          : isJarvisSpeaking
+            ? 'speaking'
+            : 'idle';
+    setAIState(next);
+    void syncPresenceState(next === 'transcribing' ? 'thinking' : next);
+  }, [checkingNote, isRecording, isJarvisThinking, isJarvisSpeaking, setAIState, syncPresenceState]);
 
   useEffect(() => {
     void Promise.all([
@@ -355,6 +369,13 @@ export function VoicePage() {
           </ActionButton>
           <ActionButton
             size="xs"
+            variant={hudLook === 'humanoid' ? 'primary' : 'secondary'}
+            onClick={() => void toggleSentinelMode()}
+          >
+            <Sparkles size={13} /> {hudLook === 'humanoid' ? 'Sentinel 3D' : 'Orb Look'}
+          </ActionButton>
+          <ActionButton
+            size="xs"
             variant={handsFreeMode ? 'primary' : 'secondary'}
             disabled={recordingWake || checkingNote || draft !== null}
             onClick={() => setHandsFreeMode((v) => !v)}
@@ -364,14 +385,33 @@ export function VoicePage() {
         </div>
       }
     >
-      <div className="max-w-6xl mx-auto space-y-5">
-        {micError && <ErrorBanner title="Microphone access" message={micError} />}
+      <div className="max-w-6xl mx-auto space-y-6">
+        {micError && (
+          <div className="space-y-2">
+            <ErrorBanner title="Microphone access" message={micError} />
+            {typeof window !== 'undefined' &&
+              ('__TAURI_INTERNALS__' in window || '__TAURI__' in window) && (
+                <ActionButton
+                  size="xs"
+                  variant="secondary"
+                  onClick={() => {
+                    const tauri = (window as any).__TAURI_INTERNALS__ || (window as any).__TAURI__?.core;
+                    if (tauri && typeof tauri.invoke === 'function') {
+                      void tauri.invoke('open_mic_settings').catch(() => {});
+                    }
+                  }}
+                >
+                  Open Windows Microphone Settings
+                </ActionButton>
+              )}
+          </div>
+        )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left: Core Stage + Controls */}
-          <div className="lg:col-span-5 space-y-4">
-            <SurfaceCard className="flex flex-col items-center gap-4 bg-gradient-to-b from-[#111622] to-[#080a0e]">
-              <div className="w-full flex items-center justify-between text-[11px] font-mono text-[var(--j-muted)]">
+          <div className="lg:col-span-5 space-y-5">
+            <SurfaceCard className="flex flex-col items-center gap-5 bg-gradient-to-b from-[#111622] to-[#080a0e]">
+              <div className="w-full flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[var(--j-muted)]">
                 <StatusPill
                   tone={isRecording ? 'danger' : isJarvisSpeaking ? 'info' : isJarvisThinking ? 'violet' : 'success'}
                   dot
@@ -387,17 +427,17 @@ export function VoicePage() {
                 <span>{handsFreeMode ? 'Auto-silence' : 'Manual trigger'}</span>
               </div>
 
-              <div className="w-56 h-52" style={{ maskImage: 'radial-gradient(ellipse, black 55%, transparent 73%)' }}>
+              <div className="w-48 h-48 sm:w-56 sm:h-52" style={{ maskImage: 'radial-gradient(ellipse, black 55%, transparent 73%)' }}>
                 <LivingCoreViewport mode="voice" scale={1.04} cameraZ={4.5} showBadge={false} />
               </div>
 
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center justify-center gap-3">
                 <button
                   type="button"
                   onClick={() => void handleToggleRecord()}
                   disabled={checkingNote || (recordingWake && !isRecording)}
                   aria-label={isRecording ? 'Stop recording' : 'Start speaking'}
-                  className={`w-16 h-16 rounded-full flex items-center justify-center border transition-all cursor-pointer ${
+                  className={`w-20 h-20 sm:w-16 sm:h-16 rounded-full flex items-center justify-center border transition-all cursor-pointer ${
                     isRecording
                       ? 'bg-[var(--j-danger)]/20 border-[var(--j-danger)] text-[var(--j-danger)]'
                       : 'bg-[var(--j-interactive)] border-[var(--j-border-strong)] hover:border-[var(--j-cyan)] text-[var(--j-ice)]'
@@ -482,13 +522,13 @@ export function VoicePage() {
 
             <SurfacePanel title="Voice & Audio Configuration" subtitle={capabilities?.stt_engine ? `STT: ${capabilities.stt_engine} · TTS: ${capabilities.tts_engine || 'edge-tts'}` : 'Neural synthesis & input devices'}>
               <div className="space-y-3 text-xs">
-                <div className="flex gap-2">
+                <div className="flex flex-col sm:flex-row gap-2">
                   <select
                     value={selectedVoice}
                     onChange={(e) => setSelectedVoice(e.target.value)}
                     aria-label="Output voice"
                     disabled={!voices.length}
-                    className="flex-1 px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs"
+                    className="min-w-0 flex-1 px-3 py-2 sm:px-2.5 sm:py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs"
                   >
                     {voices.length > 0 ? (
                       voices.map((v) => (
@@ -585,7 +625,7 @@ export function VoicePage() {
 
           {/* Right: Transcript History */}
           <SurfacePanel
-            className="lg:col-span-7 flex flex-col min-h-[500px]"
+            className="lg:col-span-7 flex flex-col min-h-[280px] lg:min-h-[500px]"
             title={`Voice Session (${transcripts.length})`}
             action={
               <div className="flex items-center gap-1.5">
@@ -627,8 +667,8 @@ export function VoicePage() {
                     key={msg.id}
                     className={`p-3.5 rounded-xl border text-xs ${
                       msg.speaker === 'USER'
-                        ? 'bg-[var(--j-interactive)] border-[var(--j-border-strong)] ml-8'
-                        : 'bg-[var(--j-canvas)] border-[var(--j-border)] mr-8'
+                        ? 'bg-[var(--j-interactive)] border-[var(--j-border-strong)] ml-3 sm:ml-8'
+                        : 'bg-[var(--j-canvas)] border-[var(--j-border)] mr-3 sm:mr-8'
                     }`}
                   >
                     <div className="flex justify-between font-mono text-[10px] text-[var(--j-muted)] mb-1">

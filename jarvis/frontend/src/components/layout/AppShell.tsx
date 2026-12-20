@@ -657,19 +657,59 @@ export function AppShell({
           aria-modal="true"
           aria-label="Navigation drawer"
         >
-          <div className="w-64 bg-[var(--j-rail)] border-r border-[var(--j-border)] flex flex-col h-full shadow-2xl">
-            <div className="h-13 flex items-center justify-between px-3 border-b border-[var(--j-border)]">
-              <span className="font-brand font-semibold text-sm tracking-tight">JARVIS OS</span>
+          <div
+            className="w-[min(82vw,300px)] bg-[var(--j-rail)] border-r border-[var(--j-border)] flex flex-col h-full shadow-2xl"
+            style={{ paddingTop: 'var(--sat)', paddingBottom: 'var(--sab)' }}
+          >
+            <div className="h-14 flex items-center justify-between px-4 border-b border-[var(--j-border)] shrink-0">
+              <div className="flex items-center gap-2.5">
+                <span
+                  className="w-2.5 h-2.5 rounded-full"
+                  style={{
+                    backgroundColor: backendConnected ? stateSpec.primary : '#e56b7a',
+                    boxShadow: backendConnected ? `0 0 10px ${stateSpec.primary}` : 'none',
+                  }}
+                />
+                <span className="font-brand font-semibold text-sm tracking-tight">JARVIS OS</span>
+              </div>
               <button
                 type="button"
                 aria-label="Close navigation"
                 onClick={() => setMobileOpen(false)}
-                className="p-1.5 rounded-md text-[var(--j-slate)] hover:text-[var(--j-ice)]"
+                className="p-2 rounded-lg text-[var(--j-slate)] hover:text-[var(--j-ice)] hover:bg-[var(--j-surface)] cursor-pointer"
               >
-                <X size={16} />
+                <X size={18} />
               </button>
             </div>
-            {renderNav(false)}
+            <div className="flex-1 flex flex-col min-h-0 overflow-hidden [&_a]:h-10 [&_a]:text-[13px] [&>nav]:px-3 [&>nav]:py-3 [&>nav]:space-y-4">
+              {renderNav(false)}
+            </div>
+            <div className="p-3 border-t border-[var(--j-border)] flex items-center justify-between gap-2 shrink-0 bg-[var(--j-canvas)]/50">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-8 h-8 rounded-lg border border-[var(--j-border-strong)] bg-[var(--j-surface)] flex items-center justify-center font-mono text-xs font-medium text-[var(--j-cyan)] shrink-0">
+                  {getInitials(user?.username)}
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-[var(--j-ice)] truncate">
+                    {user?.username || 'Operator'}
+                  </div>
+                  <div className="text-[10px] font-mono text-[var(--j-muted)] truncate">
+                    {user?.role || 'admin'}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false);
+                  handleSignOut();
+                }}
+                aria-label="Sign out"
+                className="px-2.5 py-2 rounded-lg text-xs font-medium text-[var(--j-danger)] bg-[var(--j-danger)]/10 hover:bg-[var(--j-danger)]/20 flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <LogOut size={13} /> Sign out
+              </button>
+            </div>
           </div>
           <button
             type="button"
@@ -682,45 +722,62 @@ export function AppShell({
 
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
-        {/* Top Architectural Bar */}
-        <header className="min-h-13 max-sm:flex-wrap max-sm:py-2 sm:h-13 border-b border-[var(--j-border)] bg-[var(--j-rail)]/90 backdrop-blur-md px-3 sm:px-5 flex items-center justify-between gap-3 shrink-0 z-30">
-          <div className="flex items-center gap-2.5 min-w-0">
+        {/* Top Architectural Bar — single crisp row on mobile, zero wrapping or overlap */}
+        <header
+          className="min-h-14 sm:h-13 border-b border-[var(--j-border)] bg-[var(--j-rail)]/95 backdrop-blur-md px-3.5 sm:px-5 flex items-center justify-between gap-2.5 sm:gap-3 shrink-0 z-30"
+          style={{ paddingTop: 'var(--sat)' }}
+        >
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="md:hidden p-1.5 rounded-md text-[var(--j-slate)] hover:text-[var(--j-ice)] hover:bg-[var(--j-surface)]"
+              className="md:hidden p-2 -ml-1 rounded-lg text-[var(--j-slate)] hover:text-[var(--j-ice)] hover:bg-[var(--j-surface)] shrink-0 cursor-pointer"
               aria-label="Open navigation menu"
               aria-expanded={mobileOpen}
             >
-              <Menu size={18} />
+              <Menu size={19} />
             </button>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2.5 max-sm:justify-between">
-                <h1 className="font-brand font-semibold text-sm sm:text-[15px] text-[var(--j-ice)] truncate">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 min-w-0">
+                <h1 className="font-brand font-semibold text-[15px] text-[var(--j-ice)] truncate">
                   {title || 'Command Center'}
                 </h1>
-                <span aria-live="polite">
-                  <StatusPill tone={backendConnected ? (emergencyStopped ? 'danger' : 'info') : 'danger'}>
-                    <span
-                      className="w-1.5 h-1.5 rounded-full shrink-0"
-                      style={{
-                        backgroundColor: backendConnected
-                          ? emergencyStopped
-                            ? '#e56b7a'
-                            : stateSpec.primary
-                          : '#e56b7a',
-                      }}
-                    />
-                    {backendConnected ? (emergencyStopped ? 'Halted' : stateSpec.label) : 'Offline'}
-                  </StatusPill>
+                <span aria-live="polite" className="shrink-0">
+                  <span
+                    className="sm:hidden inline-block w-2 h-2 rounded-full"
+                    title={backendConnected ? (emergencyStopped ? 'Halted' : stateSpec.label) : 'Offline'}
+                    style={{
+                      backgroundColor: backendConnected
+                        ? emergencyStopped
+                          ? '#e56b7a'
+                          : stateSpec.primary
+                        : '#e56b7a',
+                      boxShadow: backendConnected && !emergencyStopped ? `0 0 8px ${stateSpec.primary}` : 'none',
+                    }}
+                  />
+                  <span className="hidden sm:inline-flex">
+                    <StatusPill tone={backendConnected ? (emergencyStopped ? 'danger' : 'info') : 'danger'}>
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{
+                          backgroundColor: backendConnected
+                            ? emergencyStopped
+                              ? '#e56b7a'
+                              : stateSpec.primary
+                            : '#e56b7a',
+                        }}
+                      />
+                      {backendConnected ? (emergencyStopped ? 'Halted' : stateSpec.label) : 'Offline'}
+                    </StatusPill>
+                  </span>
                 </span>
               </div>
-              {subtitle && <p className="hidden sm:block text-[11px] text-[var(--j-muted)] truncate">{subtitle}</p>}
+              {subtitle && <p className="hidden md:block text-[11px] text-[var(--j-muted)] truncate">{subtitle}</p>}
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 max-sm:w-full max-sm:justify-between max-sm:overflow-x-auto">
-            {actions}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {actions && <div className="hidden md:flex items-center gap-1.5">{actions}</div>}
 
             {/* Global Search / Command Palette Trigger */}
             <button
@@ -731,11 +788,11 @@ export function AppShell({
                 setPaletteIndex(0);
                 setGlobalHits(null);
               }}
-              className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--j-surface)] border border-[var(--j-border)] hover:border-[var(--j-border-strong)] text-xs text-[var(--j-slate)] hover:text-[var(--j-ice)] transition-colors cursor-pointer"
+              className="flex items-center justify-center gap-2 p-2 sm:px-2.5 sm:py-1.5 rounded-lg bg-[var(--j-surface)] border border-[var(--j-border)] hover:border-[var(--j-border-strong)] text-xs text-[var(--j-slate)] hover:text-[var(--j-ice)] transition-colors cursor-pointer"
               aria-label="Open command palette and search"
               title="Command palette & global search (Ctrl+K)"
             >
-              <Search size={13} aria-hidden="true" />
+              <Search size={14} aria-hidden="true" />
               <span className="hidden sm:inline">Search</span>
               <kbd className="hidden md:inline font-mono text-[10px] px-1 rounded bg-[var(--j-canvas)] text-[var(--j-muted)] border border-[var(--j-border)]">
                 Ctrl+K
@@ -754,75 +811,82 @@ export function AppShell({
                 }}
                 aria-label={`Approval center (${pendingApprovalsCount} pending)`}
                 aria-expanded={approvalsOpen}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--j-surface)] border text-xs transition-colors cursor-pointer ${
+                className={`flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-lg bg-[var(--j-surface)] border text-xs transition-colors cursor-pointer ${
                   pendingApprovalsCount > 0
                     ? 'border-[var(--j-warning)]/45 text-[var(--j-warning)]'
                     : 'border-[var(--j-border)] text-[var(--j-slate)] hover:text-[var(--j-ice)]'
                 }`}
                 title="Approval Center"
               >
-                <ShieldAlert size={13} aria-hidden="true" />
+                <ShieldAlert size={14} aria-hidden="true" />
                 <span className="font-mono tabular-nums text-[11px]">{pendingApprovalsCount}</span>
               </button>
 
               {approvalsOpen && (
-                <div
-                  role="dialog"
-                  aria-label="Pending approvals"
-                  className="absolute right-0 mt-2 w-80 sm:w-96 rounded-xl border border-[var(--j-border-strong)] bg-[var(--j-surface-elevated)] shadow-2xl z-50 overflow-hidden"
-                >
-                  <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-[var(--j-border)] bg-[var(--j-rail)]">
-                    <span className="text-xs font-medium text-[var(--j-ice)]">Approval Center</span>
-                    <Link
-                      href="/trust"
-                      onClick={() => setApprovalsOpen(false)}
-                      className="text-[11px] text-[var(--j-cyan)] hover:underline"
-                    >
-                      Open Trust Center
-                    </Link>
-                  </div>
-                  <div className="max-h-72 overflow-y-auto p-2 space-y-2">
-                    {pendingApprovals.length === 0 ? (
-                      <div className="py-6 text-center text-xs text-[var(--j-muted)]">
-                        No actions waiting for approval.
-                      </div>
-                    ) : (
-                      pendingApprovals.map((a) => (
-                        <div
-                          key={a.id}
-                          className="p-2.5 rounded-lg bg-[var(--j-surface)] border border-[var(--j-border)] space-y-2 text-xs"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono text-[var(--j-ice)] truncate">{a.tool_name}</span>
-                            <StatusPill tone="warning">{a.risk_level}</StatusPill>
-                          </div>
-                          <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all text-[11px]">
-                            {JSON.stringify({ target: a.target_resource, arguments: a.redacted_args }, null, 2)}
-                          </pre>
-                          {a.reason && <p className="text-[11px] text-[var(--j-slate)] line-clamp-2">{a.reason}</p>}
-                          <div className="flex items-center gap-1.5">
-                            <ActionButton
-                              size="xs"
-                              variant="success"
-                              onClick={() => void handleQuickApproval(a.id, true)}
-                              className="flex-1"
-                            >
-                              <Check size={12} /> Approve
-                            </ActionButton>
-                            <ActionButton
-                              size="xs"
-                              variant="danger"
-                              onClick={() => void handleQuickApproval(a.id, false)}
-                              className="flex-1"
-                            >
-                              <X size={12} /> Reject
-                            </ActionButton>
-                          </div>
+                <>
+                  <div
+                    className="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs sm:hidden"
+                    onClick={() => setApprovalsOpen(false)}
+                    aria-hidden="true"
+                  />
+                  <div
+                    role="dialog"
+                    aria-label="Pending approvals"
+                    className="fixed inset-x-4 top-[calc(4.25rem+var(--sat))] sm:inset-x-auto sm:top-auto sm:absolute sm:right-0 sm:mt-2 sm:w-96 rounded-xl border border-[var(--j-border-strong)] bg-[var(--j-surface-elevated)] shadow-2xl z-50 overflow-hidden"
+                  >
+                    <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--j-border)] bg-[var(--j-rail)]">
+                      <span className="text-xs font-medium text-[var(--j-ice)]">Approval Center</span>
+                      <Link
+                        href="/trust"
+                        onClick={() => setApprovalsOpen(false)}
+                        className="text-[11px] text-[var(--j-cyan)] hover:underline"
+                      >
+                        Open Trust Center
+                      </Link>
+                    </div>
+                    <div className="max-h-[60dvh] sm:max-h-72 overflow-y-auto p-2.5 space-y-2.5">
+                      {pendingApprovals.length === 0 ? (
+                        <div className="py-6 text-center text-xs text-[var(--j-muted)]">
+                          No actions waiting for approval.
                         </div>
-                      ))
-                    )}
+                      ) : (
+                        pendingApprovals.map((a) => (
+                          <div
+                            key={a.id}
+                            className="p-3 rounded-lg bg-[var(--j-surface)] border border-[var(--j-border)] space-y-2 text-xs"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-[var(--j-ice)] truncate">{a.tool_name}</span>
+                              <StatusPill tone="warning">{a.risk_level}</StatusPill>
+                            </div>
+                            <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all text-[11px]">
+                              {JSON.stringify({ target: a.target_resource, arguments: a.redacted_args }, null, 2)}
+                            </pre>
+                            {a.reason && <p className="text-[11px] text-[var(--j-slate)] line-clamp-2">{a.reason}</p>}
+                            <div className="flex items-center gap-2">
+                              <ActionButton
+                                size="xs"
+                                variant="success"
+                                onClick={() => void handleQuickApproval(a.id, true)}
+                                className="flex-1"
+                              >
+                                <Check size={12} /> Approve
+                              </ActionButton>
+                              <ActionButton
+                                size="xs"
+                                variant="danger"
+                                onClick={() => void handleQuickApproval(a.id, false)}
+                                className="flex-1"
+                              >
+                                <X size={12} /> Reject
+                              </ActionButton>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
                   </div>
-                </div>
+                </>
               )}
             </div>
 
@@ -838,7 +902,7 @@ export function AppShell({
                 }}
                 aria-label={`Notifications (${unreadCount} unread)`}
                 aria-expanded={notifOpen}
-                className="relative p-1.5 rounded-lg bg-[var(--j-surface)] border border-[var(--j-border)] hover:border-[var(--j-border-strong)] text-[var(--j-slate)] hover:text-[var(--j-ice)] transition-colors cursor-pointer"
+                className="relative p-2 sm:p-1.5 rounded-lg bg-[var(--j-surface)] border border-[var(--j-border)] hover:border-[var(--j-border-strong)] text-[var(--j-slate)] hover:text-[var(--j-ice)] transition-colors cursor-pointer"
                 title="Notifications"
               >
                 <Bell size={14} aria-hidden="true" />
@@ -848,44 +912,51 @@ export function AppShell({
               </button>
 
               {notifOpen && (
-                <div
-                  role="dialog"
-                  aria-label="Notification center"
-                  className="absolute right-0 mt-2 w-80 rounded-xl border border-[var(--j-border-strong)] bg-[var(--j-surface-elevated)] shadow-2xl z-50 overflow-hidden"
-                >
-                  <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-[var(--j-border)] bg-[var(--j-rail)]">
-                    <span className="text-xs font-medium text-[var(--j-ice)]">Notifications</span>
-                    <Link
-                      href="/monitor?tab=notifications"
-                      onClick={() => setNotifOpen(false)}
-                      className="text-[11px] text-[var(--j-cyan)] hover:underline"
-                    >
-                      View all
-                    </Link>
-                  </div>
-                  <div className="max-h-72 overflow-y-auto p-2 space-y-1.5">
-                    {notifications.length === 0 ? (
-                      <div className="py-6 text-center text-xs text-[var(--j-muted)]">
-                        All quiet. No notifications yet.
-                      </div>
-                    ) : (
-                      notifications.slice(0, 10).map((n) => (
-                        <div
-                          key={n.id}
-                          className="p-2.5 rounded-lg bg-[var(--j-surface)] border border-[var(--j-border)] text-xs"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-medium text-[var(--j-ice)] truncate">{n.title}</span>
-                            {n.timestamp && (
-                              <span className="font-mono text-[10px] text-[var(--j-muted)]">{n.timestamp}</span>
-                            )}
-                          </div>
-                          {n.content && <p className="text-[11px] text-[var(--j-slate)] mt-0.5 line-clamp-2">{n.content}</p>}
+                <>
+                  <div
+                    className="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs sm:hidden"
+                    onClick={() => setNotifOpen(false)}
+                    aria-hidden="true"
+                  />
+                  <div
+                    role="dialog"
+                    aria-label="Notification center"
+                    className="fixed inset-x-4 top-[calc(4.25rem+var(--sat))] sm:inset-x-auto sm:top-auto sm:absolute sm:right-0 sm:mt-2 sm:w-80 rounded-xl border border-[var(--j-border-strong)] bg-[var(--j-surface-elevated)] shadow-2xl z-50 overflow-hidden"
+                  >
+                    <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--j-border)] bg-[var(--j-rail)]">
+                      <span className="text-xs font-medium text-[var(--j-ice)]">Notifications</span>
+                      <Link
+                        href="/monitor?tab=notifications"
+                        onClick={() => setNotifOpen(false)}
+                        className="text-[11px] text-[var(--j-cyan)] hover:underline"
+                      >
+                        View all
+                      </Link>
+                    </div>
+                    <div className="max-h-[60dvh] sm:max-h-72 overflow-y-auto p-2.5 space-y-2">
+                      {notifications.length === 0 ? (
+                        <div className="py-6 text-center text-xs text-[var(--j-muted)]">
+                          All quiet. No notifications yet.
                         </div>
-                      ))
-                    )}
+                      ) : (
+                        notifications.slice(0, 10).map((n) => (
+                          <div
+                            key={n.id}
+                            className="p-3 rounded-lg bg-[var(--j-surface)] border border-[var(--j-border)] text-xs"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-medium text-[var(--j-ice)] truncate">{n.title}</span>
+                              {n.timestamp && (
+                                <span className="font-mono text-[10px] text-[var(--j-muted)] shrink-0">{n.timestamp}</span>
+                              )}
+                            </div>
+                            {n.content && <p className="text-[11px] text-[var(--j-slate)] mt-1 line-clamp-2">{n.content}</p>}
+                          </div>
+                        ))
+                      )}
+                    </div>
                   </div>
-                </div>
+                </>
               )}
             </div>
 
@@ -893,7 +964,8 @@ export function AppShell({
             <button
               type="button"
               onClick={() => void (emergencyStopped ? resetEmergencyStop() : triggerEmergencyStop())}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+              aria-label={emergencyStopped ? 'Reset Emergency Stop' : 'Global Emergency Stop'}
+              className={`flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
                 emergencyStopped
                   ? 'bg-[var(--j-danger)]/20 text-[var(--j-danger)] border-[var(--j-danger)]'
                   : 'bg-[var(--j-surface)] text-[var(--j-danger)] border-[var(--j-border)] hover:border-[var(--j-danger)]/60'
@@ -904,17 +976,17 @@ export function AppShell({
                   : 'Global Emergency Stop (Ctrl+Shift+E)'
               }
             >
-              {emergencyStopped ? <RotateCcw size={13} /> : <OctagonAlert size={13} />}
+              {emergencyStopped ? <RotateCcw size={14} /> : <OctagonAlert size={14} />}
               <span className="hidden lg:inline">{emergencyStopped ? 'Reset E-Stop' : 'E-Stop'}</span>
             </button>
 
-            {/* Right Inspector Toggle */}
+            {/* Right Inspector Toggle (desktop/tablet) */}
             <button
               type="button"
               onClick={toggleInspector}
               aria-label={inspectorOpen ? 'Hide context inspector' : 'Show context inspector'}
               title="Toggle Context Inspector (Ctrl+I)"
-              className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+              className={`hidden sm:inline-flex p-1.5 rounded-lg border transition-colors cursor-pointer ${
                 inspectorOpen
                   ? 'bg-[var(--j-interactive)] border-[var(--j-border-strong)] text-[var(--j-ice)]'
                   : 'bg-[var(--j-surface)] border-[var(--j-border)] text-[var(--j-slate)] hover:text-[var(--j-ice)]'
@@ -925,9 +997,9 @@ export function AppShell({
           </div>
         </header>
 
-        {/* Optional Workspace Sub-navigation Bar (prevents top-bar crowding) */}
+        {/* Optional Workspace Sub-navigation Bar (single-row scrollable tabs) */}
         {subbar && (
-          <div className="border-b border-[var(--j-border)] bg-[var(--j-rail)]/60 px-3 sm:px-5 py-2 flex items-center justify-between gap-3 overflow-x-auto hide-scrollbar shrink-0">
+          <div className="border-b border-[var(--j-border)] bg-[var(--j-rail)]/70 px-3.5 sm:px-5 py-2.5 sm:py-2 flex items-center gap-3 overflow-x-auto hide-scrollbar shrink-0">
             {subbar}
           </div>
         )}
@@ -937,7 +1009,22 @@ export function AppShell({
 
         {/* Main Workspace + Context-Aware Right Inspector */}
         <div className="flex-1 flex min-h-0 overflow-hidden relative">
-          <main id="main-workspace" tabIndex={-1} className="flex-1 overflow-y-auto p-4 sm:p-6 focus:outline-none">
+          <main
+            id="main-workspace"
+            tabIndex={-1}
+            className="flex-1 overflow-y-auto px-4 pt-5 pb-28 sm:p-6 md:pb-6 focus:outline-none"
+          >
+            {/* Mobile Page Context Header & Actions (scrolls cleanly with content, zero top-bar crowding) */}
+            {(subtitle || actions) && (
+              <div className="md:hidden mb-5 space-y-3">
+                {subtitle && (
+                  <p className="text-xs text-[var(--j-slate)] leading-relaxed">{subtitle}</p>
+                )}
+                {actions && (
+                  <div className="flex flex-wrap items-center gap-2">{actions}</div>
+                )}
+              </div>
+            )}
             <ErrorBoundary>{children}</ErrorBoundary>
           </main>
 
@@ -1094,6 +1181,53 @@ export function AppShell({
             </>
           )}
         </div>
+
+        {/* Mobile Bottom Navigation Dock — spacious thumb-zone navigation */}
+        <nav
+          aria-label="Mobile quick navigation"
+          className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-[var(--j-border)] bg-[var(--j-rail)]/95 backdrop-blur-lg"
+          style={{ paddingBottom: 'var(--sab)' }}
+        >
+          <div className="grid grid-cols-5 h-16 px-2">
+            {[
+              { id: 'home', label: 'Core', path: '/', icon: Home },
+              { id: 'chat', label: 'Chat', path: '/chat', icon: MessageSquare },
+              { id: 'voice', label: 'Voice', path: '/voice', icon: Mic },
+              { id: 'desktop', label: 'Desktop', path: '/desktop', icon: Monitor },
+            ].map((item) => {
+              const Icon = item.icon;
+              const active = location === item.path;
+              return (
+                <Link
+                  key={item.id}
+                  href={item.path}
+                  aria-current={active ? 'page' : undefined}
+                  className={`flex flex-col items-center justify-center gap-1 rounded-xl mx-0.5 my-1.5 transition-colors ${
+                    active
+                      ? 'text-[var(--j-cyan)] bg-[var(--j-cyan)]/10'
+                      : 'text-[var(--j-slate)] hover:text-[var(--j-ice)]'
+                  }`}
+                >
+                  <Icon size={18} aria-hidden="true" />
+                  <span className="text-[10.5px] font-medium leading-none">{item.label}</span>
+                </Link>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              aria-label="Open all workspaces"
+              className={`flex flex-col items-center justify-center gap-1 rounded-xl mx-0.5 my-1.5 transition-colors cursor-pointer ${
+                mobileOpen
+                  ? 'text-[var(--j-cyan)] bg-[var(--j-cyan)]/10'
+                  : 'text-[var(--j-slate)] hover:text-[var(--j-ice)]'
+              }`}
+            >
+              <Menu size={18} aria-hidden="true" />
+              <span className="text-[10.5px] font-medium leading-none">More</span>
+            </button>
+          </div>
+        </nav>
       </div>
 
       {/* Cmd/Ctrl+K Command Palette & Global Search */}

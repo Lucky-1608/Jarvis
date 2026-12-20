@@ -31,7 +31,7 @@ def main() -> None:
     )
     assert not any(name.startswith("jarvis/frontend/android/") for name in names)
     assert "jarvis/frontend/dist/index.html" in names
-    assert "jarvis/automation/desktop/native/bin/jarvis_desktop.dll" in names
+    assert "jarvis/automation/desktop/native/bin/jarvis_desktop.dll" not in names
     print("wheel record entries", len(names), flush=True)
     exe = Path(sys.executable).with_name("jarvis.exe" if os.name == "nt" else "jarvis")
     root = Path("build", "wheel-" + secrets.token_hex(5)).resolve()

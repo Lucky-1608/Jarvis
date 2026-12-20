@@ -474,7 +474,7 @@ export function DeveloperPage() {
                   value={testTarget}
                   onChange={(e) => setTestTarget(e.target.value)}
                   aria-label="Pytest target path"
-                  className="flex-1 min-w-[220px] px-3 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] font-mono text-xs text-[var(--j-ice)]"
+                  className="w-full sm:w-auto sm:flex-1 sm:min-w-[220px] px-3 py-2 sm:py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] font-mono text-xs text-[var(--j-ice)]"
                 />
                 <ActionButton variant="success" onClick={() => void handleRunTests()} disabled={busy || !testTarget.trim()}>
                   <Play size={12} /> {busy ? 'Running...' : 'Run Pytest'}

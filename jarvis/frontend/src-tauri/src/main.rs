@@ -1,11 +1,17 @@
 // Prevents additional console window on Windows in release
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod authority;
 mod consent;
 mod desktop_native;
+mod frame_guard;
+mod gate;
 mod screen;
+mod win32_native;
 
-use desktop_native::desktop_native_action;
+use desktop_native::{
+    desktop_native_action, desktop_relay_status, desktop_set_relay_enabled,
+};
 use serde_json::json;
 use std::process::Command;
 use tauri::{
@@ -17,6 +23,10 @@ use tauri_plugin_notification::NotificationExt;
 
 #[tauri::command]
 fn run_command(command: String, cwd: Option<String>) -> Result<serde_json::Value, String> {
+    let gate_res = gate::check_command_text(&command);
+    if !gate_res.allowed {
+        return Err(gate_res.reason);
+    }
     let folder = cwd.as_deref().filter(|v| !v.trim().is_empty()).unwrap_or("(app directory)");
     consent::confirm(
         "Run a shell command and return its output to the connected server",
@@ -248,6 +258,29 @@ fn get_app_version(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
+fn desktop_release_inputs() -> Result<serde_json::Value, String> {
+    let epoch = authority::global_authority().bump_generation();
+    #[cfg(target_os = "windows")]
+    let released = win32_native::imp::release_all_held_inputs();
+    #[cfg(not(target_os = "windows"))]
+    let released = authority::global_held_inputs().drain_lifo().len();
+    Ok(json!({
+        "status": "success",
+        "released_inputs": released,
+        "epoch": epoch.to_json(),
+    }))
+}
+
+#[tauri::command]
+fn desktop_sync_session(session_id: String) -> Result<serde_json::Value, String> {
+    let epoch = authority::global_authority().sync_session(&session_id);
+    Ok(json!({
+        "status": "success",
+        "epoch": epoch.to_json(),
+    }))
+}
+
+#[tauri::command]
 fn exit_app(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     app.exit(0);
     Ok(json!({ "status": "success" }))
@@ -261,6 +294,96 @@ fn open_release_page(app: tauri::AppHandle) -> Result<(), String> {
     app.shell()
         .open("https://github.com/Lucky-1608/Jarvis/releases/latest", None)
         .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn open_mic_settings() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("cmd")
+            .args(["/C", "start", "", "ms-settings:privacy-microphone"])
+            .spawn()
+            .map_err(|e| format!("Failed to open Windows microphone settings: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("System microphone settings shortcut is only supported on Windows.".into())
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn is_trusted_local_origin(uri: &str) -> bool {
+    let lower = uri.to_ascii_lowercase();
+    lower.starts_with("http://tauri.localhost")
+        || lower.starts_with("https://tauri.localhost")
+        || lower.starts_with("tauri://localhost")
+        || lower.starts_with("http://localhost:")
+        || lower.starts_with("http://127.0.0.1:")
+}
+
+#[cfg(target_os = "windows")]
+fn configure_webview_media_permissions(app: &tauri::App) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2PermissionRequestedEventArgs2, ICoreWebView2Profile4, ICoreWebView2_13,
+        COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+    };
+    use webview2_com::{take_pwstr, PermissionRequestedEventHandler};
+    use windows_core::{w, Interface, PWSTR};
+
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.with_webview(|platform_webview| unsafe {
+            let Ok(core) = platform_webview.controller().CoreWebView2() else {
+                return;
+            };
+
+            // Override any previously cached Deny state for the bundled local app origin.
+            if let Ok(core13) = core.cast::<ICoreWebView2_13>() {
+                if let Ok(profile) = core13.Profile() {
+                    if let Ok(profile4) = profile.cast::<ICoreWebView2Profile4>() {
+                        for origin in [w!("http://tauri.localhost"), w!("https://tauri.localhost")] {
+                            let _ = profile4.SetPermissionState(
+                                COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+                                origin,
+                                COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                                None,
+                            );
+                            let _ = profile4.SetPermissionState(
+                                COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+                                origin,
+                                COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                                None,
+                            );
+                        }
+                    }
+                }
+            }
+
+            let mut token = 0i64;
+            let handler = PermissionRequestedEventHandler::create(Box::new(|_sender, args| {
+                if let Some(args) = args {
+                    let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                    let _ = args.PermissionKind(&mut kind);
+                    if kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
+                        || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA
+                    {
+                        let mut uri_raw = PWSTR::null();
+                        let _ = args.Uri(&mut uri_raw);
+                        let uri = take_pwstr(uri_raw);
+                        if is_trusted_local_origin(&uri) {
+                            let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+                            if let Ok(args2) = args.cast::<ICoreWebView2PermissionRequestedEventArgs2>() {
+                                let _ = args2.SetHandled(true);
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }));
+            let _ = core.add_PermissionRequested(&handler, &mut token);
+        });
+    }
 }
 
 fn main() {
@@ -283,12 +406,27 @@ fn main() {
             get_app_version,
             exit_app,
             open_release_page,
-            desktop_native_action
+            open_mic_settings,
+            desktop_native_action,
+            desktop_relay_status,
+            desktop_set_relay_enabled,
+            desktop_release_inputs,
+            desktop_sync_session
         ])
         .setup(|app| {
+            #[cfg(target_os = "windows")]
+            configure_webview_media_permissions(app);
+
             // System Tray Menu Setup
             let open_item = MenuItem::with_id(app, "open", "Open Jarvis", true, None::<&str>)?;
             let hide_item = MenuItem::with_id(app, "hide", "Minimize to Tray", true, None::<&str>)?;
+            let relay_label = if desktop_native::is_relay_enabled() {
+                "Desktop Relay: ON (Click to Pause)"
+            } else {
+                "Desktop Relay: OFF (Click to Enable)"
+            };
+            let relay_item = MenuItem::with_id(app, "toggle_relay", relay_label, true, None::<&str>)?;
+            let relay_item_for_menu = relay_item.clone();
             let shortcut_item = MenuItem::with_id(app, "shortcut", "Shortcut: Ctrl+Shift+J", false, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit Jarvis", true, None::<&str>)?;
 
@@ -297,6 +435,7 @@ fn main() {
                 &[
                     &open_item,
                     &hide_item,
+                    &relay_item,
                     &shortcut_item,
                     &quit_item,
                 ],
@@ -312,7 +451,7 @@ fn main() {
                 .menu(&tray_menu)
                 .show_menu_on_left_click(false)
                 .tooltip("Jarvis Companion OS")
-                .on_menu_event(|app, event| match event.id.as_ref() {
+                .on_menu_event(move |app, event| match event.id.as_ref() {
                     "open" => {
                         if let Some(window) = app.get_webview_window("main") {
                             let _ = window.show();
@@ -323,6 +462,26 @@ fn main() {
                         if let Some(window) = app.get_webview_window("main") {
                             let _ = window.hide();
                         }
+                    }
+                    "toggle_relay" => {
+                        let next = !desktop_native::is_relay_enabled();
+                        let active = desktop_native::set_relay_enabled_from_tray(next);
+                        let label = if active {
+                            "Desktop Relay: ON (Click to Pause)"
+                        } else {
+                            "Desktop Relay: OFF (Click to Enable)"
+                        };
+                        let _ = relay_item_for_menu.set_text(label);
+                        let _ = app
+                            .notification()
+                            .builder()
+                            .title("Jarvis Desktop Relay")
+                            .body(if active {
+                                "Pure-Rust Win32 Desktop Relay enabled for this session."
+                            } else {
+                                "Desktop Relay paused and held inputs released."
+                            })
+                            .show();
                     }
                     "quit" => {
                         app.exit(0);

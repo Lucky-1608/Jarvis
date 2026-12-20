@@ -10,7 +10,7 @@ export function SurfaceCard({
 }) {
   return (
     <div
-      className={`rounded-xl bg-[var(--j-surface)] border border-[var(--j-border)] p-4 ${className}`}
+      className={`min-w-0 rounded-xl bg-[var(--j-surface)] border border-[var(--j-border)] p-4 sm:p-5 ${className}`}
     >
       {children}
     </div>
@@ -34,18 +34,22 @@ export function SurfacePanel({
 }) {
   return (
     <section
-      className={`rounded-xl border border-[var(--j-border)] bg-[var(--j-surface)] overflow-hidden ${className}`}
+      className={`min-w-0 rounded-xl border border-[var(--j-border)] bg-[var(--j-surface)] overflow-hidden ${className}`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--j-border)] bg-[var(--j-rail)]/60 px-4 py-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 border-b border-[var(--j-border)] bg-[var(--j-rail)]/60 px-4 py-3.5 sm:py-3">
         <div className="min-w-0">
-          <h3 className="text-[13px] font-medium text-[var(--j-ice)] truncate">{title}</h3>
+          <h3 className="text-[13.5px] sm:text-[13px] font-medium text-[var(--j-ice)] leading-snug sm:truncate">
+            {title}
+          </h3>
           {subtitle && (
-            <p className="mt-0.5 text-xs text-[var(--j-muted)] truncate">{subtitle}</p>
+            <p className="mt-1 sm:mt-0.5 text-xs text-[var(--j-muted)] leading-relaxed sm:truncate">
+              {subtitle}
+            </p>
           )}
         </div>
-        {action && <div className="shrink-0">{action}</div>}
+        {action && <div className="shrink-0 flex flex-wrap items-center gap-2">{action}</div>}
       </div>
-      <div className={noPadding ? '' : 'p-4'}>{children}</div>
+      <div className={noPadding ? '' : 'p-4 sm:p-5'}>{children}</div>
     </section>
   );
 }
@@ -104,7 +108,7 @@ export function TabBar({
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[var(--j-rail)] border border-[var(--j-border)]"
+      className="flex flex-nowrap sm:inline-flex sm:flex-wrap items-center gap-1.5 sm:gap-1 p-1 rounded-xl sm:rounded-lg bg-[var(--j-rail)] border border-[var(--j-border)] overflow-x-auto hide-scrollbar max-w-full"
     >
       {tabs.map((tab) => {
         const isActive = tab.id === active;
@@ -115,7 +119,7 @@ export function TabBar({
             role="tab"
             aria-selected={isActive}
             onClick={() => onChange(tab.id)}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${
+            className={`shrink-0 whitespace-nowrap px-3.5 py-2 sm:px-3 sm:py-1.5 rounded-lg sm:rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${
               isActive
                 ? 'bg-[var(--j-interactive)] text-[var(--j-ice)] border border-[var(--j-border-strong)] shadow-xs'
                 : 'text-[var(--j-slate)] hover:text-[var(--j-ice)] border border-transparent'
@@ -160,15 +164,15 @@ export function MetricTile({
             : 'text-[var(--j-ice)]';
 
   return (
-    <div className="rounded-xl border border-[var(--j-border)] bg-[var(--j-surface)] px-4 py-3.5 transition-colors hover:border-[var(--j-border-strong)]">
+    <div className="min-w-0 rounded-xl border border-[var(--j-border)] bg-[var(--j-surface)] px-4 py-4 sm:py-3.5 transition-colors hover:border-[var(--j-border-strong)]">
       <div className="flex items-center justify-between gap-2 text-xs text-[var(--j-slate)]">
         <span className="truncate">{label}</span>
         {icon && <span className="shrink-0 text-[var(--j-muted)]">{icon}</span>}
       </div>
-      <div className={`mt-1.5 text-xl font-brand font-semibold tabular-nums truncate ${valueTone}`}>
+      <div className={`mt-2 sm:mt-1.5 text-lg sm:text-xl font-brand font-semibold tabular-nums truncate ${valueTone}`}>
         {value}
       </div>
-      {meta && <div className="mt-1 text-[11px] text-[var(--j-muted)] truncate">{meta}</div>}
+      {meta && <div className="mt-1.5 sm:mt-1 text-[11px] text-[var(--j-muted)] truncate">{meta}</div>}
     </div>
   );
 }
@@ -201,9 +205,9 @@ export function ActionButton({
     success: 'bg-[var(--j-success)]/12 text-[var(--j-success)] border border-[var(--j-success)]/40 hover:bg-[var(--j-success)]/20',
   };
   const sizes: Record<string, string> = {
-    xs: 'px-2 py-1 text-[11px] rounded-md',
-    sm: 'px-3 py-1.5 text-xs rounded-lg',
-    md: 'px-4 py-2 text-xs rounded-lg',
+    xs: 'px-2.5 py-1.5 sm:px-2 sm:py-1 text-[11px] rounded-lg sm:rounded-md',
+    sm: 'px-3.5 py-2 sm:px-3 sm:py-1.5 text-xs rounded-lg',
+    md: 'px-4 py-2.5 sm:py-2 text-xs rounded-lg',
   };
   return (
     <button
@@ -211,7 +215,7 @@ export function ActionButton({
       onClick={onClick}
       disabled={disabled}
       title={title}
-      className={`inline-flex items-center justify-center gap-1.5 font-medium transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${variants[variant]} ${sizes[size]} ${className}`}
+      className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap font-medium transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${variants[variant]} ${sizes[size]} ${className}`}
     >
       {children}
     </button>
@@ -345,6 +349,19 @@ export function VirtualList<T>({
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
+  const [compactStack, setCompactStack] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+  const [mobileLimit, setMobileLimit] = useState(40);
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const onChange = (e: MediaQueryListEvent) => setCompactStack(e.matches);
+    setCompactStack(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   const { startIdx, endIdx, totalHeight } = useMemo(() => {
     const total = items.length * itemHeight;
@@ -356,6 +373,33 @@ export function VirtualList<T>({
 
   if (items.length === 0) {
     return <>{empty || null}</>;
+  }
+
+  // On mobile viewports, avoid fixed-pixel row height math so multi-line rows
+  // flow naturally with breathing room and never overlap or clip.
+  if (compactStack) {
+    const shown = items.slice(0, mobileLimit);
+    return (
+      <div
+        style={{ maxHeight: Math.max(height, 360), overflowY: 'auto' }}
+        className={`space-y-3 pr-0.5 ${className}`}
+      >
+        {shown.map((item, idx) => (
+          <div key={idx} className="min-w-0">
+            {renderItem(item, idx)}
+          </div>
+        ))}
+        {items.length > mobileLimit && (
+          <button
+            type="button"
+            onClick={() => setMobileLimit((n) => n + 40)}
+            className="w-full py-2.5 rounded-xl border border-[var(--j-border)] bg-[var(--j-rail)] text-xs font-medium text-[var(--j-cyan)] hover:border-[var(--j-cyan)]/40 cursor-pointer"
+          >
+            Show more ({items.length - mobileLimit} remaining)
+          </button>
+        )}
+      </div>
+    );
   }
 
   return (

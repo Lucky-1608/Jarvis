@@ -27,6 +27,14 @@ import structlog
 
 from jarvis.automation.browser.tools import get_browser_tools
 from jarvis.automation.desktop.tools import get_desktop_tools
+from jarvis.brain.fast_path import (
+    _DRAFTS,
+    PendingVoiceAction,
+    _approved,
+    _instant,
+    _prefetch,
+    voice_confirmation_slot,
+)
 from jarvis.config.settings import get_settings
 from jarvis.events.bus import Event, EventTypes, get_event_bus
 from jarvis.executor.executor import Executor
@@ -150,6 +158,10 @@ class JarvisBrain:
 
         # 2. Memory
         self._memory = MemoryManager()
+        from jarvis.memory.service import MemoryService
+
+        self._memory_service = MemoryService(self._memory, event_bus=self._bus)
+        await self._memory_service.start()
 
         # 2b. Knowledge Graph (Graphify)
         self._graph_registry = None
@@ -189,6 +201,9 @@ class JarvisBrain:
         from jarvis.tools.builtin.utility_tools import get_utility_tools
 
         self._tools.register_many(get_utility_tools())
+        from jarvis.server.routes.presence import SentinelModeTool
+
+        self._tools.register(SentinelModeTool())
         from jarvis.tools.builtin.workflow_tools import (
             AnalyzeCSVTool,
             CustomerOrdersTool,
@@ -223,6 +238,13 @@ class JarvisBrain:
         self._executor = Executor(self._tools, self._verifier)
         self._orchestrator = UnifiedOrchestrator(self._router, self._tools, self._executor)
 
+        # 5b. Execution Trace Collector
+        from jarvis.analytics.traces import TraceCollector, TraceStore
+
+        self._trace_store = TraceStore(self._settings.data_dir / "traces.db")
+        self._trace_collector = TraceCollector(store=self._trace_store, bus=self._bus)
+        self._trace_collector.start()
+
         self._initialized = True
         elapsed = (time.perf_counter() - start) * 1000
 
@@ -247,6 +269,10 @@ class JarvisBrain:
     async def shutdown(self) -> None:
         """Graceful shutdown."""
         logger.info("brain.shutting_down")
+        if getattr(self, "_memory_service", None) is not None:
+            await self._memory_service.stop()
+        if getattr(self, "_trace_collector", None) is not None:
+            self._trace_collector.stop()
         await self._bus.publish(
             Event(
                 type=EventTypes.SYSTEM_SHUTDOWN,
@@ -269,6 +295,8 @@ class JarvisBrain:
 
         from jarvis.tools.base import Tool
 
+        if self._tools is None:
+            return
         learned_dir = Path(__file__).parent.parent / "tools" / "learned"
         if not learned_dir.exists():
             return
@@ -443,7 +471,43 @@ class JarvisBrain:
             await runtime.event(request, "workflow.completed", "completed", status="completed")
             return JarvisResponse(content=reply, provider="deterministic")
 
+        conv_key = f"{principal.organization_id}:{principal.user_id}:{channel}"
+        confirmed_reply = await voice_confirmation_slot.handle_reply(
+            conv_key, goal, principal=principal
+        )
+        if confirmed_reply is not None:
+            self._memory.add_to_conversation("user", goal[:2500], scope=conv_key)
+            self._memory.add_to_conversation("assistant", confirmed_reply, scope=conv_key)
+            return JarvisResponse(
+                content=confirmed_reply,
+                provider="voice_confirm",
+                model="deterministic",
+                latency_ms=(time.perf_counter() - start) * 1000,
+            )
+
+        if not isinstance(rich_input, list):
+            quick = _instant(goal, principal=principal)
+            if quick is not None:
+                self._memory.add_to_conversation("user", goal[:2500], scope=conv_key)
+                self._memory.add_to_conversation("assistant", quick, scope=conv_key)
+                return JarvisResponse(
+                    content=quick,
+                    provider="instant",
+                    model="zero-llm",
+                    latency_ms=(time.perf_counter() - start) * 1000,
+                )
+
         snapshot = await self._context.snapshot(goal, rich_input, principal)
+        if not isinstance(rich_input, list):
+            live_ctx = await _prefetch(goal, principal=principal)
+            if live_ctx:
+                snapshot.messages.insert(
+                    1 if snapshot.messages and snapshot.messages[0].role == "system" else 0,
+                    Message(
+                        role="system",
+                        content="Pre-fetched live context for the user's request:\n" + live_ctx,
+                    ),
+                )
         selector = ToolSelector(self.router, self.tools)
         selected_tools = await selector.select_tools(goal)
         intent = self._classify_intent(goal, rich_input, selected_tools)
@@ -515,7 +579,7 @@ class JarvisBrain:
                 fingerprints: set[str] = set()
                 for call in calls[:MAX_PLAN_STEPS]:
                     name = call.get("name")
-                    if self.tools.get(name) is None:
+                    if not isinstance(name, str) or self.tools.get(name) is None:
                         continue
                     raw = call.get("arguments", {})
                     try:
@@ -555,6 +619,19 @@ class JarvisBrain:
                 )
         self._memory.add_to_conversation("user", goal[:2500], scope=snapshot.scope)
         self._memory.add_to_conversation("assistant", result.content, scope=snapshot.scope)
+        await self._bus.publish(
+            Event(
+                type=EventTypes.CHAT_EXCHANGE_COMPLETED,
+                user_id=principal.user_id,
+                organization_id=principal.organization_id,
+                source="brain",
+                data={
+                    "user_text": goal[:2500],
+                    "assistant_text": result.content[:2500],
+                    "channel": channel,
+                },
+            )
+        )
         result.latency_ms = (time.perf_counter() - start) * 1000
         result.memories_used = sum(ref.startswith("memory:") for ref in snapshot.references)
         result.intent = {
@@ -695,7 +772,9 @@ class JarvisBrain:
                 message = f"Workflow {finished.plan_id} has a saved checkpoint and can be resumed."
             saved = {"content": message, "provider": "deterministic"}
         return JarvisResponse(
-            **saved,
+            content=str(saved.get("content", "")),
+            provider=str(saved.get("provider", "")),
+            model=str(saved.get("model", "")),
             plan=finished.to_dict(),
             tool_results=[step for step in finished.to_dict()["steps"] if step["tool"]],
         )
@@ -717,14 +796,16 @@ class JarvisBrain:
                 )
             return self._execution_summary(plan)
 
+        from jarvis.security.redactor import redact
+
         evidence = [
             {
                 "task": s.description,
                 "tool": s.tool_name,
                 "status": s.status.value,
                 "verification": s.verification_status,
-                "result": str(s.result)[:2800],
-                "error": s.error,
+                "result": redact(str(s.result))[:2800],
+                "error": redact(s.error) if s.error else s.error,
             }
             for s in plan.steps
         ]
@@ -836,6 +917,29 @@ class JarvisBrain:
 
         rich_input, goal = await asyncio.to_thread(self._preprocess_multimodal_input, user_input)
         goal = goal[:50000]
+        if not target and not isinstance(rich_input, list):
+            conv_key = f"{principal.organization_id}:{principal.user_id}:{channel}"
+            confirmed_reply = await voice_confirmation_slot.handle_reply(
+                conv_key, goal, principal=principal
+            )
+            if confirmed_reply is not None:
+                yield StreamChunk(
+                    content=confirmed_reply,
+                    done=True,
+                    provider="voice_confirm",
+                    model="deterministic",
+                )
+                return
+            quick = _instant(goal, principal=principal)
+            if quick is not None:
+                yield StreamChunk(
+                    content=quick,
+                    done=True,
+                    provider="instant",
+                    model="zero-llm",
+                )
+                return
+
         snapshot = await self._context.snapshot(goal, rich_input, principal)
         if target and isinstance(rich_input, list):
             raise ValueError("Use automatic routing for image attachments")
@@ -884,6 +988,19 @@ class JarvisBrain:
                 )
                 self._memory.add_to_conversation("user", goal[:2500], scope=snapshot.scope)
                 self._memory.add_to_conversation("assistant", final_text, scope=snapshot.scope)
+                await self._bus.publish(
+                    Event(
+                        type=EventTypes.CHAT_EXCHANGE_COMPLETED,
+                        user_id=principal.user_id,
+                        organization_id=principal.organization_id,
+                        source="brain",
+                        data={
+                            "user_text": goal[:2500],
+                            "assistant_text": final_text[:2500],
+                            "channel": channel,
+                        },
+                    )
+                )
                 yield StreamChunk(content="", done=True, provider=last_provider, model=last_model)
                 return
             except Exception as exc:
@@ -908,14 +1025,20 @@ class JarvisBrain:
 
     @property
     def memory(self) -> MemoryManager:
+        if self._memory is None:
+            raise RuntimeError("JarvisBrain.memory accessed before initialize()")
         return self._memory
 
     @property
     def tools(self) -> ToolRegistry:
+        if self._tools is None:
+            raise RuntimeError("JarvisBrain.tools accessed before initialize()")
         return self._tools
 
     @property
     def router(self) -> AIRouter:
+        if self._router is None:
+            raise RuntimeError("JarvisBrain.router accessed before initialize()")
         return self._router
 
     async def get_health(self) -> dict[str, Any]:
@@ -943,3 +1066,17 @@ class JarvisBrain:
             },
             "router_metrics": self._router.get_metrics() if self._router else {},
         }
+
+
+__all__ = [
+    "COMPOSE_WORKFLOW",
+    "IntentClassification",
+    "JarvisBrain",
+    "JarvisResponse",
+    "PendingVoiceAction",
+    "_DRAFTS",
+    "_approved",
+    "_instant",
+    "_prefetch",
+    "voice_confirmation_slot",
+]

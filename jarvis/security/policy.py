@@ -27,6 +27,7 @@ from jarvis.config.settings import get_settings
 from jarvis.security.approvals import approval_service
 from jarvis.security.audit import record_audit_event
 from jarvis.security.prompt_guard import scan_for_prompt_injection
+from jarvis.security.taint import TaintSet, check_taint, detect_args_taint
 from jarvis.server.auth import AuthPrincipal
 from jarvis.tools.base import RiskLevel, Tool, ToolCategory
 
@@ -350,6 +351,7 @@ class PolicyEngine:
         untrusted_context: bool = False,
         correlation_id: str | None = None,
         create_approval_if_needed: bool = True,
+        taint: TaintSet | None = None,
     ) -> PolicyDecision:
         """Deterministically allow, pause for durable approval, or deny a tool call."""
         actor_id = principal.user_id if principal else None
@@ -473,6 +475,27 @@ class PolicyEngine:
         if actor_role in ("viewer", "demo") and "*" not in scopes and risk != RiskLevel.LOW:
             return PolicyDecision(
                 "deny", risk, "This credential cannot authorize protected operations"
+            )
+
+        # 3b. Information-flow taint sink policy (block PII/SECRET exfiltration)
+        effective_taint = (taint or TaintSet()).union(detect_args_taint(validated_args))
+        taint_violation = check_taint(tool.name, effective_taint)
+        if taint_violation is not None:
+            await record_audit_event(
+                "policy.taint_violation_denied",
+                user_id=actor_id,
+                organization_id=org_id,
+                actor_role=actor_role,
+                resource_type="tool",
+                resource_id=tool.name,
+                correlation_id=correlation_id,
+                outcome="denied",
+                details={"reason": taint_violation, "taint": effective_taint.to_list()},
+            )
+            return PolicyDecision(
+                decision="deny",
+                risk_level=RiskLevel.PROHIBITED,
+                reason=taint_violation,
             )
 
         # 4. Prompt-injection escalation guard on untrusted contexts or suspicious args

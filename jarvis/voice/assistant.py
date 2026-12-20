@@ -14,6 +14,9 @@ that manages the entire conversational voice loop.
 from __future__ import annotations
 
 import asyncio
+import re
+import time
+from collections import deque
 from enum import Enum, StrEnum
 from typing import Any
 
@@ -21,8 +24,98 @@ import structlog
 
 from jarvis.events.bus import Event, get_event_bus
 from jarvis.server.auth import AuthPrincipal
+from jarvis.voice import voice_id
 
 logger = structlog.get_logger(__name__)
+
+# ---------------------------------------------------------------------------
+# TTS echo suppression & STT mishearing cleanup (OpenUltron parity)
+# ---------------------------------------------------------------------------
+_SAID: deque[tuple[float, str]] = deque(maxlen=40)
+
+_HEARD_FIXES: list[tuple[re.Pattern[str], str]] = [
+    (
+        re.compile(r"\b(bug|buck|bag|bugs)\s+(boundary|boundaries|boundry|bunty)\b", re.I),
+        "bug bounty",
+    ),
+    (re.compile(r"\babove\s+boundary\s+(?=program|report|hunt)", re.I), "bug bounty "),
+    (
+        re.compile(r"\b(?:sentinal|centinel|centennial|sentinel's)\b(?=\s+mode)", re.I),
+        "sentinel",
+    ),
+    (
+        re.compile(r"\b(?:jarvas|jarviss|jarves|javis|garvis)\b", re.I),
+        "Jarvis",
+    ),
+    (
+        re.compile(r"\b(?:pie\s+test|pi\s+test)\b", re.I),
+        "pytest",
+    ),
+]
+
+_LEARN_VOICE_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:learn|train on|record|set up|remember)"
+    r"\s+my\s+voice(?:\s+please)?[.!]?\s*$",
+    re.I,
+)
+_FORGET_VOICE_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:forget|delete|reset)\s+my\s+voice(?:\s+please)?[.!]?\s*$",
+    re.I,
+)
+
+
+def remember_said(text: str) -> None:
+    """Record a recently spoken Jarvis utterance for echo suppression."""
+    if text and text.strip():
+        _SAID.append((time.time(), text.strip()))
+
+
+def clear_said_history() -> None:
+    """Clear recorded TTS utterances (used in tests and session resets)."""
+    _SAID.clear()
+
+
+def is_own_echo(heard: str, *, window_s: float = 20.0) -> bool:
+    """Return True if *heard* is largely Jarvis's own recent TTS output echoed back.
+
+    Requires at least 4 heard words with >= 70% covered by 3+ consecutive word
+    runs matching utterances spoken within the last ``window_s`` seconds
+    (using 4-character prefix matching to tolerate minor STT drift).
+    """
+    h = re.findall(r"[a-z0-9']+", (heard or "").lower())
+    if len(h) < 4:
+        return False
+    now = time.time()
+    recent = " ".join(t for at, t in _SAID if now - at < window_s).lower()
+    p = re.findall(r"[a-z0-9']+", recent)
+    if len(p) < 3:
+        return False
+
+    def _same(a: str, b: str) -> bool:
+        return a == b or (len(a) >= 4 and b.startswith(a[:4]))
+
+    matched = [False] * len(h)
+    for i in range(len(h)):
+        for j in range(len(p)):
+            k = 0
+            while i + k < len(h) and j + k < len(p) and _same(h[i + k], p[j + k]):
+                k += 1
+            if k >= 3:
+                matched[i : i + k] = [True] * k
+    return sum(matched) >= 0.7 * len(h)
+
+
+def _fix_heard(text: str) -> str:
+    """Apply deterministic regex corrections for common STT mishearings."""
+    if not text:
+        return text
+    cleaned = text
+    for pattern, replacement in _HEARD_FIXES:
+        cleaned = pattern.sub(replacement, cleaned)
+    return cleaned
+
+
+fix_heard = _fix_heard
 
 
 class VoiceState(StrEnum):
@@ -138,11 +231,11 @@ class VoiceAssistant:
         self._principal: AuthPrincipal | None = None
 
         # Lazy-loaded components
-        self._brain = None
-        self._stt = None
-        self._tts = None
-        self._recorder = None
-        self._wake_word = None
+        self._brain: Any = None
+        self._stt: Any = None
+        self._tts: Any = None
+        self._recorder: Any = None
+        self._wake_word: Any = None
 
     async def _set_state(self, target: VoiceState, *, error: str | None = None) -> None:
         self.state_machine.transition(target, error=error)
@@ -212,11 +305,76 @@ class VoiceAssistant:
                 await self._set_state(VoiceState.IDLE)
                 return {"text": "", "response": "", "error": "No speech detected"}
 
+            # Speaker biometrics gate: ignore non-owner speech (TV, YouTube, other people)
+            # when an owner voiceprint is enrolled; short confirmation clips (< 0.8s) pass.
+            if voice_id.active():
+                clip = voice_id.pcm16_to_float32(audio)
+                if not voice_id.is_owner(clip):
+                    logger.info("voice_assistant.ignored_non_owner")
+                    await self._set_state(VoiceState.IDLE)
+                    return {
+                        "text": "",
+                        "response": "",
+                        "ignored": True,
+                        "reason": "speaker_not_owner",
+                        "voice_state": self.state_machine.state.value,
+                    }
+
             await self._set_state(VoiceState.TRANSCRIBING)
             text = await self._stt.transcribe_bytes(audio)
             if not text or not text.strip():
                 await self._set_state(VoiceState.IDLE)
                 return {"text": "", "response": "", "error": "Could not understand audio"}
+
+            text = _fix_heard(text.strip())
+            if is_own_echo(text):
+                logger.info("voice_assistant.ignored_own_echo", character_count=len(text))
+                await self._set_state(VoiceState.IDLE)
+                return {
+                    "text": "",
+                    "response": "",
+                    "ignored": True,
+                    "reason": "own_echo",
+                    "voice_state": self.state_machine.state.value,
+                }
+
+            if _FORGET_VOICE_RE.match(text):
+                had = voice_id.forget()
+                reply = (
+                    "Done. I've forgotten your voiceprint and will answer any voice again."
+                    if had
+                    else "I haven't learned your voice yet, so there's nothing to forget."
+                )
+                await self._set_state(VoiceState.SPEAKING)
+                remember_said(reply)
+                await self._tts.speak(reply)
+                await self._set_state(VoiceState.IDLE)
+                return {
+                    "text": text,
+                    "response": reply,
+                    "provider": "local",
+                    "model": "voice_id",
+                    "latency_ms": 0.0,
+                    "voice_state": self.state_machine.state.value,
+                }
+
+            if _LEARN_VOICE_RE.match(text):
+                reply = (
+                    "Voice enrollment is ready. Use the Voice ID setup in Jarvis or run "
+                    "`jarvis voice-id enroll` to read the three enrollment phrases."
+                )
+                await self._set_state(VoiceState.SPEAKING)
+                remember_said(reply)
+                await self._tts.speak(reply)
+                await self._set_state(VoiceState.IDLE)
+                return {
+                    "text": text,
+                    "response": reply,
+                    "provider": "local",
+                    "model": "voice_id",
+                    "latency_ms": 0.0,
+                    "voice_state": self.state_machine.state.value,
+                }
 
             logger.info("voice_assistant.transcription_completed", character_count=len(text))
 
@@ -226,6 +384,7 @@ class VoiceAssistant:
                 await self._set_state(VoiceState.EXECUTING)
 
             await self._set_state(VoiceState.SPEAKING)
+            remember_said(result.content)
             await self._tts.speak(result.content)
             await self._set_state(VoiceState.IDLE)
             return {
@@ -289,10 +448,14 @@ class VoiceAssistant:
 
         from jarvis.voice.wake_word import WakeWordDetector
 
-        command = WakeWordDetector.command_after_wake(text)
+        command = _fix_heard(WakeWordDetector.command_after_wake(text))
         if command:
+            if is_own_echo(command):
+                logger.info("voice_assistant.wake_command_ignored_echo")
+                return
             logger.info("voice_assistant.direct_command_received", character_count=len(command))
             result = await self._brain.process(command, channel="voice")
+            remember_said(result.content)
             await self._tts.speak(result.content)
             return
 

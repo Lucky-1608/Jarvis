@@ -82,6 +82,11 @@
   --border-glow: var(--j-cyan-ring);
   --glow-cyan: 0 0 28px rgba(56, 210, 244, 0.18);
   --glow-blob: 0 0 84px rgba(122, 184, 245, 0.16);
+  /* Mobile safe-area inset variables */
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
 }
 
 @layer base {
@@ -96,6 +101,7 @@
     overflow-x: hidden;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
     text-rendering: optimizeLegibility;
   }
 

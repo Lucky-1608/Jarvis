@@ -53,6 +53,7 @@ from jarvis.providers.structured import (
     json_schema_response_format,
     validate_structured,
 )
+from jarvis.router.role_catalog import BudgetGuard, ModelRole, RoleCatalog, RoleEndpoint
 
 logger = structlog.get_logger(__name__)
 
@@ -258,6 +259,8 @@ class AIRouter:
         self._daily_tokens: int = 0
         self._daily_cost_usd: float = 0.0
         self._daily_cost_ceiling_usd: float = float(settings.server.cost_ceiling_usd_daily or 0.0)
+        self._role_catalog = RoleCatalog()
+        self._budget_guard = BudgetGuard()
 
         names_to_load = set([self._primary_name] + self._fallback_names)
         if settings.ollama_local.enabled:
@@ -437,14 +440,21 @@ class AIRouter:
         self._daily_cost_usd = round(self._daily_cost_usd + est_cost, 6)
         return est_cost
 
-    def get_budget_status(self) -> dict[str, Any]:
+    def get_budget_status(
+        self,
+        *,
+        session_id: str | None = None,
+        user_id: int | str | None = None,
+    ) -> dict[str, Any]:
         self._roll_budget_day()
+        guard = self._budget_guard.snapshot(session_id=session_id, user_id=user_id)
         return {
             "date": self._budget_day,
             "daily_tokens": self._daily_tokens,
             "daily_cost_usd": self._daily_cost_usd,
             "daily_cost_ceiling_usd": self._daily_cost_ceiling_usd,
-            "budget_enforced": self._daily_cost_ceiling_usd > 0.0,
+            "budget_enforced": self._daily_cost_ceiling_usd > 0.0
+            or guard["max_session_micro_usd"] > 0,
             "prices_configured": sorted(self._prices),
             "cost_basis": (
                 "operator_configured_per_1k_tokens" if self._prices else "not_configured"
@@ -452,6 +462,7 @@ class AIRouter:
             "provider_rpm_limits": {
                 name: limiter.max_rpm for name, limiter in self._rate_limiters.items()
             },
+            **guard,
         }
 
     async def _persist_usage(
@@ -974,6 +985,91 @@ class AIRouter:
             "pricing_configured": sorted(self._prices),
             "providers": matrix,
         }
+
+    def get_role_catalog(self) -> dict[str, dict[str, Any]]:
+        """Return the 5-role routing catalog (speech, brain, decide, motor, verify)."""
+        return self._role_catalog.snapshot()
+
+    def set_role_endpoint(self, endpoint: RoleEndpoint) -> None:
+        """Override routing/pricing for a specific model role at runtime."""
+        self._role_catalog.set_role(endpoint)
+
+    async def chat_for_role(
+        self,
+        role: ModelRole | str,
+        messages: list[Message],
+        *,
+        session_id: str | None = None,
+        user_id: int | None = None,
+        **kwargs: Any,
+    ) -> ChatResponse:
+        """Route a chat completion through the 5-role catalog with micro-USD BudgetGuard."""
+        ep = self._role_catalog.resolve(role)
+        self._budget_guard.check_budget(session_id=session_id, user_id=user_id)
+
+        target_provider = kwargs.pop("provider", None)
+        if target_provider is None and ep.provider and ep.provider in self._providers:
+            target_provider = ep.provider
+        target_model = kwargs.pop("model", None) or (
+            ep.model if target_provider and ep.provider == target_provider else None
+        )
+        kwargs.setdefault("capability", ep.capability)
+        kwargs.setdefault("temperature", ep.temperature)
+        kwargs.setdefault("max_tokens", ep.max_tokens)
+
+        response = await self.chat(
+            messages,
+            provider=target_provider,
+            model=target_model,
+            user_id=user_id,
+            **kwargs,
+        )
+        usage = response.usage or {}
+        prompt_t = int(usage.get("prompt_tokens") or 0)
+        comp_t = int(usage.get("completion_tokens") or 0)
+        micro_cost = ep.estimate_micro_usd(prompt_t, comp_t)
+        self._budget_guard.record_spend(micro_cost, session_id=session_id, user_id=user_id)
+        return response
+
+    async def chat_stream_for_role(
+        self,
+        role: ModelRole | str,
+        messages: list[Message],
+        *,
+        session_id: str | None = None,
+        user_id: int | None = None,
+        **kwargs: Any,
+    ) -> AsyncIterator[StreamChunk]:
+        """Stream a completion through the 5-role catalog with micro-USD BudgetGuard."""
+        ep = self._role_catalog.resolve(role)
+        self._budget_guard.check_budget(session_id=session_id, user_id=user_id)
+
+        target_provider = kwargs.pop("provider", None)
+        if target_provider is None and ep.provider and ep.provider in self._providers:
+            target_provider = ep.provider
+        target_model = kwargs.pop("model", None) or (
+            ep.model if target_provider and ep.provider == target_provider else None
+        )
+        kwargs.setdefault("capability", ep.capability)
+        kwargs.setdefault("temperature", ep.temperature)
+        kwargs.setdefault("max_tokens", ep.max_tokens)
+
+        final_usage: dict[str, int] = {}
+        async for chunk in self.chat_stream(
+            messages,
+            provider=target_provider,
+            model=target_model,
+            user_id=user_id,
+            **kwargs,
+        ):
+            if chunk.usage:
+                final_usage.update(chunk.usage)
+            yield chunk
+        prompt_t = int(final_usage.get("prompt_tokens") or 0)
+        comp_t = int(final_usage.get("completion_tokens") or 0)
+        if prompt_t or comp_t:
+            micro_cost = ep.estimate_micro_usd(prompt_t, comp_t)
+            self._budget_guard.record_spend(micro_cost, session_id=session_id, user_id=user_id)
 
     def get_metrics(self) -> dict[str, dict[str, Any]]:
         out: dict[str, dict[str, Any]] = {}

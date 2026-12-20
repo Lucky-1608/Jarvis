@@ -17,7 +17,7 @@ owner_client = authenticated_client
 
 
 class _FakePCWebSocket:
-    """In-memory WebSocket simulating a Windows Tauri Desktop Companion with jarvis_desktop.dll."""
+    """In-memory WebSocket simulating a pure-Rust Windows Tauri Desktop Companion."""
 
     def __init__(self, handler: Any) -> None:
         self._handler = handler

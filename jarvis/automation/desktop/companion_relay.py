@@ -1,10 +1,9 @@
 """
 Jarvis OS — Remote PC Companion Desktop Relay.
 
-When the backend runs on a non-Windows host (e.g. Linux on Azure) where local
-`jarvis_desktop.dll` is unavailable, relays verified, policy-approved desktop
-commands over the authenticated `/api/ws/companion` WebSocket to a connected
-Windows Tauri Desktop Companion (`device="pc"`).
+Relays verified, policy-approved desktop commands with monotonic ``ExecutionEpoch``
+fencing over the authenticated ``/api/ws/companion`` WebSocket to the pure-Rust
+Windows Tauri Desktop Companion (``device="pc"``).
 """
 
 from __future__ import annotations
@@ -57,6 +56,8 @@ async def relay_desktop_command(
     )
     if not isinstance(reply, dict):
         raise RuntimeError("Invalid response from desktop companion")
+    if reply.get("stale_action"):
+        raise RuntimeError(str(reply.get("error") or f"Stale action dropped for {action}"))
     if reply.get("status") == "error" or reply.get("state") == "error":
         raise RuntimeError(str(reply.get("error") or f"Desktop companion failed {action}"))
     return reply

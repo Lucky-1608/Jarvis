@@ -466,3 +466,106 @@ async def tts_stream(ws: WebSocket):
             await ws.send_json({"error": str(exc)})
         except Exception:
             pass
+
+
+# ---------------------------------------------------------------------------
+# Speaker Biometrics (Voice ID) Endpoints
+# ---------------------------------------------------------------------------
+@router.get("/voice/id")
+async def get_voice_id_status(
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    """Return owner Voice ID enrollment status, threshold, and read-aloud lines."""
+    await workspace_owner(principal)
+    from jarvis.voice.voice_id import voice_id_manager
+
+    return voice_id_manager.status()
+
+
+@router.post("/voice/id/enroll")
+async def enroll_voice_id(
+    files: list[UploadFile] = File(...),
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    """Enroll the owner's voiceprint from 3+ audio recordings (>= 1.5s each)."""
+    from fastapi import HTTPException
+
+    from jarvis.server.limits import read_upload_limited
+    from jarvis.voice.voice_id import SR, pcm16_to_float32, voice_id_manager
+
+    await workspace_owner(principal)
+    if len(files) < 3 or len(files) > 5:
+        raise HTTPException(
+            status_code=422,
+            detail="Provide between 3 and 5 audio recordings (16-bit PCM WAV or raw PCM)",
+        )
+
+    clips = []
+    for upload in files:
+        raw = await read_upload_limited(upload, maximum=5_000_000)
+        try:
+            clip = await asyncio.to_thread(pcm16_to_float32, raw)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if len(clip) < int(SR * 1.5):
+            raise HTTPException(
+                status_code=422,
+                detail="Each enrollment recording must be at least 1.5 seconds long",
+            )
+        clips.append(clip)
+
+    if not await asyncio.to_thread(voice_id_manager.ensure_model):
+        raise HTTPException(status_code=503, detail="Voice ID ONNX model unavailable")
+
+    await asyncio.to_thread(voice_id_manager.enroll, clips)
+    return {"enrolled": True, "clips": len(clips), "threshold": voice_id_manager.threshold}
+
+
+@router.post("/voice/id/verify")
+async def verify_voice_id(
+    file: UploadFile = File(...),
+    rate: int = 16000,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    """Verify whether an uploaded 16-bit PCM/WAV clip matches the enrolled owner."""
+    from fastapi import HTTPException
+
+    from jarvis.server.limits import read_upload_limited
+    from jarvis.voice.voice_id import pcm16_to_float32, voice_id_manager
+
+    await workspace_owner(principal)
+    if not 8000 <= rate <= 96000:
+        raise HTTPException(status_code=422, detail="Sample rate must be between 8000 and 96000 Hz")
+    if not voice_id_manager.active():
+        return {
+            "owner": True,
+            "score": None,
+            "active": False,
+            "threshold": voice_id_manager.threshold,
+        }
+
+    raw = await read_upload_limited(file, maximum=rate * 2 * 30)
+    try:
+        clip = await asyncio.to_thread(pcm16_to_float32, raw, rate)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    sim = await asyncio.to_thread(voice_id_manager.score, clip)
+    owner = sim is None or sim >= voice_id_manager.threshold
+    return {
+        "owner": owner,
+        "score": sim,
+        "active": True,
+        "threshold": voice_id_manager.threshold,
+    }
+
+
+@router.delete("/voice/id")
+async def forget_voice_id(
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    """Delete the enrolled owner voiceprint."""
+    await workspace_owner(principal)
+    from jarvis.voice.voice_id import voice_id_manager
+
+    return {"forgot": voice_id_manager.forget()}

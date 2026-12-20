@@ -13,6 +13,7 @@ import {
   Search,
   Send,
   ShieldAlert,
+  SlidersHorizontal,
   Square,
   Trash2,
   Wrench,
@@ -39,7 +40,10 @@ export function ChatPage() {
   const [input, setInput] = useState('');
   const [search, setSearch] = useState('');
   const [sessionSearch, setSessionSearch] = useState('');
-  const [historyOpen, setHistoryOpen] = useState(true);
+  const [historyOpen, setHistoryOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
+  const [controlsOpen, setControlsOpen] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<StagedAttachment[]>([]);
@@ -398,8 +402,103 @@ export function ChatPage() {
         </div>
       }
     >
-      <div className="max-w-7xl mx-auto h-[calc(100dvh-7.5rem)] flex gap-4 min-h-[520px]">
-        {/* Searchable Session History Sidebar */}
+      <div className="max-w-7xl mx-auto h-[calc(100dvh-14.5rem)] sm:h-[calc(100dvh-12rem)] md:h-[calc(100dvh-7.5rem)] min-h-[420px] md:min-h-[520px] flex gap-4 relative">
+        {/* Mobile Session History Slide-Over Drawer */}
+        {historyOpen && (
+          <div
+            className="fixed inset-0 z-50 lg:hidden flex"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Conversation sessions"
+          >
+            <aside
+              className="w-[min(82vw,300px)] bg-[var(--j-rail)] border-r border-[var(--j-border)] flex flex-col h-full shadow-2xl"
+              style={{ paddingTop: 'var(--sat)', paddingBottom: 'var(--sab)' }}
+            >
+              <div className="h-14 flex items-center justify-between px-4 border-b border-[var(--j-border)] shrink-0">
+                <span className="text-sm font-medium text-[var(--j-ice)]">Chat Sessions</span>
+                <button
+                  type="button"
+                  aria-label="Close sessions"
+                  onClick={() => setHistoryOpen(false)}
+                  className="p-2 rounded-lg text-[var(--j-slate)] hover:text-[var(--j-ice)] cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="p-3.5 border-b border-[var(--j-border)] space-y-2.5">
+                <ActionButton
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    createSession(activeSession?.projectContext || '');
+                    setHistoryOpen(false);
+                  }}
+                  className="w-full"
+                >
+                  <MessageSquarePlus size={14} /> New session
+                </ActionButton>
+                <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)]">
+                  <Search size={13} className="text-[var(--j-muted)] shrink-0" />
+                  <input
+                    value={sessionSearch}
+                    onChange={(e) => setSessionSearch(e.target.value)}
+                    placeholder="Search sessions..."
+                    aria-label="Search conversation sessions"
+                    className="w-full bg-transparent text-xs text-[var(--j-ice)] placeholder-[var(--j-muted)] focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
+                {filteredSessions.map((sess) => {
+                  const isActive = sess.id === activeSessionId;
+                  return (
+                    <div
+                      key={sess.id}
+                      className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs transition-colors ${
+                        isActive
+                          ? 'bg-[var(--j-interactive)] border border-[var(--j-border-strong)] text-[var(--j-ice)]'
+                          : 'border border-transparent text-[var(--j-slate)] hover:bg-[var(--j-surface)]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          selectSession(sess.id);
+                          setHistoryOpen(false);
+                        }}
+                        className="flex-1 min-w-0 text-left cursor-pointer"
+                      >
+                        <div className="font-medium truncate">{sess.title}</div>
+                        <div className="text-[10.5px] font-mono text-[var(--j-muted)] truncate mt-0.5">
+                          {sess.messages.length} msgs{sess.projectContext ? ` · ${sess.projectContext}` : ''}
+                        </div>
+                      </button>
+                      {sessions.length > 1 && (
+                        <button
+                          type="button"
+                          aria-label={`Delete session ${sess.title}`}
+                          onClick={() => deleteSession(sess.id)}
+                          className="p-1.5 text-[var(--j-muted)] hover:text-[var(--j-danger)] cursor-pointer"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </aside>
+            <button
+              type="button"
+              aria-label="Close session drawer backdrop"
+              className="flex-1 bg-black/60 backdrop-blur-xs"
+              onClick={() => setHistoryOpen(false)}
+            />
+          </div>
+        )}
+
+        {/* Desktop Searchable Session History Sidebar */}
         {historyOpen && (
           <aside
             aria-label="Conversation sessions"
@@ -466,72 +565,89 @@ export function ChatPage() {
         )}
 
         {/* Main Conversation Column */}
-        <div className="flex-1 flex flex-col min-w-0 gap-3">
-          {/* Controls Toolbar: Model, Agent, Project Context, Thread Search */}
-          <SurfaceCard className="flex flex-wrap items-center justify-between gap-2.5 py-2.5 px-3.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={selectedModel}
-                disabled={streaming}
-                onChange={(e) => {
-                  setSelectedModel(e.target.value);
-                  if (e.target.value !== 'auto') setSelectedAgent('Jarvis Orchestrator');
-                }}
-                aria-label="Select model"
-                className="px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono text-[var(--j-ice)]"
+        <div className="flex-1 flex flex-col min-w-0 gap-3.5 sm:gap-3">
+          {/* Controls Toolbar: collapsible on mobile to keep message feed open & airy */}
+          <SurfaceCard className="p-3 sm:py-2.5 sm:px-3.5 space-y-3 md:space-y-0">
+            <div className="flex md:hidden items-center justify-between gap-2">
+              <span className="text-xs font-mono text-[var(--j-slate)] truncate">
+                {selectedAgent} · {selectedModel === 'auto' ? 'auto' : 'custom'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setControlsOpen((v) => !v)}
+                aria-expanded={controlsOpen}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs text-[var(--j-ice)] shrink-0 cursor-pointer"
               >
-                <option value="auto">Model: auto</option>
-                {models.map((m) => (
-                  <option key={JSON.stringify(m)} value={JSON.stringify(m)}>
-                    {m.provider} · {m.model} (text only)
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={selectedAgent}
-                disabled={streaming}
-                onChange={(e) => {
-                  setSelectedAgent(e.target.value);
-                  if (e.target.value !== 'Jarvis Orchestrator') setSelectedModel('auto');
-                }}
-                aria-label="Select specialist agent"
-                className="px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs text-[var(--j-ice)]"
-              >
-                {agents.map((a) => (
-                  <option key={a} value={a}>
-                    Agent: {a}
-                  </option>
-                ))}
-              </select>
-
-              <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs">
-                <FolderGit2 size={13} className="text-[var(--j-muted)] shrink-0" />
-                <input
-                  list="jarvis-project-list"
-                  value={activeSession?.projectContext || ''}
-                  onChange={(e) => setSessionProjectContext(e.target.value)}
-                  placeholder="Project context..."
-                  aria-label="Project context"
-                  className="bg-transparent text-xs text-[var(--j-ice)] placeholder-[var(--j-muted)] focus:outline-none w-32"
-                />
-                <datalist id="jarvis-project-list">
-                  {projects.map((p) => (
-                    <option key={p} value={p} />
-                  ))}
-                </datalist>
-              </div>
+                <SlidersHorizontal size={12} className="text-[var(--j-cyan)]" />
+                {controlsOpen ? 'Hide options' : 'Options'}
+              </button>
             </div>
 
-            <div className="flex items-center gap-2 bg-[var(--j-canvas)] border border-[var(--j-border)] rounded-lg px-2.5 py-1.5">
-              <Search size={13} className="text-[var(--j-muted)]" />
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Filter messages..."
-                aria-label="Filter messages in active conversation"
-                className="bg-transparent text-xs text-[var(--j-ice)] placeholder-[var(--j-muted)] focus:outline-none w-32 sm:w-40"
-              />
+            <div className={`${controlsOpen ? 'flex' : 'hidden'} md:flex flex-col md:flex-row md:flex-wrap md:items-center justify-between gap-2.5`}>
+              <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2">
+                <select
+                  value={selectedModel}
+                  disabled={streaming}
+                  onChange={(e) => {
+                    setSelectedModel(e.target.value);
+                    if (e.target.value !== 'auto') setSelectedAgent('Jarvis Orchestrator');
+                  }}
+                  aria-label="Select model"
+                  className="w-full sm:w-auto px-3 py-2 sm:px-2.5 sm:py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono text-[var(--j-ice)]"
+                >
+                  <option value="auto">Model: auto</option>
+                  {models.map((m) => (
+                    <option key={JSON.stringify(m)} value={JSON.stringify(m)}>
+                      {m.provider} · {m.model} (text only)
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={selectedAgent}
+                  disabled={streaming}
+                  onChange={(e) => {
+                    setSelectedAgent(e.target.value);
+                    if (e.target.value !== 'Jarvis Orchestrator') setSelectedModel('auto');
+                  }}
+                  aria-label="Select specialist agent"
+                  className="w-full sm:w-auto px-3 py-2 sm:px-2.5 sm:py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs text-[var(--j-ice)]"
+                >
+                  {agents.map((a) => (
+                    <option key={a} value={a}>
+                      Agent: {a}
+                    </option>
+                  ))}
+                </select>
+
+                <div className="flex items-center gap-1.5 px-3 py-2 sm:px-2.5 sm:py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs">
+                  <FolderGit2 size={13} className="text-[var(--j-muted)] shrink-0" />
+                  <input
+                    list="jarvis-project-list"
+                    value={activeSession?.projectContext || ''}
+                    onChange={(e) => setSessionProjectContext(e.target.value)}
+                    placeholder="Project context..."
+                    aria-label="Project context"
+                    className="bg-transparent text-xs text-[var(--j-ice)] placeholder-[var(--j-muted)] focus:outline-none w-full sm:w-32"
+                  />
+                  <datalist id="jarvis-project-list">
+                    {projects.map((p) => (
+                      <option key={p} value={p} />
+                    ))}
+                  </datalist>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 bg-[var(--j-canvas)] border border-[var(--j-border)] rounded-lg px-3 py-2 sm:px-2.5 sm:py-1.5">
+                <Search size={13} className="text-[var(--j-muted)] shrink-0" />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Filter messages..."
+                  aria-label="Filter messages in active conversation"
+                  className="bg-transparent text-xs text-[var(--j-ice)] placeholder-[var(--j-muted)] focus:outline-none w-full sm:w-40"
+                />
+              </div>
             </div>
           </SurfaceCard>
 
@@ -554,12 +670,12 @@ export function ChatPage() {
               filteredMessages.map((m) => (
                 <article
                   key={m.id}
-                  className={`p-4 rounded-xl border ${
+                  className={`p-3.5 sm:p-4 rounded-xl border ${
                     m.role === 'user'
-                      ? 'bg-[var(--j-interactive)] border-[var(--j-border-strong)] ml-4 sm:ml-14'
+                      ? 'bg-[var(--j-interactive)] border-[var(--j-border-strong)] ml-3 sm:ml-14'
                       : m.error
-                        ? 'bg-[var(--j-danger)]/8 border-[var(--j-danger)]/35 mr-4 sm:mr-10'
-                        : 'bg-[var(--j-rail)] border-[var(--j-border)] mr-4 sm:mr-10'
+                        ? 'bg-[var(--j-danger)]/8 border-[var(--j-danger)]/35 mr-1 sm:mr-10'
+                        : 'bg-[var(--j-rail)] border-[var(--j-border)] mr-1 sm:mr-10'
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
@@ -711,7 +827,7 @@ export function ChatPage() {
 
             <div className="flex items-end gap-2">
               <label
-                className="p-2.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] hover:border-[var(--j-border-strong)] cursor-pointer text-[var(--j-slate)] hover:text-[var(--j-ice)] transition-colors"
+                className="p-2.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] hover:border-[var(--j-border-strong)] cursor-pointer text-[var(--j-slate)] hover:text-[var(--j-ice)] transition-colors shrink-0"
                 title="Attach files or images"
               >
                 <Paperclip size={15} />
@@ -736,17 +852,24 @@ export function ChatPage() {
                   }
                 }}
                 aria-label="Message Jarvis"
-                placeholder="Message Jarvis... (Enter to send, Shift+Enter for newline)"
-                className="flex-1 bg-[var(--j-canvas)] border border-[var(--j-border)] focus:border-[var(--j-cyan)] rounded-lg px-3 py-2 text-xs text-[var(--j-ice)] placeholder-[var(--j-muted)] resize-none focus:outline-none"
+                placeholder="Message Jarvis..."
+                className="min-w-0 flex-1 bg-[var(--j-canvas)] border border-[var(--j-border)] focus:border-[var(--j-cyan)] rounded-lg px-3 py-2 text-xs text-[var(--j-ice)] placeholder-[var(--j-muted)] resize-none focus:outline-none"
               />
 
               {streaming ? (
-                <ActionButton variant="danger" size="md" onClick={stopGeneration}>
-                  <Square size={13} /> Stop
+                <ActionButton variant="danger" size="md" onClick={stopGeneration} className="shrink-0">
+                  <Square size={13} /> <span className="hidden sm:inline">Stop</span>
                 </ActionButton>
               ) : (
                 <>
-                  <ActionButton variant="secondary" size="md" onClick={retryLast} title="Retry last prompt" disabled={messages.length === 0}>
+                  <ActionButton
+                    variant="secondary"
+                    size="md"
+                    onClick={retryLast}
+                    title="Retry last prompt"
+                    disabled={messages.length === 0}
+                    className="hidden sm:inline-flex shrink-0"
+                  >
                     <RotateCcw size={14} />
                   </ActionButton>
                   <ActionButton
@@ -754,8 +877,9 @@ export function ChatPage() {
                     size="md"
                     onClick={() => void sendMessage()}
                     disabled={!input.trim() && attachments.length === 0}
+                    className="shrink-0"
                   >
-                    <Send size={13} /> Send
+                    <Send size={13} /> <span className="hidden sm:inline">Send</span>
                   </ActionButton>
                 </>
               )}

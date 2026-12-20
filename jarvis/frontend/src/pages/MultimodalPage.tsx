@@ -158,7 +158,7 @@ export function MultimodalPage() {
                   <input
                     value={editGoal}
                     onChange={(e) => setEditGoal(e.target.value)}
-                    className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)]"
+                    className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] px-3 py-2 sm:py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)]"
                   />
                   <ActionButton size="xs" variant="secondary" onClick={() => void handleCorrect()}>
                     Save Correction

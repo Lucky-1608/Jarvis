@@ -124,55 +124,55 @@ export function Home() {
         </div>
       }
     >
-      <div className="max-w-6xl mx-auto space-y-6">
+      <div className="max-w-6xl mx-auto space-y-6 sm:space-y-6">
         {/* Hero Stage: Living AI Core + Direct Command Thread */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-          <SurfaceCard className="lg:col-span-5 flex flex-col items-center justify-between min-h-[360px] relative overflow-hidden bg-gradient-to-b from-[#111622] via-[#0c1018] to-[#080a0e]">
-            <div className="w-full flex items-center justify-between text-[11px] font-mono text-[var(--j-muted)] z-10">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-stretch">
+          <SurfaceCard className="lg:col-span-5 flex flex-col items-center justify-between gap-4 min-h-[320px] sm:min-h-[360px] relative overflow-hidden bg-gradient-to-b from-[#111622] via-[#0c1018] to-[#080a0e]">
+            <div className="w-full flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--j-muted)] z-10">
               <span>JARVIS CORE</span>
-              <span className="text-[var(--j-cyan)] truncate max-w-[140px]">{primaryProvider}</span>
+              <span className="text-[var(--j-cyan)] truncate max-w-[160px]">{primaryProvider}</span>
             </div>
 
-            <div className="w-full h-[250px] my-1">
-              <LivingCoreViewport mode="command" scale={1.06} cameraZ={4.6} showFps />
+            <div className="w-full h-[210px] sm:h-[250px] my-1">
+              <LivingCoreViewport mode="command" scale={1.04} cameraZ={4.6} showFps />
             </div>
 
-            <div className="w-full flex items-center justify-center gap-2 z-10 pt-2 border-t border-[var(--j-border)]/70">
+            <div className="w-full grid grid-cols-2 sm:flex sm:items-center sm:justify-center gap-2.5 z-10 pt-3 border-t border-[var(--j-border)]/70">
               <Link
                 href="/voice"
-                className="px-3 py-1.5 rounded-lg bg-[var(--j-interactive)] border border-[var(--j-border-strong)] hover:border-[var(--j-cyan)]/50 text-xs flex items-center gap-1.5 transition-colors"
+                className="px-3.5 py-2.5 sm:py-1.5 rounded-xl sm:rounded-lg bg-[var(--j-interactive)] border border-[var(--j-border-strong)] hover:border-[var(--j-cyan)]/50 text-xs font-medium flex items-center justify-center gap-2 transition-colors"
               >
-                <Mic size={13} className="text-[var(--j-cyan)]" />
-                Voice Mode
+                <Mic size={14} className="text-[var(--j-cyan)] shrink-0" />
+                <span>Voice Mode</span>
               </Link>
               <Link
                 href="/desktop"
-                className="px-3 py-1.5 rounded-lg bg-[var(--j-interactive)] border border-[var(--j-border-strong)] hover:border-[var(--j-success)]/50 text-xs flex items-center gap-1.5 transition-colors"
+                className="px-3.5 py-2.5 sm:py-1.5 rounded-xl sm:rounded-lg bg-[var(--j-interactive)] border border-[var(--j-border-strong)] hover:border-[var(--j-success)]/50 text-xs font-medium flex items-center justify-center gap-2 transition-colors"
               >
-                <Monitor size={13} className="text-[var(--j-success)]" />
-                Desktop Control
+                <Monitor size={14} className="text-[var(--j-success)] shrink-0" />
+                <span>Desktop</span>
               </Link>
             </div>
           </SurfaceCard>
 
-          <SurfaceCard className="lg:col-span-7 flex flex-col justify-between min-h-[360px]">
-            <div className="flex items-center justify-between pb-3 border-b border-[var(--j-border)]">
-              <div className="flex items-center gap-2">
-                <Sparkles size={15} className="text-[var(--j-cyan)]" />
-                <span className="text-sm font-medium text-[var(--j-ice)]">Direct Command</span>
+          <SurfaceCard className="lg:col-span-7 flex flex-col justify-between gap-4 min-h-[340px] sm:min-h-[360px]">
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[var(--j-border)]">
+              <div className="flex items-center gap-2 min-w-0">
+                <Sparkles size={15} className="text-[var(--j-cyan)] shrink-0" />
+                <span className="text-sm font-medium text-[var(--j-ice)] truncate">Direct Command</span>
               </div>
-              <Link href="/chat" className="text-xs text-[var(--j-cyan)] hover:underline inline-flex items-center gap-1">
-                Open AI Chat <ArrowRight size={12} />
+              <Link href="/chat" className="text-xs text-[var(--j-cyan)] hover:underline inline-flex items-center gap-1 shrink-0">
+                Open Chat <ArrowRight size={12} />
               </Link>
             </div>
 
-            <div className="flex-1 overflow-y-auto py-3 space-y-3 max-h-[235px]">
+            <div className="flex-1 overflow-y-auto py-2 space-y-3.5 max-h-[280px] sm:max-h-[235px]">
               {messages.length === 0 ? (
-                <div className="py-10 text-center space-y-3">
+                <div className="py-6 sm:py-10 text-center space-y-4">
                   <p className="text-xs text-[var(--j-slate)] max-w-md mx-auto leading-relaxed">
                     Issue a goal, delegate to specialist agents, query memory, or launch a policy-gated desktop workflow.
                   </p>
-                  <div className="flex flex-wrap justify-center gap-1.5">
+                  <div className="flex flex-col sm:flex-row sm:flex-wrap justify-center gap-2">
                     {[
                       'Summarize system diagnostics and provider health',
                       'Search codebase for PolicyEngine approval rules',
@@ -182,7 +182,7 @@ export function Home() {
                         key={suggestion}
                         type="button"
                         onClick={() => setPrompt(suggestion)}
-                        className="px-2.5 py-1 rounded-md bg-[var(--j-rail)] border border-[var(--j-border)] hover:border-[var(--j-cyan)]/40 text-[11px] text-[var(--j-slate)] hover:text-[var(--j-ice)] transition-colors cursor-pointer"
+                        className="px-3 py-2 sm:px-2.5 sm:py-1.5 rounded-lg sm:rounded-md bg-[var(--j-rail)] border border-[var(--j-border)] hover:border-[var(--j-cyan)]/40 text-xs sm:text-[11px] text-[var(--j-slate)] hover:text-[var(--j-ice)] text-left sm:text-center transition-colors cursor-pointer"
                       >
                         {suggestion}
                       </button>
@@ -193,37 +193,37 @@ export function Home() {
                 messages.slice(-6).map((m) => (
                   <div
                     key={m.id}
-                    className={`px-3.5 py-2.5 rounded-xl border text-xs ${
+                    className={`px-3.5 py-3 rounded-xl border text-xs ${
                       m.role === 'user'
-                        ? 'bg-[var(--j-interactive)] border-[var(--j-border-strong)] ml-8'
+                        ? 'bg-[var(--j-interactive)] border-[var(--j-border-strong)] ml-4 sm:ml-8'
                         : m.error
-                          ? 'bg-[var(--j-danger)]/8 border-[var(--j-danger)]/35 mr-6'
-                          : 'bg-[var(--j-rail)] border-[var(--j-border)] mr-6'
+                          ? 'bg-[var(--j-danger)]/8 border-[var(--j-danger)]/35 mr-2 sm:mr-6'
+                          : 'bg-[var(--j-rail)] border-[var(--j-border)] mr-2 sm:mr-6'
                     }`}
                   >
-                    <div className="flex items-center justify-between text-[10px] font-mono text-[var(--j-muted)] mb-1">
-                      <span>{m.role === 'user' ? 'Operator' : `Jarvis${m.model ? ` · ${m.model}` : ''}`}</span>
-                      <span className="tabular-nums">{m.timestamp}</span>
+                    <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-[var(--j-muted)] mb-1.5">
+                      <span className="truncate">{m.role === 'user' ? 'Operator' : `Jarvis${m.model ? ` · ${m.model}` : ''}`}</span>
+                      <span className="tabular-nums shrink-0">{m.timestamp}</span>
                     </div>
                     {m.role === 'jarvis' ? (
                       <MarkdownRenderer content={m.text} className="text-xs" />
                     ) : (
-                      <div className="whitespace-pre-wrap text-[var(--j-ice)]">{m.text}</div>
+                      <div className="whitespace-pre-wrap text-[var(--j-ice)] leading-relaxed">{m.text}</div>
                     )}
                   </div>
                 ))
               )}
             </div>
 
-            <form onSubmit={handleQuickSend} className="pt-3 border-t border-[var(--j-border)] flex gap-2">
+            <form onSubmit={handleQuickSend} className="pt-3 border-t border-[var(--j-border)] flex flex-col sm:flex-row gap-2.5 sm:gap-2">
               <input
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
                 aria-label="Direct command prompt"
                 placeholder="What would you like to do?"
-                className="flex-1 px-3 py-2 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] focus:border-[var(--j-cyan)] text-xs text-[var(--j-ice)] placeholder-[var(--j-muted)] focus:outline-none"
+                className="min-w-0 flex-1 px-3.5 py-2.5 sm:px-3 sm:py-2 rounded-xl sm:rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] focus:border-[var(--j-cyan)] text-xs text-[var(--j-ice)] placeholder-[var(--j-muted)] focus:outline-none"
               />
-              <ActionButton type="submit" variant="primary" disabled={sending || !prompt.trim()}>
+              <ActionButton type="submit" variant="primary" disabled={sending || !prompt.trim()} className="w-full sm:w-auto">
                 <Send size={13} />
                 {sending ? 'Running...' : 'Execute'}
               </ActionButton>
@@ -232,7 +232,7 @@ export function Home() {
         </div>
 
         {/* Live Platform Telemetry (100% real backend counts) */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="grid grid-cols-1 min-[400px]:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
           <Link href="/agents" className="block">
             <MetricTile
               label="Registered Agents"
@@ -271,7 +271,7 @@ export function Home() {
         </div>
 
         {/* Focused Workspace Launchers */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {[
             {
               title: 'AI Chat Workspace',
@@ -305,9 +305,9 @@ export function Home() {
             const Icon = card.icon;
             return (
               <Link key={card.path} href={card.path} className="block">
-                <SurfaceCard className="h-full hover:border-[var(--j-cyan)]/40 transition-colors flex flex-col justify-between gap-2.5">
+                <SurfaceCard className="h-full hover:border-[var(--j-cyan)]/40 transition-colors flex flex-col justify-between gap-3">
                   <div>
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                       <span className="flex items-center gap-2 text-xs font-semibold text-[var(--j-ice)]">
                         <Icon size={14} className="text-[var(--j-cyan)] shrink-0" />
                         {card.title}

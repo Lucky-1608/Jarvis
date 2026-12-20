@@ -54,6 +54,7 @@ from jarvis.server.routes import (
     observability,
     personal,
     plugins,
+    presence,
     reminders,
     research,
     settings,
@@ -408,6 +409,7 @@ def create_app() -> FastAPI:
     app.include_router(tools.router, prefix="/api", tags=["Tools"])
     app.include_router(trust.router, prefix="/api", tags=["Trust & Safety"])
     app.include_router(voice.router, prefix="/api", tags=["Voice"])
+    app.include_router(presence.router, prefix="/api", tags=["Presence & Sentinel HUD"])
     app.include_router(vision.router, prefix="/api", tags=["Vision"])
     app.include_router(health.router, prefix="/api", tags=["Health"])
     app.include_router(hud.router, prefix="/api", tags=["HUD"])

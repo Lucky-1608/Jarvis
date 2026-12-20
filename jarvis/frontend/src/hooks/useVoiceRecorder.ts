@@ -501,14 +501,28 @@ export function useVoiceRecorder(
 
     // 2. MediaRecorder for live audio visualizer & backend neural STT
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          ...(optionsRef.current.deviceId ? { deviceId: { exact: optionsRef.current.deviceId } } : {}),
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
+      const baseConstraints: MediaTrackConstraints = {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      };
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: optionsRef.current.deviceId
+            ? { ...baseConstraints, deviceId: { exact: optionsRef.current.deviceId } }
+            : baseConstraints,
+        });
+      } catch (firstErr: any) {
+        if (
+          optionsRef.current.deviceId &&
+          (firstErr?.name === 'OverconstrainedError' || firstErr?.name === 'NotFoundError')
+        ) {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: baseConstraints });
+        } else {
+          throw firstErr;
+        }
+      }
       if (captureId.current !== id || !isRecordingRef.current) {
         stream.getTracks().forEach((track) => track.stop());
         return;
@@ -693,7 +707,16 @@ export function useVoiceRecorder(
     } catch (err: any) {
       if (captureId.current !== id) return;
       cancelRecording();
-      setError(err?.message || 'Microphone access denied or not available.');
+      const rawMsg = String(err?.message || '');
+      const isDenied =
+        err?.name === 'NotAllowedError' ||
+        err?.name === 'PermissionDeniedError' ||
+        /permission denied/i.test(rawMsg);
+      setError(
+        isDenied
+          ? 'Microphone permission denied. Check Windows Settings → Privacy & security → Microphone → "Let desktop apps access your microphone" (or grant mic access in your browser/device settings).'
+          : rawMsg || 'Microphone access denied or not available.'
+      );
       setIsRecording(false);
       isRecordingRef.current = false;
       clearSilenceTimers();

@@ -88,6 +88,18 @@ export class CompanionService {
           return;
         }
 
+        // Sync monotonic session_id into local Rust AuthorityGuard
+        if (data.type === 'epoch_sync' && data.epoch?.session_id) {
+          const isTauriSync = typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
+          if (isTauriSync) {
+            const tauri = (window as any).__TAURI_INTERNALS__ || (window as any).__TAURI__?.core;
+            if (tauri && typeof tauri.invoke === 'function') {
+              void tauri.invoke('desktop_sync_session', { sessionId: String(data.epoch.session_id) }).catch(() => {});
+            }
+          }
+          return;
+        }
+
         const { action, task_id, params } = data;
 
 
@@ -388,9 +400,19 @@ export class CompanionService {
     this.reconnectTimer = setTimeout(() => this.connect(), delay);
   }
 
+  private releaseHeldDesktopInputs() {
+    const isTauriEnv = typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
+    if (!isTauriEnv) return;
+    const tauri = (window as any).__TAURI_INTERNALS__ || (window as any).__TAURI__?.core;
+    if (tauri && typeof tauri.invoke === 'function') {
+      void tauri.invoke('desktop_release_inputs').catch(() => {});
+    }
+  }
+
   /** Clean up WebSocket and all timers without triggering auto-reconnect */
   private cleanup() {
     this.stopHeartbeat();
+    this.releaseHeldDesktopInputs();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

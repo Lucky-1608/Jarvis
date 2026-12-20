@@ -127,7 +127,7 @@ def _use_companion_for_tool() -> bool:
 async def snapshot_target_async(
     name: str, args: dict[str, Any], principal: Any = None
 ) -> dict[str, Any]:
-    """Async target binding: uses local Win32 DLL when present, or PC companion relay."""
+    """Async target binding via the connected pure-Rust Windows PC companion relay."""
     from jarvis.automation.desktop.companion_relay import pc_connection, relay_desktop_command
     from jarvis.automation.desktop.native_engine import native_desktop_engine
 

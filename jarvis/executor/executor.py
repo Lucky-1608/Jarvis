@@ -14,6 +14,7 @@ Supports:
 from __future__ import annotations
 
 import asyncio
+import inspect
 import time
 from dataclasses import replace
 from typing import Any
@@ -21,9 +22,12 @@ from typing import Any
 import structlog
 
 from jarvis.events.bus import Event, EventTypes, get_event_bus
+from jarvis.executor.bounded_runner import ToolBackpressureError, bounded_tool_runner
 from jarvis.planner.planner import ExecutionPlan, PlanStep, StepStatus, load_plan, save_plan
 from jarvis.providers.base import backoff_delay
 from jarvis.security.policy import policy_engine
+from jarvis.security.redactor import redact, redact_value
+from jarvis.security.taint import TaintLabel, TaintSet, auto_detect_taint, propagate_taint
 from jarvis.server.auth import AuthPrincipal
 from jarvis.tools.base import ToolResult
 from jarvis.tools.execution_context import tool_actor
@@ -48,6 +52,24 @@ class Executor:
         self._verifier = verifier
         self._max_parallel = max(1, max_parallel)
         self._bus = get_event_bus()
+        self._session_taint: TaintSet = TaintSet()
+
+    @property
+    def session_taint(self) -> TaintSet:
+        """Current accumulated information-flow taint across tool calls."""
+        return self._session_taint
+
+    def reset_taint(self) -> None:
+        """Reset accumulated session taint for a fresh conversation or plan."""
+        self._session_taint = TaintSet()
+
+    def seed_taint(self, texts: list[str] | None = None, *, labels: TaintSet | None = None) -> None:
+        """Seed session taint from prior content or explicit taint labels."""
+        taint = labels or TaintSet()
+        for item in texts or []:
+            if item:
+                taint = taint.union(auto_detect_taint(item))
+        self._session_taint = self._session_taint.union(taint)
 
     async def execute_plan(
         self,
@@ -270,6 +292,7 @@ class Executor:
             untrusted_context=untrusted_context,
             correlation_id=correlation_id,
             create_approval_if_needed=not specialist_read_only,
+            taint=self._session_taint,
         )
         step.risk_level = decision.risk_level.value
         if decision.decision == "require_approval":
@@ -314,14 +337,27 @@ class Executor:
                     await snapshot_target_async(tool.name, validated_args, principal)
                 ):
                     raise RuntimeError("Desktop target changed after approval")
-                result = await asyncio.wait_for(
-                    tool.execute(**validated_args),
-                    timeout=step.timeout_s or tool.metadata.timeout_s,
-                )
+                timeout_s = step.timeout_s or tool.metadata.timeout_s
+                if inspect.iscoroutinefunction(tool.execute):
+                    result = await asyncio.wait_for(
+                        tool.execute(**validated_args),
+                        timeout=timeout_s,
+                    )
+                else:
+                    result = await bounded_tool_runner.run_async(
+                        tool.execute,
+                        timeout_s=timeout_s,
+                        **validated_args,
+                    )
                 if not isinstance(result, ToolResult):
                     result = ToolResult(success=True, output=result)
                 if result.success:
                     break
+            except ToolBackpressureError as exc:
+                result = ToolResult(
+                    success=False,
+                    error=f"Tool '{tool.name}' rejected under backpressure: {exc}",
+                )
             except TimeoutError:
                 result = ToolResult(
                     success=False,
@@ -352,15 +388,25 @@ class Executor:
             step.error = result.error or outcome.warning or "Verification failed"
             step.result = result.output
 
+        # Propagate taint from tool output into the session taint set
+        output_text = "" if result.output is None else str(result.output)
+        step_taint = propagate_taint(self._session_taint, output_text)
+        if tool.metadata.side_effects == "read_external":
+            step_taint = step_taint.union(TaintSet.from_labels(TaintLabel.EXTERNAL))
+        self._session_taint = step_taint
+        result.metadata["taint"] = step_taint.to_list()
+        redacted_output = redact_value(result.output)
+        redacted_error = redact(step.error) if step.error else step.error
+
         tool_call_id = await ToolRegistry.record_execution(
             tool_name=tool.name,
-            raw_args=validated_args,
-            output_summary=result.output,
+            raw_args=redact_value(validated_args),
+            output_summary=redacted_output,
             status="success" if step.status == StepStatus.COMPLETED else "failed",
             risk_level=step.risk_level,
             duration_ms=duration_ms,
             retries=retries_done,
-            error=step.error,
+            error=redacted_error,
             plan_id=plan.plan_id if plan else None,
             step_id=reference,
             user_id=principal.user_id if principal else (plan.user_id if plan else None),

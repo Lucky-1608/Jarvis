@@ -246,7 +246,7 @@ export function WorkflowsPage() {
                 onChange={(e) => setNewGoal(e.target.value)}
                 placeholder="Describe a multi-step goal to synthesize into a DAG plan..."
                 aria-label="New DAG plan goal"
-                className="flex-1 min-w-[220px] px-3 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs text-[var(--j-ice)]"
+                className="w-full sm:w-auto sm:flex-1 sm:min-w-[220px] px-3 py-2 sm:py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs text-[var(--j-ice)]"
               />
               <ActionButton variant="primary" onClick={() => void handleCreatePlan()} disabled={creatingPlan || newGoal.trim().length < 3}>
                 <Plus size={13} /> {creatingPlan ? 'Synthesizing...' : 'Create Plan'}
@@ -443,7 +443,7 @@ export function WorkflowsPage() {
                   onChange={(e) => setWatcherTarget(e.target.value)}
                   placeholder="Workspace path or HTTPS URL"
                   aria-label="Watcher target"
-                  className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono"
+                  className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] px-3 py-2 sm:py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono"
                 />
                 <ActionButton variant="primary" onClick={() => void createWatcher()}>
                   Add Watcher

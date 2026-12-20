@@ -74,4 +74,4 @@ if [ -n "${PYTHONPATH:-}" ]; then
 fi
 
 echo "Starting Jarvis OS FastAPI Backend on ${BIND_HOST}:${PORT}..."
-exec python -m uvicorn jarvis.server.app:app --host "$BIND_HOST" --port "$PORT" --no-proxy-headers
+exec python -m uvicorn jarvis.server.app:app --host "$BIND_HOST" --port "$PORT" --ws-max-size 16777216 --no-proxy-headers

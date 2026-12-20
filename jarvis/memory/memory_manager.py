@@ -138,7 +138,7 @@ def _content_hash(user_id: int | None, category: str, text: str) -> str:
 def _coerce_memory_type(val: MemoryType | str) -> MemoryType:
     if isinstance(val, MemoryType):
         return val
-    s = str(val).strip().lower()
+    s = val.strip().lower()
     for mt in MemoryType:
         if mt.value == s or mt.name.lower() == s:
             return mt
@@ -317,7 +317,7 @@ class MemoryManager:
                     MemoryNode.project_id == proj_str,
                 )
                 dup_res = await session.execute(dup_stmt)
-                existing = dup_res.scalars().first()
+                existing: Any = dup_res.scalars().first()
                 if existing is not None:
                     existing.timestamp = time.time()
                     existing.importance = max(float(existing.importance or 0.5), importance)
@@ -425,7 +425,7 @@ class MemoryManager:
         ``project_ids`` is an allowlist: when present, memories from projects
         outside it never surface even if they belong to the same user.
         """
-        ranking = str(mode or "hybrid").strip().lower()
+        ranking = (mode or "hybrid").strip().lower()
         if ranking not in {"hybrid", "vector", "keyword"}:
             raise ValueError("mode must be one of: hybrid, vector, keyword")
         query_vec = [] if ranking == "keyword" else (await self._embed_async([query]))[0]
@@ -464,7 +464,9 @@ class MemoryManager:
                     emb = None
             vec_sim = self._cosine_similarity(query_vec, list(emb)) if emb is not None else 0.0
             kw_sim = self._keyword_score(query, row.content)
-            phrase_bonus = 0.08 if q_lower and q_lower in row.content.lower() else 0.0
+            phrase_bonus = (
+                0.08 if len(q_lower) > 0 and q_lower in str(row.content).lower() else 0.0
+            )
             age_days = max(0.0, (now_ts - float(row.timestamp or now_ts)) / 86400.0)
             recency_score = math.exp(-0.03 * age_days)
             # Hybrid reranked score combining vector similarity, lexical overlap,
@@ -509,6 +511,33 @@ class MemoryManager:
 
         scored.sort(key=lambda r: r.score, reverse=True)
         return scored[:limit]
+
+    async def hybrid_search(
+        self,
+        query: str,
+        *,
+        limit: int = 5,
+        user_id: int | None = None,
+        organization_id: int | None = None,
+        project_id: str | None = None,
+        graph_registry: Any | None = None,
+        k: int = 60,
+    ) -> list[Any]:
+        """Three-way RRF search combining vector, BM25/fuzzy keyword, and Graphify."""
+        from jarvis.memory.hybrid import HybridRetriever
+
+        retriever = HybridRetriever(
+            memory_manager=self,
+            graph_registry=graph_registry,
+            k=k,
+        )
+        return await retriever.retrieve(
+            query,
+            top_k=limit,
+            user_id=user_id,
+            organization_id=organization_id,
+            project_id=project_id,
+        )
 
     async def get_recent(
         self,
@@ -574,7 +603,7 @@ class MemoryManager:
         category: str | None = None,
     ) -> bool:
         async with db_core.AsyncSessionLocal() as session:
-            node = await session.get(MemoryNode, memory_id)
+            node: Any = await session.get(MemoryNode, memory_id)
             if node is None:
                 return False
             if (not is_admin and node.user_id != user_id) or (
@@ -631,12 +660,13 @@ class MemoryManager:
                 .with_for_update()
             )
             for snapshot in snapshots:
-                payload = snapshot.state_payload or {}
+                snap_row: Any = snapshot
+                payload = snap_row.state_payload or {}
                 entries = payload.get("entries", [])
                 kept = [entry for entry in entries if entry.get("id") != memory_id]
                 if len(kept) != len(entries):
-                    snapshot.state_payload = {**payload, "entries": kept}
-                    snapshot.node_count = len(kept)
+                    snap_row.state_payload = {**payload, "entries": kept}
+                    snap_row.node_count = len(kept)
             await session.delete(node)
             await session.commit()
             return True
@@ -660,7 +690,7 @@ class MemoryManager:
             if strict_scope or organization_id is not None:
                 stmt = stmt.where(MemoryNode.organization_id == organization_id)
             res = await session.execute(stmt)
-            by_cat = {cat or "semantic": int(cnt) for cat, cnt in res.all()}
+            by_cat = {cat or "semantic": cnt for cat, cnt in res.all()}
         return {
             "total": sum(by_cat.values()),
             "by_category": by_cat,
@@ -843,14 +873,14 @@ class MemoryManager:
         expires_at = datetime.now(UTC) + timedelta(days=max(1, retention_days))
         async with db_core.AsyncSessionLocal() as session:
             for source_id in source_ids:
-                node = await session.get(MemoryNode, source_id)
-                if node is None:
+                node_row: Any = await session.get(MemoryNode, source_id)
+                if node_row is None:
                     continue
-                meta = dict(node.metadata_ or {})
+                meta = dict(node_row.metadata_ or {})
                 meta["superseded_by"] = summary_id
                 meta["compressed_at"] = time.time()
-                node.metadata_ = meta
-                node.expires_at = expires_at
+                node_row.metadata_ = meta
+                node_row.expires_at = expires_at
             await session.commit()
 
         return {

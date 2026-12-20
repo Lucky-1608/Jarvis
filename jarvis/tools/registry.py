@@ -8,7 +8,7 @@ health checks, tool allowlists, and redacted execution record persistence.
 from __future__ import annotations
 
 import secrets
-from collections.abc import Iterator
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from typing import Any
 
@@ -29,7 +29,7 @@ class ToolRegistry:
         self._loading_plugin: str | None = None
 
     @contextmanager
-    def plugin_setup(self, plugin_id: str) -> Iterator[None]:
+    def plugin_setup(self, plugin_id: str) -> Generator[None, None, None]:
         """Attribute registrations during synchronous package startup."""
         previous = self._loading_plugin
         self._loading_plugin = plugin_id
@@ -57,7 +57,7 @@ class ToolRegistry:
             source=tool.metadata.source,
         )
 
-    def register_many(self, tools: list[Tool], *, allow_override: bool = True) -> None:
+    def register_many(self, tools: Sequence[Tool], *, allow_override: bool = True) -> None:
         for tool in tools:
             self.register(tool, allow_override=allow_override)
 

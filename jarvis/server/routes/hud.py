@@ -29,7 +29,7 @@ def event_visible(event, principal: AuthPrincipal) -> bool:
             principal.user_id,
             principal.organization_id,
         )
-    if event.type == EventTypes.SYSTEM_READY:
+    if event.type in (EventTypes.SYSTEM_READY, "presence.updated"):
         return True
     if event.type.startswith(("whatsapp.", "telegram.")):
         return principal.user_id == 1 and principal.is_admin

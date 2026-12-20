@@ -480,7 +480,7 @@ export function MemoryPage() {
                     onKeyDown={(e) => e.key === 'Enter' && void handleSearch()}
                     placeholder="Hybrid semantic + keyword memory search..."
                     aria-label="Search memories"
-                    className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs text-[var(--j-ice)]"
+                    className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] px-3 py-2 sm:py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs text-[var(--j-ice)]"
                   />
                   <select
                     value={categoryFilter}
@@ -615,7 +615,7 @@ export function MemoryPage() {
                 onKeyDown={(e) => e.key === 'Enter' && void handleGraphQuery()}
                 placeholder="Query knowledge graph entity (e.g. JarvisBrain, PolicyEngine, AIRouter)..."
                 aria-label="Knowledge graph search query"
-                className="flex-1 min-w-[220px] px-3 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs"
+                className="w-full sm:w-auto sm:flex-1 sm:min-w-[220px] px-3 py-2 sm:py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs"
               />
               <ActionButton variant="primary" onClick={() => void handleGraphQuery()} disabled={!activeProj || !graphQuery.trim()}>
                 <Network size={13} /> Visualize Entity

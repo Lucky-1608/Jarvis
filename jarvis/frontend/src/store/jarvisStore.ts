@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { apiFetch, checkBackendHealth, getBaseUrl, getWebSocketTicket } from '../lib/api';
+import { EffortLevel, HudLook, mapPresenceToAIState } from '../lib/orbStates';
 
 export type AIState =
   | 'idle'
@@ -206,6 +207,12 @@ function initialBoolPref(key: string, fallback: boolean): boolean {
 interface JarvisStore {
   aiState: AIState;
   setAIState: (state: AIState) => void;
+  hudLook: HudLook;
+  presenceEffort: EffortLevel;
+  setHudLook: (look: HudLook) => void;
+  fetchPresence: () => Promise<void>;
+  toggleSentinelMode: (on?: boolean) => Promise<void>;
+  syncPresenceState: (state: string, effort?: EffortLevel) => Promise<void>;
   workflowId: string | null;
   workflowRevision: number;
   activeCorrelationId: string | null;
@@ -313,6 +320,59 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
   setAIState: (state) => set({ aiState: state }),
   workflowId: null,
   workflowRevision: 0,
+  hudLook: 'orb',
+  presenceEffort: 'easy',
+  setHudLook: (hudLook) => set({ hudLook }),
+  fetchPresence: async () => {
+    try {
+      const res = await apiFetch('/api/presence');
+      if (!res.ok) return;
+      const data = res.data as { look?: string; effort?: string; state?: string } | undefined;
+      if (!data) return;
+      const look: HudLook = data.look === 'humanoid' ? 'humanoid' : 'orb';
+      const effort: EffortLevel =
+        data.effort === 'hard' || data.effort === 'normal' ? data.effort : 'easy';
+      set({ hudLook: look, presenceEffort: effort });
+      if (data.state && data.state !== 'idle') {
+        set({ aiState: mapPresenceToAIState(data.state) });
+      }
+    } catch {
+      // ignore offline presence fetch
+    }
+  },
+  toggleSentinelMode: async (on) => {
+    const nextOn = typeof on === 'boolean' ? on : get().hudLook !== 'humanoid';
+    const nextLook: HudLook = nextOn ? 'humanoid' : 'orb';
+    set({ hudLook: nextLook });
+    try {
+      const res = await apiFetch('/api/presence/sentinel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ on: nextOn }),
+      });
+      if (res.ok) {
+        const data = res.data as { look?: string } | undefined;
+        set({ hudLook: data?.look === 'humanoid' ? 'humanoid' : 'orb' });
+      }
+    } catch {
+      // keep optimistic local look if offline
+    }
+  },
+  syncPresenceState: async (state, effort) => {
+    try {
+      await apiFetch('/api/presence', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          state,
+          ...(effort ? { effort } : {}),
+          source: 'web_hud',
+        }),
+      });
+    } catch {
+      // best-effort sync
+    }
+  },
   activeCorrelationId: null,
   beginCommand: (activeCorrelationId) => set({ activeCorrelationId, aiState: 'thinking', workflowId: null }),
   finishCommand: (correlationId) => {
@@ -682,6 +742,15 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
           content: 'Open Voice and press the microphone to speak. No command was sent.',
           level: 'info',
         });
+      } else if (msg.type === 'presence.updated') {
+        const look: HudLook = msg.data?.look === 'humanoid' ? 'humanoid' : 'orb';
+        const effort: EffortLevel =
+          msg.data?.effort === 'hard' || msg.data?.effort === 'normal' ? msg.data.effort : 'easy';
+        set({
+          hudLook: look,
+          presenceEffort: effort,
+          aiState: mapPresenceToAIState(msg.data?.state),
+        });
       } else if (msg.type === 'voice.state_changed') {
         const vs = msg.data?.state;
         if (vs === 'processing') set({ aiState: 'thinking' });
@@ -751,6 +820,7 @@ export const useJarvisStore = create<JarvisStore>((set, get) => ({
         backendConnected: true,
         aiState: s.aiState === 'offline' ? 'idle' : s.aiState,
       }));
+      void get().fetchPresence();
       get().addLog({ message: 'Live telemetry WebSocket connected.' });
     };
 

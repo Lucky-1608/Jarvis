@@ -72,6 +72,10 @@ class EventTypes:
     CHAT_MESSAGE = "chat.message"
     CHAT_RESPONSE = "chat.response"
     CHAT_STREAM_CHUNK = "chat.stream_chunk"
+    CHAT_EXCHANGE_COMPLETED = "chat.exchange_completed"
+
+    # Traces & Analytics
+    TRACE_COMPLETE = "analytics.trace_complete"
 
     # Intent / routing
     INTENT_DETECTED = "router.intent_detected"

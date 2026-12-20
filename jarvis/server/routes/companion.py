@@ -22,12 +22,35 @@ async def companion_websocket(websocket: WebSocket):
     try:
         while True:
             try:
-                raw = await asyncio.wait_for(websocket.receive_text(), timeout=15)
+                message = await asyncio.wait_for(websocket.receive(), timeout=15)
             except TimeoutError:
-                raw = None
+                message = None
             if not await credential_active(principal, websocket.url.path):
                 await websocket.close(code=1008, reason="Session expired")
                 break
+            if message is None:
+                continue
+            if message.get("type") == "websocket.disconnect":
+                break
+            raw_bytes = message.get("bytes")
+            if raw_bytes is not None:
+                try:
+                    frame = companion_manager.handle_binary_frame(connection_id, raw_bytes)
+                    logger.debug(
+                        "companion.binary_frame",
+                        connection_id=connection_id,
+                        kind=int(frame.kind),
+                        seq=frame.seq,
+                        size=len(frame.payload),
+                    )
+                except ValueError as exc:
+                    logger.warning(
+                        "companion.invalid_binary_frame",
+                        connection_id=connection_id,
+                        error=str(exc),
+                    )
+                continue
+            raw = message.get("text")
             if raw is None:
                 continue
             try:
@@ -42,7 +65,13 @@ async def companion_websocket(websocket: WebSocket):
             # Respond to heartbeat pings to keep the connection alive
             if data.get("type") == "ping":
                 try:
-                    await websocket.send_json({"type": "pong"})
+                    epoch = companion_manager.get_epoch(connection_id)
+                    await websocket.send_json(
+                        {
+                            "type": "pong",
+                            "epoch": epoch.to_dict() if epoch is not None else None,
+                        }
+                    )
                 except Exception:
                     break  # Connection is dead
                 continue
@@ -52,9 +81,37 @@ async def companion_websocket(websocket: WebSocket):
                 device = data.get("device", "unknown")
                 try:
                     companion_manager.register_device(connection_id, device)
+                    epoch = companion_manager.get_epoch(connection_id)
+                    if epoch is not None:
+                        await websocket.send_json(
+                            {"type": "epoch_sync", "epoch": epoch.to_dict()}
+                        )
                 except ValueError:
                     await websocket.close(code=1008, reason="Invalid device registration")
                     break
+                continue
+
+            # Monotonic scene/observation fence update from thin client
+            if data.get("type") == "scene_update":
+                companion_manager.update_scene(
+                    connection_id,
+                    foreground_hwnd=data.get("foreground_hwnd"),
+                    focus_id=data.get("focus_id"),
+                    scene_revision=data.get("scene_revision"),
+                    observation_id=data.get("observation_id"),
+                )
+                continue
+
+            # Immediate abort signal from thin client (Escx2, mouse nudge, focus hijack)
+            if data.get("type") == "input_abort":
+                reason = str(data.get("reason") or "client_abort")
+                gen = companion_manager.abort_generation(connection_id, reason=reason)
+                logger.info(
+                    "companion.input_aborted",
+                    connection_id=connection_id,
+                    reason=reason,
+                    generation_id=gen,
+                )
                 continue
 
             # Companion wake word detected

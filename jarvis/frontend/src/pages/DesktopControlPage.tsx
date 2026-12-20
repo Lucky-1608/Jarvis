@@ -54,6 +54,7 @@ interface DesktopStatus {
     process?: string;
     title?: string;
     elevated?: boolean;
+    error?: string;
   };
   focused_element: {
     available?: boolean;
@@ -97,6 +98,19 @@ export function DesktopControlPage() {
   const [monitorIdx, setMonitorIdx] = useState(0);
   const [capturing, setCapturing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [relayEnabled, setRelayEnabled] = useState<boolean | null>(null);
+  const [relayBusy, setRelayBusy] = useState(false);
+
+  const isTauriDesktop =
+    typeof window !== 'undefined' &&
+    ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
+
+  const invokeTauri = useCallback(async <T = Record<string, unknown>>(cmd: string, args: Record<string, unknown> = {}): Promise<T | null> => {
+    if (!isTauriDesktop) return null;
+    const tauri = (window as any).__TAURI_INTERNALS__ || (window as any).__TAURI__?.core;
+    if (!tauri || typeof tauri.invoke !== 'function') return null;
+    return (await tauri.invoke(cmd, args)) as T;
+  }, [isTauriDesktop]);
 
   // Typing & punctuation-pause configuration
   const [textToType, setTextToType] = useState('');
@@ -128,6 +142,16 @@ export function DesktopControlPage() {
   const refresh = useCallback(async () => {
     const resolved = await getBaseUrl();
     setActiveBackendUrl(resolved || window.location.origin);
+    if (isTauriDesktop) {
+      try {
+        const localRelay = await invokeTauri<{ relay_enabled?: boolean }>('desktop_relay_status');
+        if (localRelay && typeof localRelay.relay_enabled === 'boolean') {
+          setRelayEnabled(localRelay.relay_enabled);
+        }
+      } catch {
+        // ignore IPC probe failures
+      }
+    }
     const [st, wins, execs] = await Promise.all([
       apiFetch<DesktopStatus>('/api/desktop/status'),
       apiFetch<{ windows: WinInfo[] }>('/api/desktop/windows'),
@@ -149,7 +173,7 @@ export function DesktopControlPage() {
       );
       setDesktopLogs(filtered);
     }
-  }, []);
+  }, [invokeTauri, isTauriDesktop]);
 
   useEffect(() => {
     void refresh();
@@ -182,6 +206,7 @@ export function DesktopControlPage() {
     state?: string;
     error?: string;
     image_b64?: string;
+    image_base64?: string;
     bounds?: { width: number; height: number };
   };
 
@@ -204,9 +229,10 @@ export function DesktopControlPage() {
       return;
     }
     setApprovalId('');
-    if (route === 'screenshot' && result.image_b64 && result.bounds) {
-      setScreenshotB64(result.image_b64);
-      setCaptureBounds(result.bounds);
+    const capturedB64 = result.image_b64 || result.image_base64 || '';
+    if (route === 'screenshot' && capturedB64) {
+      setScreenshotB64(capturedB64);
+      setCaptureBounds(result.bounds || { width: 0, height: 0 });
       setActionMsg('Frame captured.');
     } else if (result.error || (result.status !== 'success' && result.state !== 'completed')) {
       setActionError(true);
@@ -256,6 +282,10 @@ export function DesktopControlPage() {
   const handleCaptureScreen = async () => {
     setCapturing(true);
     setScreenshotB64('');
+    setActionError(false);
+    if (isTauriDesktop) {
+      setActionMsg('Requesting capture — approve the Windows dialog if prompted...');
+    }
     try {
       await sendAction('screenshot', { monitor_index: monitorIdx });
     } finally {
@@ -281,6 +311,36 @@ export function DesktopControlPage() {
     }
   };
 
+  const handleToggleRelay = async (enabled: boolean) => {
+    if (!isTauriDesktop) return;
+    setRelayBusy(true);
+    setActionError(false);
+    try {
+      const res = await invokeTauri<{ relay_enabled?: boolean }>('desktop_set_relay_enabled', { enabled });
+      const active = Boolean(res?.relay_enabled);
+      setRelayEnabled(active);
+      setActionMsg(
+        active
+          ? 'Pure-Rust Windows Desktop Relay enabled for this session.'
+          : 'Desktop Relay paused and held inputs released.'
+      );
+      window.dispatchEvent(new CustomEvent('jarvis:companion-reconnect'));
+      await refresh();
+    } catch (err: any) {
+      setActionError(true);
+      setActionMsg(err?.message || String(err) || 'Desktop Relay approval was declined.');
+    } finally {
+      setRelayBusy(false);
+    }
+  };
+
+  const handleReconnectCompanion = async () => {
+    setActionError(false);
+    setActionMsg('Reconnecting desktop companion over /api/ws/companion...');
+    window.dispatchEvent(new CustomEvent('jarvis:companion-reconnect'));
+    window.setTimeout(() => void refresh(), 800);
+  };
+
   const handleConnectLocalWindows = async () => {
     try {
       localStorage.setItem('JARVIS_BACKEND_URL', 'http://127.0.0.1:8000');
@@ -300,6 +360,11 @@ export function DesktopControlPage() {
     (status?.platform && status.platform !== 'win32') ||
     (activeBackendUrl && !activeBackendUrl.includes('127.0.0.1') && !activeBackendUrl.includes('localhost'))
   );
+  const relayDiagnostic = status?.foreground_window?.error || '';
+  const relayPausedOnPc = Boolean(
+    (isTauriDesktop && relayEnabled === false) ||
+    (status?.companion_connected && /disabled|paused/i.test(relayDiagnostic))
+  );
 
   const typingPct = Math.min(100, Math.max(0, status?.typing?.progress_pct || 0));
 
@@ -309,6 +374,16 @@ export function DesktopControlPage() {
       subtitle="Native Win32 SendInput typing engine, UI Automation, and live screen preview"
       actions={
         <div className="flex items-center gap-1.5">
+          {isTauriDesktop && relayEnabled !== null && (
+            <ActionButton
+              size="xs"
+              variant={relayEnabled ? 'secondary' : 'primary'}
+              disabled={relayBusy}
+              onClick={() => void handleToggleRelay(!relayEnabled)}
+            >
+              <Shield size={12} /> {relayEnabled ? 'Pause Relay' : 'Enable Relay'}
+            </ActionButton>
+          )}
           <ActionButton size="xs" variant="ghost" onClick={() => void refresh()} title="Refresh status">
             <RefreshCw size={13} />
           </ActionButton>
@@ -375,24 +450,50 @@ export function DesktopControlPage() {
         {status && !status.native_engine_available && (
           <div className="space-y-2.5">
             <UnavailableState
-              capability="Native Win32 Desktop Engine"
+              capability={
+                relayPausedOnPc
+                  ? 'Pure-Rust Windows Desktop Relay (Paused)'
+                  : 'Pure-Rust Windows Desktop Companion'
+              }
               reason={
-                isRemoteHost
-                  ? `Connected to remote backend (${activeBackendUrl || 'cloud'}, OS: ${status.platform || 'linux'}), but the Windows desktop relay is unavailable.`
-                  : 'jarvis_desktop.dll is not loaded on this host. Keyboard injection, mouse/drag control, UIA inspection, and GDI capture require Windows with the compiled native DLL.'
+                relayPausedOnPc
+                  ? `Connected to ${activeBackendUrl || 'your Jarvis backend'}, and the pure-Rust Win32 engine is installed on this PC, but Desktop Relay is paused by default for safety.${relayDiagnostic ? ` (${relayDiagnostic})` : ''}`
+                  : status.companion_connected && relayDiagnostic
+                    ? `Windows companion is connected to ${activeBackendUrl || 'cloud'}, but returned: ${relayDiagnostic}`
+                    : isRemoteHost
+                      ? `Connected to remote backend (${activeBackendUrl || 'cloud'}, OS: ${status.platform || 'linux'}), and no Windows companion with Desktop Relay enabled is connected over /api/ws/companion.`
+                      : 'No pure-Rust Windows Desktop Companion is connected to this backend yet. Desktop input, UI control inspection, and FrameGuard screen capture execute directly in the local Jarvis desktop app.'
               }
               remediation={
-                isRemoteHost
-                  ? 'Pair the Windows companion with this server and launch it with JARVIS_DESKTOP_RELAY=1, or start `jarvis serve` locally on port 8000.'
-                  : 'Run jarvis/automation/desktop/native/build.bat with MSVC Build Tools on Windows, then restart `jarvis serve`.'
+                isTauriDesktop
+                  ? relayEnabled === false
+                    ? 'Click "Enable Pure-Rust Desktop Relay" below (or right-click the Jarvis Windows tray icon) and approve the native Windows confirmation prompt.'
+                    : 'Click "Reconnect Companion" below to re-register this Windows app with the active backend.'
+                  : 'Open the Jarvis Windows desktop app (jarvis.exe), sign in to this server, and enable Desktop Relay from this page or the Windows system tray.'
               }
             />
             <div className="flex flex-wrap items-center gap-2">
-              <ActionButton variant="primary" size="sm" onClick={() => void handleConnectLocalWindows()}>
-                <Server size={13} /> Connect Local Windows Engine (127.0.0.1:8000)
+              {isTauriDesktop && relayEnabled === false && (
+                <ActionButton
+                  variant="primary"
+                  size="sm"
+                  disabled={relayBusy}
+                  onClick={() => void handleToggleRelay(true)}
+                >
+                  <Shield size={13} /> {relayBusy ? 'Waiting for Windows approval...' : 'Enable Pure-Rust Desktop Relay'}
+                </ActionButton>
+              )}
+              {isTauriDesktop && (
+                <ActionButton variant="secondary" size="sm" onClick={() => void handleReconnectCompanion()}>
+                  <RefreshCw size={13} /> Reconnect Companion
+                </ActionButton>
+              )}
+              <ActionButton variant="ghost" size="sm" onClick={() => void handleConnectLocalWindows()}>
+                <Server size={13} /> Switch to Local Backend (127.0.0.1:8000)
               </ActionButton>
               <span className="text-[11px] font-mono text-[var(--j-muted)]">
                 Active backend: {activeBackendUrl || 'resolving...'} ({status.platform || 'unknown OS'})
+                {status.companion_connected ? ' · companion WS connected' : ''}
               </span>
             </div>
           </div>
@@ -408,29 +509,29 @@ export function DesktopControlPage() {
                   <StatusPill tone={status?.native_engine_available ? 'success' : 'danger'} dot>
                     {status?.native_engine_available
                       ? status.transport === 'pc_companion'
-                        ? 'Win32 Companion Relay Active'
-                        : 'Win32 DLL Active'
+                        ? 'Pure-Rust Win32 Companion Active'
+                        : 'Win32 Engine Active'
                       : 'Unavailable'}
                   </StatusPill>
                 }
               >
-                <div className="space-y-2.5 text-xs">
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[var(--j-slate)]">Current Application</span>
+                <div className="space-y-3 text-xs">
+                  <div className="flex flex-col sm:flex-row sm:justify-between gap-1 sm:gap-2">
+                    <span className="text-[var(--j-slate)] shrink-0">Current Application</span>
                     <span className="font-mono text-[var(--j-ice)] truncate">
                       {status?.foreground_window?.process || '—'}
                       {status?.foreground_window?.pid ? ` (PID ${status.foreground_window.pid})` : ''}
                     </span>
                   </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[var(--j-slate)]">Target Window</span>
-                    <span className="font-mono text-[var(--j-ice)] truncate max-w-[200px]">
+                  <div className="flex flex-col sm:flex-row sm:justify-between gap-1 sm:gap-2">
+                    <span className="text-[var(--j-slate)] shrink-0">Target Window</span>
+                    <span className="font-mono text-[var(--j-ice)] truncate sm:max-w-[200px]">
                       {targetTitle || status?.foreground_window?.title || '—'}
                     </span>
                   </div>
-                  <div className="flex justify-between items-center gap-2">
+                  <div className="flex flex-wrap justify-between items-center gap-2">
                     <span className="text-[var(--j-slate)]">Permission & Safety</span>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <StatusPill tone={status?.focused_element?.is_password ? 'warning' : 'success'}>
                         <Shield size={11} />
                         {status?.focused_element?.is_password ? 'Password Blocked' : 'Safe Field'}
@@ -438,13 +539,13 @@ export function DesktopControlPage() {
                       {status?.global_paused && <StatusPill tone="danger">Paused</StatusPill>}
                     </div>
                   </div>
-                  <div className="flex justify-between items-center gap-2">
+                  <div className="flex flex-wrap justify-between items-center gap-2">
                     <span className="text-[var(--j-slate)]">Active Operation</span>
                     <StatusPill tone={status?.typing?.state === 'typing' ? 'info' : 'neutral'}>
                       {status?.typing?.state || 'idle'} · {profile}
                     </StatusPill>
                   </div>
-                  <div className="flex justify-between items-center gap-2">
+                  <div className="flex flex-wrap justify-between items-center gap-2">
                     <span className="text-[var(--j-slate)]">Cursor & Mouse</span>
                     <span className="font-mono text-[11px] text-[var(--j-ice)] tabular-nums">
                       ({status?.cursor?.x ?? 0}, {status?.cursor?.y ?? 0}) · {status?.mouse_status?.action || 'idle'}
@@ -471,7 +572,7 @@ export function DesktopControlPage() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 pt-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2">
                     <ActionButton
                       variant="secondary"
                       onClick={() => void control('pause')}
@@ -742,7 +843,7 @@ export function DesktopControlPage() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <SurfacePanel
               className="lg:col-span-6"
-              title="Native C++ Cursor, Click & Drag-Select"
+              title="Pure-Rust Win32 Cursor, Click & Drag-Select"
               subtitle="Smooth ease-in-out Win32 SendInput pointer choreography across monitors"
               action={<MousePointer2 size={15} className="text-[var(--j-cyan)]" />}
             >
@@ -754,7 +855,7 @@ export function DesktopControlPage() {
                   </span>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label htmlFor="ptr-x" className="text-[11px] text-[var(--j-slate)]">Target / Start X</label>
                     <input

@@ -111,13 +111,22 @@ export function nativeOrigin(value: string): string {
 }
 
 export function configuredNativeOrigin(): string {
-  return nativeOrigin(localStorage.getItem('JARVIS_BACKEND_URL') ||
-    (import.meta.env.VITE_API_BASE_URL || '').split(',')[0]);
+  const saved = nativeOrigin(localStorage.getItem('JARVIS_BACKEND_URL') || '');
+  if (saved) return saved;
+  for (const candidate of (import.meta.env.VITE_API_BASE_URL || '').split(',')) {
+    const resolved = nativeOrigin(candidate);
+    if (resolved) return resolved;
+  }
+  return '';
 }
 
 let activeBaseUrl: string | null = null;
 let isResolving = false;
 let resolveQueue: ((url: string) => void)[] = [];
+
+export function resetBaseUrlCache(): void {
+  activeBaseUrl = null;
+}
 
 export async function getBaseUrl(forceRefresh = false): Promise<string> {
   if (Capacitor.isNativePlatform()) {
@@ -332,7 +341,11 @@ export async function apiFetch<T = any>(
 
     if (options.signal?.aborted) return { ok: false, status: 0, detail: 'Request cancelled' };
     useJarvisStore.getState().setBackendConnected(false);
-    const detail = err?.message || 'Backend unreachable';
+    const rawDetail = err?.message || 'Backend unreachable';
+    const detail =
+      rawDetail === 'Failed to fetch'
+        ? `Failed to fetch (${method} ${url} — connection dropped, timed out, or blocked)`
+        : rawDetail;
     useJarvisStore.getState().addLog({
       message: `Backend connection failed: ${detail}`,
       type: 'error',

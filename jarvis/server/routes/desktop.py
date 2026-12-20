@@ -695,3 +695,84 @@ async def desktop_hotkey_action(
     if not body.expected_hwnd or any(not key.strip() or len(key) > 32 for key in body.keys):
         raise HTTPException(422, "Supply the target window and valid key names")
     return await _dispatch_input(body, "desktop_keyboard_hotkey", request, principal)
+
+
+# ---------------------------------------------------------------------------
+# Streaming Pilot Computer-Use Mode
+# ---------------------------------------------------------------------------
+class PilotToggleRequest(BaseModel):
+    enabled: bool
+
+
+class PilotRunRequest(BaseModel):
+    request: str = Field(..., min_length=1, max_length=2000)
+    approval_id: str | None = None
+    enable_overlay: bool = False
+
+
+@router.get("/pilot/status")
+async def pilot_status(principal: AuthPrincipal = Depends(get_current_principal)):
+    """Return Pilot mode active state, safety limits, step progress, and cursor overlay state."""
+    from jarvis.automation.desktop.pilot import pilot_runner
+
+    return pilot_runner.status_dict()
+
+
+@router.post("/pilot/toggle")
+async def pilot_toggle(
+    body: PilotToggleRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    """Enable or disable Pilot mode (enforces public_demo prohibition)."""
+    from jarvis.automation.desktop.pilot import pilot_runner
+
+    try:
+        message = pilot_runner.set_enabled(body.enabled)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    return {"message": message, **pilot_runner.status_dict()}
+
+
+@router.post("/pilot/stop")
+async def pilot_stop(principal: AuthPrincipal = Depends(get_current_principal)):
+    """Trigger immediate Pilot abort and native desktop emergency stop."""
+    from jarvis.automation.desktop.pilot import pilot_runner
+
+    pilot_runner.abort("Stopped via /api/desktop/pilot/stop")
+    native_desktop_engine.emergency_stop()
+    return {"stopped": True, **pilot_runner.status_dict()}
+
+
+@router.post("/pilot/run")
+async def pilot_run(
+    body: PilotRunRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+):
+    """Execute a streaming Pilot task through PolicyEngine + NativeDesktopEngine."""
+    from jarvis.automation.desktop.pilot import pilot_runner
+
+    if not native_desktop_engine.is_available:
+        raise HTTPException(503, "Native Windows desktop engine is unavailable")
+
+    events = []
+    async for ev in pilot_runner.run_stream(
+        body.request,
+        principal=principal,
+        approval_id=body.approval_id,
+        enable_overlay=body.enable_overlay,
+    ):
+        events.append(
+            {
+                "kind": ev.kind,
+                "message": ev.message,
+                "step": ev.step,
+                "command": ev.command,
+                "approval_id": ev.approval_id,
+            }
+        )
+    final_kind = events[-1]["kind"] if events else "done"
+    return {
+        "status": final_kind,
+        "events": events,
+        "pilot": pilot_runner.status_dict(),
+    }

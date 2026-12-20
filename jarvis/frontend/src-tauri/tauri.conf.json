@@ -27,9 +27,6 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "resources": {
-      "../../automation/desktop/native/bin/jarvis_desktop.dll": "resources/jarvis_desktop.dll"
-    },
     "icon": [
       "icons/icon.ico",
       "icons/icon.png"

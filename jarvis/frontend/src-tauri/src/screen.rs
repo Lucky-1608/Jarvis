@@ -1,5 +1,6 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
+#[cfg(not(target_os = "windows"))]
 use std::process::Command;
 
 fn describe_png(bytes: &[u8]) -> Result<Value, String> {
@@ -25,32 +26,9 @@ fn describe_png(bytes: &[u8]) -> Result<Value, String> {
 
 #[cfg(target_os = "windows")]
 fn read_image() -> Result<Vec<u8>, String> {
-    use std::os::windows::process::CommandExt;
-    let script = r#"
-$ErrorActionPreference = "Stop"
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-$bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-$bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
-try {
-    $graphics = [System.Drawing.Graphics]::FromImage($bmp)
-    try {
-        $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
-    } finally { $graphics.Dispose() }
-    $stream = [Console]::OpenStandardOutput()
-    $bmp.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
-    $stream.Flush()
-} finally { $bmp.Dispose() }
-"#;
-    let output = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .creation_flags(0x08000000)
-        .output()
-        .map_err(|_| "Unable to start screen capture")?;
-    if !output.status.success() {
-        return Err("Windows screen capture failed".into());
-    }
-    Ok(output.stdout)
+    // Pure-Rust Win32 GDI screen capture — zero PowerShell spawn, zero C++ DLL dependency.
+    let (rgba, width, height) = crate::win32_native::imp::capture_region_rgba(0, 0, 0, 0)?;
+    crate::frame_guard::encode_rgba_png(&rgba, width, height)
 }
 
 #[cfg(target_os = "macos")]

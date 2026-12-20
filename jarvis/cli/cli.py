@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
+from typing import Any
 
 import click
 from dotenv import load_dotenv
@@ -270,7 +271,7 @@ def serve(host: str, port: int, reload: bool, wake_word: bool):
         console.print("[cyan]🎤 Background wake word listener enabled ('Hey Jarvis').[/cyan]")
     console.print(f"[dim]API docs: http://localhost:{port}/docs[/dim]\n")
 
-    run_kwargs: dict[str, object] = {
+    run_kwargs: dict[str, Any] = {
         "host": host,
         "port": port,
         "reload": reload,
@@ -448,6 +449,148 @@ async def _voice_loop(mode: str):
 
     await assistant.shutdown()
     console.print("[dim]Voice assistant stopped.[/dim]")
+
+
+# ---------------------------------------------------------------------------
+# jarvis voice-id
+# ---------------------------------------------------------------------------
+@main.group(name="voice-id")
+def voice_id_group():
+    """Manage local speaker biometrics (Voice ID)."""
+
+
+@voice_id_group.command(name="status")
+def voice_id_status():
+    """Show Voice ID enrollment and model status."""
+    from jarvis.voice.voice_id import voice_id_manager
+
+    st = voice_id_manager.status()
+    console.print(
+        Panel(
+            f"[bold]Enrolled:[/bold]      {st['enrolled']}\n"
+            f"[bold]Model present:[/bold] {st['model_present']}\n"
+            f"[bold]Active:[/bold]        {st['active']}\n"
+            f"[bold]Threshold:[/bold]     {st['threshold']}\n"
+            f"[bold]Path:[/bold]          {st['voiceprint_path']}",
+            title="[bold cyan]Voice ID Status[/bold cyan]",
+            border_style="cyan",
+        )
+    )
+
+
+@voice_id_group.command(name="enroll")
+@click.argument("wav_files", nargs=-1, type=click.Path(exists=True, dir_okay=False))
+def voice_id_enroll(wav_files: tuple[str, ...]):
+    """Enroll owner voiceprint from 3+ WAV files (or display enrollment phrases)."""
+    from jarvis.voice.voice_id import LINES, pcm16_to_float32, voice_id_manager
+
+    if len(wav_files) < 3:
+        console.print("[yellow]Provide at least 3 WAV recordings (>=1.5s each):[/yellow]")
+        for i, line in enumerate(LINES, start=1):
+            console.print(f"  {i}. {line}")
+        raise SystemExit(1)
+    if not voice_id_manager.ensure_model():
+        console.print("[red]Voice ID ONNX model could not be verified or downloaded.[/red]")
+        raise SystemExit(1)
+    clips = [pcm16_to_float32(Path(p).read_bytes()) for p in wav_files]
+    voice_id_manager.enroll(clips)
+    console.print("[green]✓ Owner voiceprint enrolled.[/green]")
+
+
+@voice_id_group.command(name="forget")
+def voice_id_forget():
+    """Delete the stored owner voiceprint."""
+    from jarvis.voice.voice_id import voice_id_manager
+
+    if voice_id_manager.forget():
+        console.print("[green]✓ Voiceprint deleted. Jarvis will answer any voice again.[/green]")
+    else:
+        console.print("[dim]No voiceprint was enrolled.[/dim]")
+
+
+# ---------------------------------------------------------------------------
+# jarvis tray
+# ---------------------------------------------------------------------------
+@main.command(name="tray")
+@click.option("--no-widget", is_flag=True, help="Run system tray only without the floating orb")
+def tray(no_widget: bool):
+    """Launch the always-on Jarvis system tray and floating status orb."""
+    from jarvis.voice.tray_orb import JarvisTrayOrb
+
+    app = JarvisTrayOrb()
+    if not app.run(show_widget=not no_widget):
+        console.print(
+            "[yellow]Tray UI dependencies (pystray / Pillow) are not installed in this "
+            "environment.[/yellow]"
+        )
+
+
+# ---------------------------------------------------------------------------
+# jarvis optimize
+# ---------------------------------------------------------------------------
+@main.command(name="optimize")
+@click.option("--min-quality", default=0.7, type=float, help="Minimum trace quality score (0-1)")
+@click.option(
+    "--min-improvement",
+    default=0.02,
+    type=float,
+    help="Minimum eval improvement required to apply changes",
+)
+@click.option("--min-traces", default=3, type=int, help="Minimum mined traces required")
+@click.option("--dry-run", is_flag=True, help="Evaluate proposal without writing optimized profile")
+@click.option("--traces-db", default="", type=str, help="Optional custom path to traces.db")
+@click.option("--config-dir", default="", type=str, help="Optional output directory for configs")
+def optimize(
+    min_quality: float,
+    min_improvement: float,
+    min_traces: int,
+    dry_run: bool,
+    traces_db: str,
+    config_dir: str,
+):
+    """Mine execution traces and run gated offline prompt/config optimization."""
+    from jarvis.analytics.traces import TraceStore
+    from jarvis.brain.learning_orchestrator import LearningOrchestrator
+    from jarvis.config.settings import get_settings
+
+    settings = get_settings()
+    db_path = Path(traces_db) if traces_db else settings.data_dir / "traces.db"
+    out_dir = Path(config_dir) if config_dir else settings.data_dir / "optimization"
+
+    store = TraceStore(db_path)
+
+    def _default_eval(cfg: dict) -> float:
+        # Lightweight deterministic baseline rubric: rewards valid routing & prompt hints
+        score = 0.5
+        if cfg.get("preferred_provider"):
+            score += 0.15
+        if cfg.get("preferred_model"):
+            score += 0.15
+        if cfg.get("top_tools"):
+            score += 0.1
+        if cfg.get("prompt_hints"):
+            score += 0.1
+        return min(1.0, score)
+
+    orch = LearningOrchestrator(
+        trace_store=store,
+        config_dir=out_dir,
+        eval_fn=_default_eval,
+        min_improvement=min_improvement,
+        min_quality=min_quality,
+        min_traces=min_traces,
+    )
+    report = orch.run(dry_run=dry_run)
+    console.print(
+        Panel(
+            f"[bold]Status:[/bold]       {report['status']}\n"
+            f"[bold]Mined traces:[/bold] {report['mined_traces']}\n"
+            f"[bold]Accepted:[/bold]     {report.get('accepted', False)}\n"
+            f"[bold]Reason:[/bold]       {report.get('reason', 'eval gate passed')}",
+            title="[bold cyan]Jarvis Optimize[/bold cyan]",
+            border_style="cyan",
+        )
+    )
 
 
 if __name__ == "__main__":

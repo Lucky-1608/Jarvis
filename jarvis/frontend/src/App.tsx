@@ -16,6 +16,7 @@ import {
   getBaseUrl,
   getWebSocketTicket,
   isAuthenticated,
+  resetBaseUrlCache,
   setAuthSession,
 } from './lib/api';
 import { Capacitor } from '@capacitor/core';
@@ -118,15 +119,64 @@ function Router() {
 
 function App() {
   const [authed, setAuthed] = useState<boolean>(() => isAuthenticated());
+  const [skipAutoOwner, setSkipAutoOwner] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'register' | 'apikey'>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [authError, setAuthError] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
+  const [resolvedServer, setResolvedServer] = useState<string>('');
+  const [serverReachable, setServerReachable] = useState<boolean | null>(null);
   const mobile = Capacitor.isNativePlatform();
   const origin = mobile ? configuredNativeOrigin() : '';
   const [server, setServer] = useState(origin);
+
+  const probeServerAndSession = async (forceRefresh = false) => {
+    if (mobile && !origin) return;
+    if (forceRefresh) resetBaseUrlCache();
+    try {
+      const base = await getBaseUrl(forceRefresh);
+      const displayBase = base || window.location.origin;
+      setResolvedServer(displayBase);
+      const health = await api.get('/api/health');
+      setServerReachable(health.ok);
+      if (health.ok && !mobile && !isAuthenticated() && !skipAutoOwner) {
+        const me = await api.get<{
+          auth_type?: string;
+          user_id?: number;
+          username?: string;
+          role?: string;
+          organization_id?: number | null;
+        }>('/api/auth/me');
+        if (me.ok && me.data?.auth_type === 'local_owner') {
+          try {
+            localStorage.setItem(
+              'JARVIS_AUTH_USER',
+              JSON.stringify({
+                id: me.data.user_id ?? 1,
+                username: me.data.username || 'local_owner',
+                role: me.data.role || 'admin',
+                organization_id: me.data.organization_id ?? 1,
+              }),
+            );
+          } catch {
+            // ignore storage errors
+          }
+          setAuthed(true);
+        }
+      }
+    } catch {
+      setServerReachable(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!authed) {
+      void probeServerAndSession(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authed, mobile, origin]);
   const saveServer = async (event: React.FormEvent) => {
     event.preventDefault();
     const next = nativeOrigin(server);
@@ -148,7 +198,10 @@ function App() {
   };
 
   useEffect(() => {
-    const onUnauthorized = () => setAuthed(false);
+    const onUnauthorized = () => {
+      setSkipAutoOwner(true);
+      setAuthed(false);
+    };
     window.addEventListener('jarvis:unauthorized', onUnauthorized);
     return () => window.removeEventListener('jarvis:unauthorized', onUnauthorized);
   }, []);
@@ -163,6 +216,12 @@ function App() {
 
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible' && companion) {
+        companion.reconnectIfNeeded();
+      }
+    };
+
+    const onManualReconnect = () => {
+      if (companion) {
         companion.reconnectIfNeeded();
       }
     };
@@ -182,12 +241,14 @@ function App() {
             .catch(() => console.warn('Mobile companion configuration failed'));
         }
         document.addEventListener('visibilitychange', onVisibilityChange);
+        window.addEventListener('jarvis:companion-reconnect', onManualReconnect);
       });
     }
 
     return () => {
       isMounted = false;
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('jarvis:companion-reconnect', onManualReconnect);
       if (companion) companion.disconnect();
     };
   }, [authed, mobile, origin]);
@@ -207,7 +268,13 @@ function App() {
         });
         setAuthed(true);
       } else {
-        setAuthError(res.ok ? 'Unexpected auth response.' : res.detail);
+        setAuthError(
+          res.ok
+            ? 'Unexpected auth response.'
+            : res.status === 0
+              ? `Cannot reach server (${resolvedServer || 'http://127.0.0.1:8000'}). Start "jarvis serve" locally or check your server URL.`
+              : res.detail,
+        );
       }
     } finally {
       setAuthBusy(false);
@@ -227,7 +294,13 @@ function App() {
         });
         setAuthed(true);
       } else {
-        setAuthError(res.ok ? 'Demo login unavailable.' : res.detail);
+        setAuthError(
+          res.ok
+            ? 'Demo login unavailable.'
+            : res.status === 0
+              ? `Cannot reach server (${resolvedServer || 'http://127.0.0.1:8000'}). Start "jarvis serve" locally or check your server URL.`
+              : res.detail,
+        );
       }
     } finally {
       setAuthBusy(false);
@@ -245,7 +318,13 @@ function App() {
         headers: { 'X-API-Key': key },
       });
       if (!res.ok || !res.data.auth_type) {
-        setAuthError(res.ok ? 'The server did not return a session.' : res.detail);
+        setAuthError(
+          res.ok
+            ? 'The server did not return a session.'
+            : res.status === 0
+              ? `Cannot reach server (${resolvedServer || 'http://127.0.0.1:8000'}). Start "jarvis serve" locally or check your server URL.`
+              : res.detail,
+        );
         return;
       }
       localStorage.setItem('JARVIS_API_KEY', key);
@@ -262,8 +341,11 @@ function App() {
     return (
       <>
         <MandatoryUpdateModal />
-        <div className="flex flex-col justify-center items-center min-h-screen bg-[var(--j-canvas)] text-[var(--j-ice)] p-4">
-          <div className="w-full max-w-md rounded-2xl bg-[var(--j-rail)] border border-[var(--j-border)] p-7 shadow-2xl">
+        <div
+          className="flex flex-col justify-center items-center min-h-[100dvh] bg-[var(--j-canvas)] text-[var(--j-ice)] px-5 py-8"
+          style={{ paddingTop: 'calc(2rem + var(--sat))', paddingBottom: 'calc(2rem + var(--sab))' }}
+        >
+          <div className="w-full max-w-md rounded-2xl bg-[var(--j-rail)] border border-[var(--j-border)] p-6 sm:p-7 shadow-2xl">
             <div className="mb-6">
               <div className="flex items-center gap-2.5 mb-3">
                 <div className="w-8 h-8 rounded-lg bg-[var(--j-surface)] border border-[var(--j-border-strong)] flex items-center justify-center">
@@ -283,20 +365,44 @@ function App() {
               </p>
             </div>
 
+            {!mobile && resolvedServer && (
+              <div className="mb-4 flex items-center justify-between gap-2 rounded-lg border border-[var(--j-border)] bg-[var(--j-canvas)] px-3 py-2 text-[11px]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      serverReachable === true
+                        ? 'bg-[var(--j-success)]'
+                        : serverReachable === false
+                          ? 'bg-[var(--j-danger)]'
+                          : 'bg-[var(--j-muted)]'
+                    }`}
+                  />
+                  <span className="font-mono text-[var(--j-slate)] truncate">{resolvedServer}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void probeServerAndSession(true)}
+                  className="text-[var(--j-cyan)] hover:underline shrink-0 cursor-pointer"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
             {mobile && (
               <form className="mb-4 space-y-2" onSubmit={saveServer}>
-                <label htmlFor="native-origin" className="text-xs">Trusted HTTPS server</label>
+                <label htmlFor="native-origin" className="text-xs text-[var(--j-slate)]">Trusted HTTPS server</label>
                 <div className="flex gap-2">
                   <input id="native-origin" type="url" required value={server}
                     placeholder="https://your-server.example"
                     onChange={(event) => setServer(event.target.value)}
-                    className="min-w-0 flex-1 rounded-lg border border-[var(--j-border)] bg-[var(--j-canvas)] px-3 py-2 text-sm" />
-                  <button disabled={authBusy || origin === server} type="submit"
-                    className="text-sm text-[var(--j-cyan)] disabled:opacity-50">Save</button>
+                    className="min-w-0 flex-1 rounded-lg border border-[var(--j-border)] bg-[var(--j-canvas)] px-3 py-2 text-sm text-[var(--j-ice)]" />
+                  <button disabled={authBusy || nativeOrigin(server) === origin} type="submit"
+                    className="px-3 py-2 rounded-lg border border-[var(--j-border)] bg-[var(--j-surface)] text-xs font-medium text-[var(--j-cyan)] disabled:opacity-45">Save</button>
                 </div>
               </form>
             )}
-            <fieldset disabled={mobile && (!origin || server !== origin)} className="min-w-0">
+            <fieldset disabled={mobile && (!origin || nativeOrigin(server) !== origin)} className="min-w-0">
             <div
               role="tablist"
               aria-label="Authentication method"

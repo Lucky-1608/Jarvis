@@ -114,7 +114,7 @@ export function SupportPage() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <SurfacePanel title="Customer Support Desk" action={<Headphones size={14} className="text-[var(--j-cyan)]" />}>
             <div className="space-y-3 text-xs">
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <input
                   value={custName}
                   onChange={(e) => setCustName(e.target.value)}
@@ -171,7 +171,7 @@ export function SupportPage() {
 
           <SurfacePanel title="Sales Lead Qualification" action={<TrendingUp size={14} className="text-[var(--j-success)]" />}>
             <div className="space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <input
                   value={leadName}
                   onChange={(e) => setLeadName(e.target.value)}

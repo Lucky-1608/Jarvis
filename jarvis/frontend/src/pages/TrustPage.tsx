@@ -270,7 +270,7 @@ export function TrustPage() {
                     onChange={(e) => setRevokeToolName(e.target.value)}
                     placeholder="Tool identifier to revoke (e.g. desktop_keyboard_type)..."
                     aria-label="Tool name to revoke"
-                    className="flex-1 min-w-[220px] px-3 py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono"
+                    className="w-full sm:w-auto sm:flex-1 sm:min-w-[220px] px-3 py-2 sm:py-1.5 rounded-lg bg-[var(--j-canvas)] border border-[var(--j-border)] text-xs font-mono"
                   />
                   <ActionButton variant="danger" onClick={() => void revokeTool()} disabled={!revokeToolName.trim()}>
                     <Ban size={13} /> Revoke Tool
